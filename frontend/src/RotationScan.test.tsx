@@ -25,6 +25,7 @@ function serve(initial: RotationScanState) {
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const off = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
 
 afterEach(() => {
   cleanup();
@@ -44,6 +45,7 @@ describe("RotationScan", () => {
     expect(screen.getByTestId("rotation-counts").textContent).toBe("2 added, 0 updated, 0 kept, 1 unscored");
     expect(screen.getByTestId("rotation-waiting").textContent).toBe("4 of 300 proposals waiting");
     expect(server.calls).toContain("POST /api/orientation/rotation");
+    await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
     fireEvent.click(button("Stop rotation scan"));
     await waitFor(() => expect(server.calls).toContain("POST /api/orientation/rotation/stop"));
   });
@@ -106,7 +108,7 @@ describe("RotationScan", () => {
   });
 
   it("says why a paused scan ended", async () => {
-    serve({ ...ROTATION_IDLE, run: "one", state: "finished", error: "300 of its proposals wait for an answer.", waiting: 300 });
+    serve({ ...ROTATION_IDLE, run: "one", state: "finished", note: "Paused: 300 of its proposals wait for an answer.", waiting: 300 });
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("rotation-note").textContent).toContain("wait for an answer"));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -115,7 +117,7 @@ describe("RotationScan", () => {
   it("says that the trial compares it with the CLIP scan", async () => {
     serve(ROTATION_IDLE);
     render(<RotationScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(button("Start rotation scan").disabled).toBe(false));
+    await waitFor(() => expect(off(button("Start rotation scan"))).toBe(false));
     expect(button("Start rotation scan").title).toContain("compared with the CLIP one");
     expect(screen.getByText("Rotation model").title).toContain("both opinions are stored");
   });
@@ -125,7 +127,7 @@ describe("RotationScan", () => {
     serve({ ...ROTATION_IDLE, unavailable });
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("rotation-unavailable").textContent).toBe(unavailable));
-    expect(button("Start rotation scan").disabled).toBe(true);
+    expect(off(button("Start rotation scan"))).toBe(true);
     expect(button("Start rotation scan").title).toBe(unavailable);
   });
 
@@ -133,7 +135,7 @@ describe("RotationScan", () => {
     const server = serve(ROTATION_IDLE);
     server.refusal = "The rotation model could not be loaded.";
     render(<RotationScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(button("Start rotation scan").disabled).toBe(false));
+    await waitFor(() => expect(off(button("Start rotation scan"))).toBe(false));
     fireEvent.click(button("Start rotation scan"));
     await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toContain("could not be loaded"));
   });

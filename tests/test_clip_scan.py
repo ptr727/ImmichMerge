@@ -16,7 +16,7 @@ from fake_reads import FakeReads
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import StubAsset, StubImmich
-from support import user_state
+from support import assert_timed, user_state
 
 from immich_merge import clip_scan, orientation, postgres_source, state
 from immich_merge.clip_detector import turned_pngs
@@ -320,6 +320,10 @@ def test_the_idle_document_shows_the_stored_classifier(library: Library) -> None
         "kept": 0,
         "unscored": 0,
         "error": None,
+        "note": None,
+        "started_at": None,
+        "ended_at": None,
+        "started_by": None,
         "classifier": None,
         "model_check": None,
     }
@@ -505,6 +509,8 @@ def test_a_model_of_another_dimension_ends_the_scan_as_a_mismatch(library: Libra
     assert document["state"] == "failed"
     assert "Model mismatch" in document["error"]
     assert "smart search again" in document["error"]
+    assert document["note"] is None
+    assert_timed(document)
     assert document["model_check"] == {"answers": 0, "median_cosine": None, "below_floor_share": None}
     assert library.rows() == {} and library.checks() == {}
 
@@ -719,16 +725,18 @@ def test_too_few_or_no_stored_embeddings_end_the_scan_before_the_model_check(lib
     assert document["state"] == "finished"
     assert document["model_check"] is None
     assert library.ml.calls == 0
-    assert "too few to check the model" in document["error"]
+    assert "too few to check the model" in document["note"]
     library.reads.stored = dict(list(library.reads.stored.items())[:0])
-    assert "nothing to score" in library.run()["error"]
+    assert "nothing to score" in library.run()["note"]
 
 
 def test_too_few_assets_to_train_on_ends_the_scan_without_a_classifier(tmp_path: Path) -> None:
     library = Library(tmp_path, count=clip_scan.TRAINING_MINIMUM - 1)
     document = library.run()
     assert document["state"] == "finished"
-    assert "too few to train on" in document["error"]
+    assert document["error"] is None
+    assert "too few to train on" in document["note"]
+    assert_timed(document)
     assert state.latest_clip_classifier(user_state(tmp_path)) is None
 
 
@@ -750,6 +758,8 @@ def test_the_user_can_stop_a_scan_after_its_current_request(library: Library) ->
     document = library.run()
     assert document["state"] == "stopped"
     assert document["error"] is None
+    assert_timed(document)
+    assert document["started_by"] == "person"
     assert library.ml.calls == 3
     assert document["model_check"] == {"answers": 3, "median_cosine": None, "below_floor_share": None}
     with pytest.raises(SuspectError) as error:

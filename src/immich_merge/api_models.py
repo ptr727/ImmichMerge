@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 18
+API_VERSION = 19
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -62,6 +62,14 @@ class EmptyBody(BaseModel):
     """A JSON body that must be an empty object, so a cross-site form post, which cannot send JSON, is refused."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class StopBody(BaseModel):
+    """The run to stop, as a read of it named it, or nothing to stop whichever runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run: str | None = None
 
 
 class Refusal(TypedDict):
@@ -862,6 +870,10 @@ class ClipAnswer(TypedDict):
     kept: int
     unscored: int
     error: str | None
+    note: str | None
+    started_at: str | None
+    ended_at: str | None
+    started_by: Literal["schedule", "person"] | None
     classifier: ClipClassifier | None
     model_check: ClipModelCheck | None
 
@@ -879,6 +891,9 @@ class RotationAnswer(TypedDict):
     kept: int
     unscored: int
     error: str | None
+    note: str | None
+    started_at: str | None
+    ended_at: str | None
     waiting: int | None
     limit: int
     unavailable: str | None

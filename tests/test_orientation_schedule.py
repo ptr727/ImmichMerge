@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, make_env, user_state, wait_for
+from support import KEY, assert_timed, make_env, user_state, wait_for
 from test_clip_scan import Library, embedding_of
 from test_clip_scan import asset_id as asset_id_of
 
@@ -29,6 +29,7 @@ from immich_merge.orientation import (
 )
 from immich_merge.orientation_schedule import (
     CLIP_NOT_CONFIGURED,
+    FIRST_TICK_DELAY,
     ScanSchedule,
     TickContext,
     clip_step,
@@ -556,7 +557,8 @@ def test_a_clip_scan_that_finishes_with_nothing_to_do_does_not_fail_the_tick(tmp
     last = tick(schedule)
     assert last["outcome"] == "ran"
     assert last["steps"]["clip"]["state"] == "finished"
-    assert "nothing to score" in last["steps"]["clip"]["error"]
+    assert last["steps"]["clip"]["error"] is None
+    assert "nothing to score" in last["steps"]["clip"]["note"]
 
 
 def test_a_clip_scan_already_running_is_a_skipped_step(tmp_path: Path) -> None:
@@ -596,7 +598,7 @@ def test_a_clip_scan_whose_start_raises_any_error_is_a_skipped_step_and_the_wate
 ) -> None:
     library = Library(tmp_path)
 
-    def refuse() -> None:
+    def refuse(**_started: str) -> None:
         raise RuntimeError("can't start new thread")
 
     monkeypatch.setattr(library.scan, "begin", refuse)
@@ -607,3 +609,30 @@ def test_a_clip_scan_whose_start_raises_any_error_is_a_skipped_step_and_the_wate
     assert last["outcome"] == "ran"
     assert last["steps"]["clip"] == {"skipped": "can't start new thread"}
     assert state.schedule_watermark(user_state(tmp_path)) is not None
+
+
+@pytest.mark.parametrize("by_schedule", [True, False])
+def test_the_clip_scans_document_says_whether_the_schedule_started_it(tmp_path: Path, by_schedule: bool) -> None:
+    library = Library(tmp_path, {5: 90})
+    schedule = ScanSchedule(
+        user_state(tmp_path),
+        6,
+        library.queue,
+        "",
+        lambda: None,
+        steps=[clip_step],
+        clip=library.scan,
+        first_delay=timedelta(0) if by_schedule else FIRST_TICK_DELAY,
+    )
+    if by_schedule:
+        schedule.start()
+        try:
+            wait_for(lambda: schedule.document()["last"] is not None and not schedule.document()["running"])
+        finally:
+            schedule.stop()
+        answer = schedule.document()["last"]["steps"]["clip"]
+    else:
+        answer = tick(schedule)["steps"]["clip"]
+    assert answer["started_by"] == ("schedule" if by_schedule else "person")
+    assert library.scan.document()["started_by"] == answer["started_by"]
+    assert_timed(answer)

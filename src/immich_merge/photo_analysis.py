@@ -122,7 +122,7 @@ class PhotoAnalysis(BackgroundScan[_Plan, AnalysisProgress]):
         self._environment = environment
 
     def read(self) -> dict[str, Any]:
-        """`{run, state, done, total, unchanged, skipped, waiting_for, error}`, with 503 while unconfigured."""
+        """The progress as `AnalysisProgress` holds it, with 503 while unconfigured."""
         if self._environment is None:
             raise SuspectError(503, self._unconfigured)
         return self.document()

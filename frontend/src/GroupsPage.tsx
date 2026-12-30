@@ -50,6 +50,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
     read: readGroupingStatus,
     stop: stopGrouping,
     stopLabel: "Stopping the grouping",
+    rowActions: false,
   });
 
   const doneCap = doc?.state === "done" ? doc.cap : null;

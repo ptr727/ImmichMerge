@@ -208,7 +208,7 @@ export const readClipScan = (signal?: AbortSignal): Promise<ClipScanState> => ge
 
 export const startClipScan = (signal?: AbortSignal): Promise<ClipScanState> => postJson<ClipScanState>(CLIP_URL, {}, signal);
 
-export const stopClipScan = (signal?: AbortSignal): Promise<ClipScanState> => postJson<ClipScanState>(`${CLIP_URL}/stop`, {}, signal);
+export const stopClipScan = (signal?: AbortSignal, run?: string): Promise<ClipScanState> => postJson<ClipScanState>(`${CLIP_URL}/stop`, { run }, signal);
 
 const ROTATION_URL = "/api/orientation/rotation";
 
@@ -216,7 +216,7 @@ export const readRotationScan = (signal?: AbortSignal): Promise<RotationScanStat
 
 export const startRotationScan = (signal?: AbortSignal): Promise<RotationScanState> => postJson<RotationScanState>(ROTATION_URL, {}, signal);
 
-export const stopRotationScan = (signal?: AbortSignal): Promise<RotationScanState> => postJson<RotationScanState>(`${ROTATION_URL}/stop`, {}, signal);
+export const stopRotationScan = (signal?: AbortSignal, run?: string): Promise<RotationScanState> => postJson<RotationScanState>(`${ROTATION_URL}/stop`, { run }, signal);
 
 const ANALYSIS_URL = "/api/analysis";
 
@@ -224,7 +224,7 @@ export const readAnalysis = (signal?: AbortSignal): Promise<PhotoAnalysisState> 
 
 export const startAnalysis = (signal?: AbortSignal): Promise<PhotoAnalysisState> => postJson<PhotoAnalysisState>(ANALYSIS_URL, {}, signal);
 
-export const stopAnalysis = (signal?: AbortSignal): Promise<PhotoAnalysisState> => postJson<PhotoAnalysisState>(`${ANALYSIS_URL}/stop`, {}, signal);
+export const stopAnalysis = (signal?: AbortSignal, run?: string): Promise<PhotoAnalysisState> => postJson<PhotoAnalysisState>(`${ANALYSIS_URL}/stop`, { run }, signal);
 
 const DUPLICATES_URL = "/api/duplicates";
 export const DUPLICATES_EXPORT_URL = `${DUPLICATES_URL}/export`;
@@ -233,7 +233,7 @@ export const readDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument
 
 export const findDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument> => postJson<DuplicatesDocument>(`${DUPLICATES_URL}/find`, {}, signal);
 
-export const stopDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument> => postJson<DuplicatesDocument>(`${DUPLICATES_URL}/stop`, {}, signal);
+export const stopDuplicates = (signal?: AbortSignal, run?: string): Promise<DuplicatesDocument> => postJson<DuplicatesDocument>(`${DUPLICATES_URL}/stop`, { run }, signal);
 
 export const readDuplicateQueue = (limit: number, signal?: AbortSignal): Promise<{ pairs: DuplicatePair[] }> =>
   getJson<{ pairs: DuplicatePair[] }>(`${DUPLICATES_URL}/queue?limit=${limit}`, signal);

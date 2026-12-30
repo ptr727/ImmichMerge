@@ -825,12 +825,12 @@ test.describe("Orientation tab", () => {
     const rotation = page.getByTestId("rotation-scan");
     await expect(rotation.getByTestId("rotation-unavailable")).toContainText("IMMICHMERGE_ROTATION_MODEL is not set");
     await expect(rotation.getByRole("button", { name: "Start rotation scan" })).toBeDisabled();
-    await expect(rotation.getByRole("button", { name: "Stop rotation scan" })).toBeDisabled();
+    await expect(rotation.getByRole("button", { name: "Stop rotation scan" })).toHaveCount(0);
 
     const clip = page.getByTestId("clip-scan");
     await expect(clip.getByTestId("clip-state")).toHaveText("Idle");
     await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
-    await expect(clip.getByRole("button", { name: "Stop CLIP scan" })).toBeDisabled();
+    await expect(clip.getByRole("button", { name: "Stop CLIP scan" })).toHaveCount(0);
     await expect(clip.getByRole("alert")).toHaveCount(0);
     await clip.getByRole("button", { name: "Start CLIP scan" }).click();
     await expect(clip.getByTestId("clip-request-error")).toContainText("Starting the CLIP scan failed: No database URL is configured");

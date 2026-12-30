@@ -702,6 +702,10 @@ export interface ClipScanState {
   kept: number;
   unscored: number;
   error: string | null;
+  note: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  started_by: "schedule" | "person" | null;
   classifier: ClipClassifier | null;
   model_check: ClipModelCheck | null;
 }
@@ -715,6 +719,8 @@ export interface PhotoAnalysisState {
   skipped: number;
   waiting_for: string[];
   error: string | null;
+  started_at: string | null;
+  ended_at: string | null;
 }
 
 export interface RotationScanState {
@@ -728,6 +734,9 @@ export interface RotationScanState {
   kept: number;
   unscored: number;
   error: string | null;
+  note: string | null;
+  started_at: string | null;
+  ended_at: string | null;
   waiting: number | null;
   limit: number;
   unavailable: string | null;
@@ -825,6 +834,9 @@ export interface DuplicatesDocument {
   queued: number;
   skipped: Record<string, number>;
   error: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  limit: number;
   same: number;
   different: number;
   skip: number;

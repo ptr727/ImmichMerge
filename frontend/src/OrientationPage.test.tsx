@@ -1589,7 +1589,6 @@ describe("OrientationPage hover text", () => {
     for (const name of ["Scan duplicates", "Smart search", "Start CLIP scan", "Scan now"]) {
       expect(titleOf(name)).toContain("dry run does not apply");
     }
-    expect(titleOf("Stop CLIP scan")).toBe("No CLIP scan is running");
   });
 
   it("says the apply buttons write to Immich after a confirmation that says whether dry run applies, or why they wait", async () => {
