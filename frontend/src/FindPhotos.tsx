@@ -8,10 +8,12 @@ interface Props {
   open: boolean;
   // The user's own press, which decides from then on whether the panel is open.
   onPress: (open: boolean) => void;
+  // Stands on the closed line on a narrow screen, where a line of its own would cost the photo its height.
+  aside?: ReactNode;
   children: ReactNode;
 }
 
-export default function FindPhotos({ open, onPress, children }: Props) {
+export default function FindPhotos({ open, onPress, aside, children }: Props) {
   const [rows, setRows] = useState<ReadonlyMap<string, RowSummary>>(new Map());
   const [round, setRound] = useState({ count: 0, from: "" });
   const report = useCallback((id: string, summary: RowSummary) => setRows((previous) => new Map(previous).set(id, summary)), []);
@@ -24,7 +26,7 @@ export default function FindPhotos({ open, onPress, children }: Props) {
 
   return (
     <ScanPanelContext.Provider value={panel}>
-      <section aria-label="Find photos" className="shrink-0 border-b border-line bg-panel px-3 py-2" data-testid="find-photos">
+      <section aria-label="Find photos" className="shrink-0 border-b border-line bg-panel px-3 py-0.5 sm:py-1" data-testid="find-photos">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:flex-nowrap" data-testid="find-line">
           <button
             type="button"
@@ -37,6 +39,7 @@ export default function FindPhotos({ open, onPress, children }: Props) {
             Find photos
             <ChevronIcon className={open ? "rotate-180" : ""} />
           </button>
+          {aside}
           {!open &&
             running.map(([id, row]) => (
               <span key={id} className="flex min-w-0 items-center gap-2 text-sm" data-testid="find-running">

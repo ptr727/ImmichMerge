@@ -391,6 +391,20 @@ for (const size of sizes) {
       await settle(page, problems);
       await take("27-orientation-grid");
 
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      await page.getByRole("dialog", { name: "Filters" }).waitFor();
+      await take("27b-orientation-filters");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Find photos" }).click();
+      await settle(page, problems);
+      await take("27c-orientation-find-photos");
+      await page.getByRole("button", { name: "Find photos" }).click();
+      await suspectCard(page, 3).focus();
+      await page.keyboard.press("Space");
+      await settle(page, problems);
+      await take("27d-orientation-apply-bar");
+      await page.keyboard.press("Escape");
+
       await chooseLayout(page, "One at a time");
       await singlePhoto(page).waitFor();
       await settle(page, problems);
@@ -407,6 +421,7 @@ for (const size of sizes) {
       await take("28-orientation-all-statuses");
       await orientationFilter(page, "Status", /^Pending/);
 
+      await page.getByRole("button", { name: "Find photos" }).click();
       await page.getByRole("button", { name: "Smart search" }).click();
       await page.getByRole("dialog", { name: "Smart search" }).waitFor();
       await take("29-orientation-search");
@@ -414,6 +429,7 @@ for (const size of sizes) {
 
       await page.getByTestId("schedule-interval").waitFor();
       await take("30-orientation-automatic-scans");
+      await page.getByRole("button", { name: "Find photos" }).click();
 
       await suspectCard(page, 1).focus();
       await page.keyboard.press("?");

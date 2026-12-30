@@ -501,9 +501,9 @@ export default function OneAtATime(props: OneAtATimeProps) {
       </div>
       {upcoming !== null && <img src={suspectImageUrl(upcoming)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />}
 
-      <div className="space-y-1 border-t border-line bg-panel px-3 py-2 text-sm" data-testid="answer-bar">
+      <div className="flex flex-col gap-1 border-t border-line bg-panel px-3 py-2 text-sm sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3" data-testid="answer-bar" style={{ "--answers": (unsaved.length > 0 ? 1 : 0) + (error !== undefined ? 1 : 0) + 2 } as CSSProperties}>
         {unsaved.length > 0 && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
+          <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
             <span>
               {photoLabel({ asset_id: unsaved[0][0] })} was not saved. {unsaved[0][1].text}
               {unsaved.length > 1 && ` (${unsaved.length - 1} more)`}
@@ -514,11 +514,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
           </div>
         )}
         {error !== undefined && (
-          <p role="alert" className="text-bad-fg" data-testid="answer-error">
+          <p role="alert" className="col-span-full text-bad-fg" data-testid="answer-error">
             {error}
           </p>
         )}
-        <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:h-5 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">
+        <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:col-start-1 sm:h-5 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">
           {suspect !== null && (
             <>
               <span className="font-semibold">{photoLabel(suspect)}</span>
@@ -562,7 +562,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             </p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-[var(--answers)]">
           <button
             type="button"
             className={`${answerButton} min-w-48 justify-center`}
@@ -639,7 +639,10 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <button type="button" className={buttonClass} disabled={suspect === null} aria-keyshortcuts="Z" title="Toggle between the whole photo and zoomed (Z). The wheel zooms and a drag moves it." onClick={once(zoom)}>
             Zoom <Kbd>Z</Kbd>
           </button>
-          <div className="ml-auto flex flex-col items-end gap-1">
+        </div>
+        {/* One line on a phone, so the accepted turns cost the photo no height. */}
+        <div className="flex items-center justify-between gap-2 sm:contents">
+          <div className="ml-auto flex min-w-0 justify-end max-sm:text-xs max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0">
             {progress !== null ? (
               <Progress noun="Photos" done={progress.answered} left={progress.left} />
             ) : (
@@ -649,35 +652,35 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )
             )}
-            {/* Kept in place while nothing is accepted, so no answer button moves when the first turn is. */}
-            <div className={`flex items-center gap-2 ${accepted.length === 0 ? "invisible" : ""}`} data-testid="accepted-bar">
-              <span data-testid="accepted-count" className="font-semibold tabular-nums">
-                {plural(accepted.length, "turn", "turns")} accepted
-              </span>
-              <button
-                type="button"
-                className={buttonClass}
-                disabled={accepted.length === 0}
-                title={accepted.length === 0 ? "No turn has been accepted yet" : "Take every accepted turn out of the queue"}
-                onClick={pressed(props.onClearAccepted)}
-              >
-                Clear
-              </button>
-              <button
-                type="button"
-                className={primaryClass}
-                disabled={accepted.length === 0 || runBlock !== null}
-                title={
-                  runBlock ??
-                  (accepted.length === 0
-                    ? "No turn has been accepted yet"
-                    : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies")
-                }
-                onClick={props.onApplyAccepted}
-              >
-                Apply {accepted.length} accepted
-              </button>
-            </div>
+          </div>
+          {/* Beside the buttons on a wider screen, and reserved while empty, so nothing moves when the first turn is accepted. */}
+          <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible" : ""}`} data-testid="accepted-bar">
+            <span data-testid="accepted-count" className="font-semibold tabular-nums max-sm:sr-only">
+              {plural(accepted.length, "turn", "turns")} accepted
+            </span>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={accepted.length === 0}
+              title={accepted.length === 0 ? "No turn has been accepted yet" : "Take every accepted turn out of the queue"}
+              onClick={pressed(props.onClearAccepted)}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className={primaryClass}
+              disabled={accepted.length === 0 || runBlock !== null}
+              title={
+                runBlock ??
+                (accepted.length === 0
+                  ? "No turn has been accepted yet"
+                  : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies")
+              }
+              onClick={props.onApplyAccepted}
+            >
+              Apply {accepted.length} accepted
+            </button>
           </div>
         </div>
       </div>

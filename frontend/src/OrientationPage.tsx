@@ -72,6 +72,20 @@ const AHEAD = 40;
 // The room under the grid's last row for the apply bar, which a wrapped bar or a message can raise up to the second figure.
 const APPLY_ROOM = 56;
 const APPLY_ROOM_MOST = 220;
+const NARROW = "(max-width: 639px)";
+
+// Whether the screen is under Tailwind's sm width, where the Review row has to be shorter.
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(NARROW).matches === true);
+  useEffect(() => {
+    const query = window.matchMedia?.(NARROW);
+    if (query === undefined) return;
+    const follow = () => setNarrow(query.matches);
+    query.addEventListener("change", follow);
+    return () => query.removeEventListener("change", follow);
+  }, []);
+  return narrow;
+}
 export const SEARCH_PRESETS = ["a photo rotated sideways", "an upside-down photo"] as const;
 // Immich's smart search answers at most this many results, and the route refuses a larger limit.
 export const SEARCH_LIMIT_MAX = 1000;
@@ -553,6 +567,7 @@ async function storedDismissal(suspect: Suspect): Promise<Suspect | null> {
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
   const { unsaved, setUnsaved, panel, setPanel, density, setDensity, shownWalk, note, setNote, query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
+  const narrow = useNarrow();
   const filterKey = queryKey(query);
   const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, failed, bulkFailed, dismissFailed, dropped, closeDropped } = turns;
   const runActive = runningRun(run);
@@ -1359,11 +1374,19 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   );
   const anyFailed = failed.size > 0 || bulkFailed !== null;
   const clearTurns = () => edit(accepted.map((entry) => entry.suspect.asset_id), clearAccepted);
+  const question = view === "suspects" && (
+    <span className="flex min-w-0 items-center gap-2 text-sm max-sm:flex-1">
+      <span className="font-medium max-sm:text-xs">Which way up should the photo be?</span>
+      <button type="button" className="rounded text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" title="Show the keyboard shortcuts and how to answer (?)" onClick={() => setHelp(true)}>
+        Keys
+      </button>
+    </span>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="orientation-page">
       <div className="contents" onClick={focusView}>
-        <FindPhotos open={panelOpen} onPress={setPanel}>
+        <FindPhotos open={panelOpen} onPress={setPanel} aside={narrow && question}>
           <OrientationSources onChanged={refresh} />
           <ClipScan onChanged={refreshForScan} />
           <RotationScan onChanged={refreshForScan} />
@@ -1377,59 +1400,68 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       ) : (
         <>
           <div className="contents" onClick={focusView}>
-            <div className="space-y-1.5 border-b border-line bg-panel px-3 py-2" data-testid="review-bar">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-2" data-testid="review-row">
-                {viewSwitch}
-                <select
-                  aria-label="Status"
-                  value={query.status ?? "all"}
-                  title="Show only the suspects of one status. This filters the view only."
-                  onChange={(event) => setQuery({ status: event.target.value === "all" ? null : (event.target.value as SuspectStatus) })}
-                  className={`${field} sm:hidden`}
-                >
-                  {statusOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <LayoutSwitch value={layout} onChange={changeLayout} />
-                <div className="hidden sm:block">
-                  <Segmented<SuspectStatus | "all"> label="Status" value={query.status ?? "all"} onChange={(value) => setQuery({ status: value === "all" ? null : value })} options={statusOptions} />
-                </div>
-                <FiltersMenu query={query} setQuery={setQuery} counts={counts} select={single ? null : select} />
-                {!single && <CardSizeControl value={density} onChange={setDensity} noun="suspect" />}
-                <p className="ml-auto text-sm tabular-nums" aria-live="polite">
-                  <span data-testid="suspect-count" className="font-semibold">
-                    {total !== null ? plural(total, "suspect", "suspects") : listing.error !== null ? "Suspects unavailable" : "Loading suspects"}
-                  </span>
-                </p>
-                <button type="button" className={`${buttonClass} inline-flex h-8 items-center px-2`} aria-label="Refresh" title="Read the suspects again, to show what the scans and other sources added. Nothing is changed in Immich." onClick={refresh}>
-                  <RefreshIcon />
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="question-row">
-                <span className="font-medium">Which way up should the photo be?</span>
-                <button type="button" className="rounded text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" title="Show the keyboard shortcuts and how to answer (?)" onClick={() => setHelp(true)}>
-                  Keys
-                </button>
-                {note !== null && !single && (
-                  <p role="status" data-testid="orientation-note" className="min-w-0 flex-1 truncate text-muted" title={note}>
-                    {note}
+            <div className="space-y-1 border-b border-line bg-panel px-3 py-1" data-testid="review-bar">
+              <div className="flex flex-col gap-1 sm:gap-1.5 2xl:flex-row 2xl:items-center 2xl:gap-4">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 2xl:flex-1" data-testid="review-row">
+                  {viewSwitch}
+                  {narrow ? (
+                    <select
+                      aria-label="Status"
+                      value={query.status ?? "all"}
+                      title="Show only the suspects of one status. This filters the view only."
+                      onChange={(event) => setQuery({ status: event.target.value === "all" ? null : (event.target.value as SuspectStatus) })}
+                      className={field}
+                    >
+                      {statusOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  <LayoutSwitch value={layout} onChange={changeLayout} />
+                  {!narrow && <Segmented<SuspectStatus | "all"> label="Status" value={query.status ?? "all"} onChange={(value) => setQuery({ status: value === "all" ? null : value })} options={statusOptions} />}
+                  <FiltersMenu query={query} setQuery={setQuery} counts={counts} select={single ? null : select} />
+                  {!single && <CardSizeControl value={density} onChange={setDensity} noun="suspect" />}
+                  <p className="ml-auto text-sm tabular-nums" aria-live="polite">
+                    <span data-testid="suspect-count" className="font-semibold">
+                      {total !== null ? (
+                        <>
+                          {total}
+                          {/* The number alone keeps the row on two lines of a phone. */}
+                          <span className="max-sm:sr-only">{total === 1 ? " suspect" : " suspects"}</span>
+                        </>
+                      ) : listing.error !== null ? (
+                        "Suspects unavailable"
+                      ) : (
+                        "Loading suspects"
+                      )}
+                    </span>
                   </p>
-                )}
-                {query.source === BULK_SOURCE && query.compared !== true && (
-                  // A card still settling a dismiss or restore could be read as pending, so the action waits for it.
-                  <button
-                    type="button"
-                    className={`${buttonClass} ml-auto py-0.5`}
-                    disabled={bulkBlock !== null}
-                    title={bulkBlock ?? "Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."}
-                    onClick={() => setBulk(true)}
-                  >
-                    Accept all proposed turns at or above...
+                  <button type="button" className={`${buttonClass} inline-flex h-8 items-center px-2`} aria-label="Refresh" title="Read the suspects again, to show what the scans and other sources added. Nothing is changed in Immich." onClick={refresh}>
+                    <RefreshIcon />
                   </button>
-                )}
+                </div>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm empty:hidden" data-testid="question-row">
+                  {!narrow && question}
+                  {note !== null && !single && (
+                    <p role="status" data-testid="orientation-note" className="min-w-0 flex-1 truncate text-muted 2xl:max-w-md" title={note}>
+                      {note}
+                    </p>
+                  )}
+                  {query.source === BULK_SOURCE && query.compared !== true && (
+                    // A card still settling a dismiss or restore could be read as pending, so the action waits for it.
+                    <button
+                      type="button"
+                      className={`${buttonClass} ml-auto py-0.5`}
+                      disabled={bulkBlock !== null}
+                      title={bulkBlock ?? "Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."}
+                      onClick={() => setBulk(true)}
+                    >
+                      Accept all proposed turns at or above...
+                    </button>
+                  )}
+                </div>
               </div>
               {single && <PageMessages messages={messages} />}
               {single && turnsFailed}
