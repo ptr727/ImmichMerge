@@ -41,14 +41,6 @@ export function noteRepicked(walk: Walk, assetId: string): Walk {
   return { ...walk, errors: new Map(walk.errors).set(assetId, { ...held, repicked: true }) };
 }
 
-export function noteCorrecting(walk: Walk, assetId: string, turn: 0 | Turn): Walk {
-  return noteRepicked({ ...walk, repicks: new Map(walk.repicks).set(assetId, turn) }, assetId);
-}
-
-export function dropRepick(walk: Walk, assetId: string): Walk {
-  return walk.repicks.has(assetId) ? { ...walk, repicks: withoutKeys(walk.repicks, [assetId]) } : walk;
-}
-
 export function retryAnswer(walk: Walk, assetId: string, retrying: boolean): Walk {
   const held = walk.errors.get(assetId);
   if (held === undefined || (held.retrying === true) === retrying) return walk;
@@ -84,8 +76,6 @@ export interface Walk {
   // The dismissals sent and not yet answered, which the progress counts already.
   sending: ReadonlySet<string>;
   queued: ReadonlySet<string>;
-  repicks: ReadonlyMap<string, 0 | Turn>;
-  unanswered: ReadonlySet<string>;
   // The accepted turn a new pick dropped, by asset.
   dropped: ReadonlyMap<string, Turn>;
   // The photos seen whose accepted turn a read dropped, which are offered again, and which drop of each was taken up.
@@ -110,8 +100,6 @@ export const emptyWalk = (key: string): Walk => ({
   dismissed: new Set(),
   sending: new Set(),
   queued: new Set(),
-  repicks: new Map(),
-  unanswered: new Set(),
   dropped: new Map(),
   reopen: new Set(),
   offered: new Map(),
@@ -358,8 +346,7 @@ export function removeSeen(walk: Walk, assetIds: readonly string[], mode: SeekMo
   const trail = walk.trail.filter(kept);
   const before = walk.trail.slice(0, walk.at).filter(kept).length;
   const errors = new Map([...walk.errors].filter(([id]) => !changed.has(id)));
-  const repicks = withoutKeys(walk.repicks, assetIds);
-  const rest = { ...walk, trail, errors, repicks, at: Math.max(0, before - 1) };
+  const rest = { ...walk, trail, errors, at: Math.max(0, before - 1) };
   if (anchor === undefined) return rest;
   if (stays !== null) {
     const { patch, turn, text } = after(stays.asset_id);

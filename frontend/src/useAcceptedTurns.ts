@@ -21,6 +21,8 @@ export interface AcceptedTurns {
   read: () => Promise<void>;
   // Resolves once every write made so far is answered.
   settled: () => Promise<void>;
+  send: <T>(assetIds: readonly string[], call: () => Promise<T>) => Promise<T>;
+  keep: (suspect: Suspect, turn: Turn) => void;
   // Why the last write for a card failed, by asset.
   failed: ReadonlyMap<string, string>;
   // Why the last bulk accept could not be stored, which outlives its dialog.
@@ -256,6 +258,20 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
     [mark, commit, onDropped, closeDrops],
   );
 
+  const keep = useCallback(
+    (suspect: Suspect, turn: Turn) => {
+      const id = suspect.asset_id;
+      const entry: AcceptedEntry = { suspect, turn, accepted: true, bulk: false };
+      mark([id], 0);
+      stored.current.set(id, entry);
+      unsaved.current.delete(id);
+      setFailed((previous) => withoutKeys(previous, [id]));
+      closeDrops([id]);
+      commit(new Map(reviewRef.current).set(id, entry));
+    },
+    [mark, closeDrops, commit],
+  );
+
   const storeBulk = useCallback(
     async (result: BulkResult): Promise<BulkResult> => {
       const taken = acceptedEntries(result.review).filter((entry) => entry.bulk === true);
@@ -309,7 +325,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   }, []);
   const shownRetrying = useMemo(() => new Set([...retrying].filter((id) => (id === BULK ? bulkFailed !== null : failed.has(id)))), [retrying, failed, bulkFailed]);
   return useMemo(
-    () => ({ review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError, dropped, closeDropped: closeDrops, retrying: shownRetrying }),
-    [review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError, dropped, closeDrops, shownRetrying],
+    () => ({ review, current, edit, match, forget, storeBulk, read, settled, send, keep, failed, bulkFailed, dismissFailed, readError, dropped, closeDropped: closeDrops, retrying: shownRetrying }),
+    [review, current, edit, match, forget, storeBulk, read, settled, send, keep, failed, bulkFailed, dismissFailed, readError, dropped, closeDrops, shownRetrying],
   );
 }

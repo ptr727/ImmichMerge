@@ -491,7 +491,7 @@ The grid is for the easy cards, where many fit on a screen.
 One at a time shows one photo large, in its four turns, with its answers under it.
 
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
-- A double click or a double tap on a turn picks it and goes on, as **Next photo** does. It records nothing while zoomed.
+- A double click on a turn picks it and goes on, as **Next photo** does. It records nothing while zoomed.
 - Picture 1 is the photo as it is, and is marked **Current**.
 - Enter accepts the pick, D says **1 is already upright**, and X says **Can't tell**.
 - With a turn picked or accepted, D records nothing, and says how to answer.
@@ -507,8 +507,10 @@ An answer waits for the photo to load, and one that fails to load is passed with
 
 A photo you dismissed is still reached with Previous, and shows its answer.
 To correct that answer, pick a picture, then press Right, **Next photo**, or Enter.
-D and X replace it too, and where it already matches they say so and change nothing.
-With no new pick, Enter or the **Restore** button restores the photo, and Right goes on and changes nothing.
+D and X replace it at once, and where it already matches they say so and change nothing.
+A pick that matches the stored answer changes nothing either, and going on keeps the answer.
+A pick you leave without recording is dropped.
+With no pick, Enter or the **Restore** button restores the photo, and Right goes on and changes nothing.
 Enter pressed twice on the same photo takes no answer back.
 With the focus in **Find photos** or in a menu, no key answers the photo.
 Right then stays on a photo with a pick you have not accepted, and says to click the picked picture first.
@@ -516,8 +518,8 @@ Where an answer cannot be saved, the view stays on its photo and names the faile
 The failed photo is also the first one offered after your next answer.
 A later try that saves it stays on screen instead of going on, and Right then goes to the first photo still unanswered.
 Where the photo was dismissed already with another answer, the page says which, and you can correct it from there.
-A correction restores the photo and then answers it.
-Where the answer fails, the page says the photo is unanswered again.
+Where a correction fails, the page names the photo and reads the list again.
+It then says that the new answer was not saved and the old one stands.
 When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
 A photo you saw is offered again when its accepted turn is dropped and it still waits for an answer.
 Cards cannot be selected in this layout, and **Apply N accepted** stands in the answer bar.

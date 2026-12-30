@@ -270,6 +270,8 @@ def test_every_supported_route_answers_and_fits_its_model(
     ok(client, "POST", "/api/orientation/flags", json={"asset_id": A})
     ok(client, "POST", "/api/orientation/unpair", json={"asset_ids": [A]})
     ok(client, "POST", "/api/orientation/dismiss", json={"asset_ids": [A]})
+    again = {"asset_id": A, "answer": "unclear", "edits_fingerprint": edits_fingerprint([])}
+    ok(client, "POST", "/api/orientation/correct", json=again)
     ok(client, "POST", "/api/orientation/restore", json={"asset_ids": [A]})
     ok(client, "GET", "/api/orientation/suspects")
     turn = {"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}
