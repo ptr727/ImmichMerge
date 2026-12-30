@@ -38,6 +38,7 @@ import {
   clearError,
   closeReopen,
   currentSeen,
+  failureNow,
   fromTurned,
   listedIndex,
   noteDropped,
@@ -274,7 +275,16 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const natural: Size = held.natural ?? (suspect !== null && suspect.width > 0 && suspect.height > 0 ? { width: suspect.width, height: suspect.height } : { width: 1, height: 1 });
 
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => root.current?.focus({ preventScroll: true }), []);
+  // Whether the last thing focused was outside this view, which stands once that control goes and the focus with it.
+  const outside = useRef(false);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      outside.current = !(event.target instanceof Node && root.current?.contains(event.target));
+    };
+    document.addEventListener("focusin", onFocus);
+    root.current?.focus({ preventScroll: true });
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
 
   // When the reply to a photo answered again landed.
   // Its answer keys would restore it, so they wait a moment.
@@ -289,6 +299,12 @@ export default function OneAtATime(props: OneAtATimeProps) {
   // The photo an answer key was refused on, for as long as the reason holds.
   const [hinted, setHinted] = useState<string | null>(null);
 
+  // The photo Enter last answered, until another is shown.
+  const entered = useRef<string | null>(null);
+  useEffect(() => {
+    if (entered.current !== id) entered.current = null;
+  }, [id]);
+
   // A photo answered again after a failure may hold another answer, so the view stays on it.
   const goOn = (send: () => boolean, dismisses: boolean) => {
     if (settling) {
@@ -302,7 +318,18 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const keeps = entry === undefined || entry.turn === 0;
   // Upright says so of the unturned picture, so it is taken only while that one is on screen.
   const unturnedHidden = alone && ran === null && suspect?.status === "pending" && shownAlone !== 0;
+  // What an answer key says of an answered photo.
+  const answered =
+    ran !== null || suspect === null
+      ? null
+      : suspect.status === "dismissed"
+        ? "This photo is already answered. The Restore button takes it back."
+        : suspect.status === "pending" && entry?.accepted === true
+          ? "This photo's turn is already accepted. Its button takes it back."
+          : null;
   if (hinted !== null && !(hinted === shownKey && (unturnedHidden || ran !== null || waiting !== null || settling))) setHinted(null);
+  const [told, setTold] = useState<string | null>(null);
+  if (told !== null && !(told === shownKey && answered !== null)) setTold(null);
   const refused = () => {
     if (ran === null && waiting === null) return false;
     setHinted(shownKey);
@@ -387,10 +414,23 @@ export default function OneAtATime(props: OneAtATimeProps) {
       }
       const letter = event.key.toLowerCase();
       const angle = angleForKey(event.key);
-      if (letter === "b") back();
-      else if (suspect === null) return;
+      if (letter === "b") {
+        back();
+        event.preventDefault();
+        return;
+      }
+      if (suspect === null) return;
+      // A key pressed in the panel, a menu, or any other control outside the view answers nothing.
+      const away = target === document.body ? outside.current : !root.current?.contains(target);
+      if (away && (angle !== null || event.key === "Enter" || letter === "d" || letter === "x")) return;
+      // An answer key never takes an answer back: D and X on a dismissed photo, and Enter pressed again before another photo.
+      const again = event.key === "Enter" ? entered.current === id : (letter === "d" || letter === "x") && suspect.status === "dismissed";
+      if (again && answered !== null && !settling) setTold(shownKey);
       else if (angle !== null) pick(angle);
-      else if (event.key === "Enter") accept();
+      else if (event.key === "Enter") {
+        if (!settling && waiting === null) entered.current = id;
+        accept();
+      }
       else if (letter === "d") upright();
       else if (letter === "x") cannotTell();
       else if (letter === "f") setAlone((previous) => !previous);
@@ -434,11 +474,24 @@ export default function OneAtATime(props: OneAtATimeProps) {
             : progress !== null && progress.left > 0
               ? `Nothing further is left to answer. ${plural(progress.left, "suspect", "suspects")} passed over: Previous walks back.`
               : "Nothing is left to answer.";
-  const error = id === null ? undefined : walk.errors.get(id)?.text;
+  const failure = id === null ? undefined : walk.errors.get(id);
+  const error = failure === undefined ? undefined : failureNow(failure, suspect?.status);
   const unsaved = [...walk.errors].filter(([other]) => other !== id);
   const droppedTurn = id !== null && entry?.accepted !== true && suspect?.status === "pending" ? walk.dropped.get(id) : undefined;
   const hint =
-    hinted !== shownKey ? null : ran !== null ? "It takes no answer now. Press Right for another photo." : waiting !== null ? waiting : settling ? SAVED_WAIT : unturnedHidden ? "Press 1 to see the photo as it is first" : null;
+    told === shownKey
+      ? answered
+      : hinted !== shownKey
+        ? null
+        : ran !== null
+          ? "It takes no answer now. Press Right for another photo."
+          : waiting !== null
+            ? waiting
+            : settling
+              ? SAVED_WAIT
+              : unturnedHidden
+                ? "Press 1 to see the photo as it is first"
+                : null;
   const said = hint ?? note;
   const link = suspect === null ? null : immichLink(externalUrl, `/photos/${suspect.asset_id}`);
   const plan = suspect === null ? null : acceptPlan(suspect, entry, accepted.length);
@@ -505,7 +558,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
         {unsaved.length > 0 && (
           <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
             <span>
-              {photoLabel({ asset_id: unsaved[0][0] })} was not saved. {unsaved[0][1].text}
+              {photoLabel({ asset_id: unsaved[0][0] })} was not saved. {failureNow(unsaved[0][1], walk.trail.find((item) => item.suspect.asset_id === unsaved[0][0])?.suspect.status)}
               {unsaved.length > 1 && ` (${unsaved.length - 1} more)`}
             </span>
             <button type="button" className={buttonClass} title="Go to the photo whose answer was not saved" onClick={pressed(() => setWalk((previous) => showSeen(previous, unsaved[0][0])))}>
@@ -514,8 +567,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
           </div>
         )}
         {error !== undefined && (
-          <p role="alert" className="col-span-full text-bad-fg" data-testid="answer-error">
-            {error}
+          <p className="col-span-full text-bad-fg">
+            <span role="alert" data-testid="answer-error">
+              {error}
+            </span>
+            {failure?.retrying === true && <span data-testid="retrying"> Trying again...</span>}
           </p>
         )}
         <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:col-start-1 sm:h-5 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">

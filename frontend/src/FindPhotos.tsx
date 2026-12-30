@@ -47,9 +47,19 @@ export default function FindPhotos({ open, onPress, aside, children }: Props) {
           </button>
           {/* Takes the room the question leaves, and its own line on a narrow screen. */}
           {!open && (running.length > 0 || notes.length > 0 || failures.length > 0) && (
-            <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 sm:order-none sm:flex-1 sm:basis-0 sm:flex-nowrap sm:overflow-hidden" data-testid="find-scans">
+            <div
+              className={`order-last flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 sm:order-none sm:flex-1 sm:basis-0 sm:flex-nowrap sm:overflow-hidden ${failures.length > 0 ? "sm:min-w-40" : ""}`}
+              data-testid="find-scans"
+            >
+              {/* First, and never under a width that still says what failed, so the rest is cut before it. */}
+              {failures.length > 0 && (
+                <span role="alert" className="min-w-0 basis-full truncate text-sm text-bad-fg sm:min-w-40 sm:basis-auto" title={failures.map((failure) => failure.text).join("\n")} data-testid="find-failure">
+                  {failures[0].text}
+                  {failures.length > 1 && ` (${failures.length - 1} more)`}
+                </span>
+              )}
               {running.map(([id, row]) => (
-                <span key={id} className="flex min-w-0 shrink-[100] items-center gap-2 overflow-hidden text-sm sm:min-w-52" title={`${row.name}: ${row.detail}`} data-testid="find-running">
+                <span key={id} className="flex min-w-0 shrink-[100] items-center gap-2 overflow-hidden text-sm" title={`${row.name}: ${row.detail}`} data-testid="find-running">
                   {row.progress !== null && <progress aria-label={`${row.name}, progress`} value={row.progress.done} max={row.progress.total} className="w-24 shrink-0" />}
                   <span className="truncate">
                     <span className="font-medium">{row.name}</span>
@@ -58,27 +68,20 @@ export default function FindPhotos({ open, onPress, aside, children }: Props) {
                 </span>
               ))}
               {notes.map((note) => (
-                <span key={note.key} className="min-w-0 shrink-[10] truncate text-sm sm:min-w-32" title={note.text} data-testid="find-note">
+                <span key={note.key} className="min-w-0 shrink-[10] truncate text-sm" title={note.text} data-testid="find-note">
                   {note.text}
-                </span>
-              ))}
-              {/* Shrinks last, and never under a width that still says what failed. */}
-              {failures.map((failure) => (
-                <span key={failure.key} role="alert" className="min-w-40 truncate text-sm text-bad-fg" title={failure.text} data-testid="find-failure">
-                  {failure.text}
                 </span>
               ))}
             </div>
           )}
-          {aside !== undefined && <div className="flex min-w-0 flex-1 justify-end sm:ml-auto sm:flex-none">{aside}</div>}
+          {aside !== undefined && <div className={`flex min-w-0 flex-1 justify-end sm:ml-auto ${!open && failures.length > 0 ? "sm:flex-initial sm:overflow-hidden" : "sm:flex-none"}`}>{aside}</div>}
           {/* The names alone, so a screen reader hears a scan start and end and not every count. */}
           <span role="status" className="sr-only" data-testid="find-status">
             {open ? "" : status}
           </span>
         </div>
         {/* Hidden rather than left out, since each row follows its scan and reads the queue again for it. */}
-        {/* A press inside counts as the user's, so a scan that adds photos does not close the panel under them. */}
-        <div id="find-photos-rows" hidden={!open} onClickCapture={() => onPress(true)}>
+        <div id="find-photos-rows" hidden={!open}>
           <div className="mt-2 flex max-h-[45vh] flex-col gap-3 overflow-y-auto">{children}</div>
         </div>
       </section>

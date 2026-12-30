@@ -9,6 +9,8 @@ interface Props {
   select: { disabled: boolean; title: string; run: () => void };
   selected: number;
   hiddenSelected: number;
+  // Whether every suspect of the filter is read, so a card not among them is one the filter hides.
+  wholeList: boolean;
   onClearSelection: () => void;
   accepted: number;
   selectedAccepted: number;
@@ -28,7 +30,7 @@ export default function ApplyBar({ ref, ...props }: Props) {
           Select visible
         </button>
         <span data-testid="selected-count" className="tabular-nums text-muted">
-          {selected} selected{hiddenSelected > 0 ? `, ${hiddenSelected} hidden by the filter` : ""}
+          {selected} selected{hiddenSelected > 0 ? `, ${hiddenSelected} ${props.wholeList ? "hidden by the filter" : "not in the loaded list"}` : ""}
         </span>
         <button type="button" className={buttonClass} disabled={selected === 0} title={selected === 0 ? "No card is selected" : "Clear the selection (Esc)"} onClick={props.onClearSelection}>
           Clear selection

@@ -436,7 +436,7 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
     expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id] } }]);
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
-    expect(screen.getByTestId("orientation-note").textContent).toBe("Dismissed. The dismissed filter can restore it.");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it.");
 
     press(2, "1");
     fireEvent.click(within(card(2)).getByRole("button", { name: "Keep as is" }));
@@ -1246,7 +1246,7 @@ describe("OrientationPage", () => {
     fireEvent.click(within(card(3)).getByRole("button", { name: "Unpair" }));
     // The button turns disabled while the unpair is out, so its card takes the focus.
     expect(document.activeElement).toBe(card(3));
-    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Unpaired. Both copies show pending unless one has a fix, so this one can be turned."));
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. Both copies show pending unless one has a fix, so this one can be turned."));
     expect(server.posts).toEqual([{ url: "/api/orientation/unpair", body: { asset_ids: [suspect(3).asset_id] } }]);
     await waitFor(() => expect(card(3).dataset.status).toBe("pending"));
   });
@@ -2467,7 +2467,7 @@ describe("one photo at a time", () => {
     await lostUpright();
     key("x");
     expect(shown()).toBe(id(1));
-    await waitFor(() => expect(screen.getByTestId("answer-error").textContent).toBe("Not changed: it was already dismissed as already upright. Enter or D restores it first."));
+    await waitFor(() => expect(screen.getByTestId("answer-error").textContent).toBe("Not changed: it was already dismissed as already upright. The Restore button restores it first."));
     expect(shown()).toBe(id(1));
     expect(screen.getByTestId("suspect-status")).toBeTruthy();
     expect(button(/^Restore/)).toBeTruthy();
@@ -2564,7 +2564,7 @@ describe("one photo at a time", () => {
     expect(document.activeElement).toBe(view);
   });
 
-  it("takes back a failed dismiss once a read shows the photo answered", async () => {
+  it("keeps a failed dismiss once a read shows the photo answered, and says what it shows", async () => {
     const server = await open(queue(2));
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
     await waitFor(() => expect(shown()).toBe(id(1)));
@@ -2579,9 +2579,8 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
     server.queue = [suspect(1, { status: "dismissed", dismiss_answer: "upright" }), suspect(2)];
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(screen.queryByTestId("unsaved")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Dismiss failed: Lost. It shows dismissed now."));
     expect(screen.queryByTestId("orientation-note")).toBeNull();
-    expect(screen.queryByTestId("answer-failure")).toBeNull();
   });
 
   it("takes back the alert of a turn the server stored but whose answer was lost", async () => {

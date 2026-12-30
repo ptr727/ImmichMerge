@@ -215,7 +215,7 @@ describe("useAcceptedTurns", () => {
     expect(at.current.failed.size).toBe(0);
   });
 
-  it("drops an earlier failure when the card is saved again, before that save is answered", async () => {
+  it("keeps an earlier failure while the card is saved again, and drops it once that is stored", async () => {
     const at = browser();
     server.refuse = "away";
     accept(at, a, 90);
@@ -224,9 +224,12 @@ describe("useAcceptedTurns", () => {
     server.refuse = null;
     const open = gate();
     toggle(at, a);
-    expect(at.current.failed.size).toBe(0);
+    expect(at.current.failed.size).toBe(1);
+    expect(at.current.retrying.size).toBe(1);
     open();
     await settle(at);
+    await waitFor(() => expect(at.current.failed.size).toBe(0));
+    expect(at.current.retrying.size).toBe(0);
   });
 
   it("ignores what a read started before a change says about that card", async () => {
@@ -307,7 +310,7 @@ describe("useAcceptedTurns", () => {
     act(() => at.current.match([suspect("a", { edits_fingerprint: "changed" })]));
     expect([...at.current.dropped.keys()]).toEqual(["a"]);
     expect(at.current.dropped.get("a")).toMatchObject({ turn: 90, fingerprint: "fp-a" });
-    act(() => at.current.closeDropped("a"));
+    act(() => at.current.closeDropped(["a"]));
     expect(at.current.dropped.size).toBe(0);
 
     accept(at, c, 90);

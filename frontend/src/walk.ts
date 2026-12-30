@@ -1,5 +1,5 @@
 // A photo is held by its asset id, never by its place, since a read moves the cards.
-import { SUSPECTS_PAGE, type AcceptedEntry } from "./SuspectCard";
+import { statusLabel, SUSPECTS_PAGE, type AcceptedEntry } from "./SuspectCard";
 import type { Suspect, SuspectQuery, SuspectStatus, Turn } from "./types";
 import type { View } from "./zoom";
 
@@ -21,8 +21,21 @@ export interface Seen {
 export interface Failure {
   text: string;
   from: SuspectStatus;
+  retrying?: boolean;
   // A turn's save, which the accepted turns keep track of too.
   save: boolean;
+}
+
+// What a failure says, with what the photo shows now where that has changed since.
+export function failureNow({ text, from }: { text: string; from: SuspectStatus | null }, now: SuspectStatus | undefined): string {
+  if (from === null || now === undefined || now === from) return text;
+  return `${text}${/[.!?]$/.test(text) ? "" : "."} It shows ${statusLabel(now).toLowerCase()} now.`;
+}
+
+export function retryAnswer(walk: Walk, assetId: string, retrying: boolean): Walk {
+  const held = walk.errors.get(assetId);
+  if (held === undefined || (held.retrying === true) === retrying) return walk;
+  return { ...walk, errors: new Map(walk.errors).set(assetId, { ...held, retrying }) };
 }
 
 // The photo on screen when a live run changed it, with the turn the run applied to it.
@@ -213,7 +226,11 @@ export function closeReopen(walk: Walk, assetId: string): Walk {
 // After an answer a photo whose answer was not saved comes first, and then one to be offered again.
 export function advance(walk: Walk, open: (suspect: Suspect) => boolean, mode: SeekMode): Walk {
   if (walk.seek !== null) return walk;
-  const failed = walk.trail.findIndex((entry, index) => index !== walk.at && walk.errors.has(entry.suspect.asset_id));
+  // One whose answer is on its way again needs nothing more.
+  const failed = walk.trail.findIndex((entry, index) => {
+    const failure = walk.errors.get(entry.suspect.asset_id);
+    return index !== walk.at && failure !== undefined && failure.retrying !== true;
+  });
   if (failed >= 0) return { ...walk, at: failed };
   const again = walk.trail.findIndex((entry, index) => index !== walk.at && walk.reopen.has(entry.suspect.asset_id) && open(entry.suspect));
   if (again >= 0) return { ...walk, at: again };
@@ -284,13 +301,7 @@ export function refreshSeen(walk: Walk, pages: Pages): Walk {
     changed = true;
     return next;
   });
-  // A listed photo that has left the status its answer was sent from has been answered since.
-  const answered = [...walk.errors].filter(([id, failure]) => {
-    const index = listedIndex(pages, id);
-    return index !== null && suspectAt(pages, index)!.status !== failure.from;
-  });
-  if (answered.length === 0) return changed ? { ...walk, trail } : walk;
-  return { ...walk, trail, errors: new Map([...walk.errors].filter(([id]) => !answered.some(([other]) => other === id))) };
+  return changed ? { ...walk, trail } : walk;
 }
 
 export interface RunResult {

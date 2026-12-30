@@ -28,7 +28,9 @@ export interface AcceptedTurns {
   readError: string | null;
   // The accepted turns a read took away, by asset, until the user acts on the card or closes the message.
   dropped: ReadonlyMap<string, DroppedTurn>;
-  closeDropped: (assetId: string) => void;
+  closeDropped: (assetIds: readonly string[]) => void;
+  // The failed turns, by asset, whose card is being written again.
+  retrying: ReadonlySet<string>;
 }
 
 export interface DroppedTurn {
@@ -41,16 +43,25 @@ export interface DroppedTurn {
 
 const NO_DROPS: ReadonlyMap<string, DroppedTurn> = new Map();
 
+const ignore = () => undefined;
+
+// The key a bulk accept tried again is held under.
+const BULK = "bulk";
+const NOT_RETRYING: ReadonlySet<string> = new Set();
+
 const NO_FAILURES: ReadonlyMap<string, string> = new Map();
 
 const without = (failed: ReadonlyMap<string, string>, assetIds: readonly string[]): ReadonlyMap<string, string> =>
   assetIds.some((id) => failed.has(id)) ? new Map([...failed].filter(([id]) => !assetIds.includes(id))) : failed;
 
 // `onDropped` is told each asset whose entry was dropped by something other than the user's own change to its card.
-export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => void): AcceptedTurns {
+// `onSaved` is told each asset whose accepted turn a write of the user's was answered for, stored or not.
+export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => void, onSaved: (assetIds: readonly string[], stored: boolean) => void = ignore): AcceptedTurns {
   const [review, setReview] = useState<Review>(EMPTY_REVIEW);
   const [failed, setFailed] = useState(NO_FAILURES);
   const [bulkFailed, setBulkFailed] = useState<string | null>(null);
+  // What failed and is on its way again, whose message stays until it lands.
+  const [retrying, setRetrying] = useState(NOT_RETRYING);
   const [readError, setReadError] = useState<string | null>(null);
   const [dropped, setDropped] = useState(NO_DROPS);
   const drops = useRef(0);
@@ -81,7 +92,6 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   const closeDrops = useCallback((assetIds: readonly string[]) => {
     setDropped((previous) => (assetIds.some((id) => previous.has(id)) ? new Map([...previous].filter(([id]) => !assetIds.includes(id))) : previous));
   }, []);
-  const closeDropped = useCallback((assetId: string) => closeDrops([assetId]), [closeDrops]);
   const noteDrops = useCallback((before: Review, after: Review, skip: (assetId: string) => boolean) => {
     const lost = [...before].filter(([id, entry]) => entry.accepted && after.get(id)?.accepted !== true && !skip(id));
     if (lost.length === 0) return;
@@ -107,16 +117,22 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       // A removal whose answer was lost shows as gone here, and it was the user's own.
       noteDrops(before, next, (id) => unsaved.current.get(id) === null);
       commit(next);
+      // A turn a read brings back was not lost.
+      closeDrops([...answered.keys()]);
       // A write can be stored and its answer lost, which this read then shows.
       const landed = [...unsaved.current].filter(([id, turn]) => !newer(id) && (answered.get(id)?.turn ?? null) === turn).map(([id]) => id);
       if (landed.length > 0) {
         for (const id of landed) unsaved.current.delete(id);
         setFailed((previous) => without(previous, landed));
+        onSaved(
+          landed.filter((id) => answered.has(id)),
+          true,
+        );
       }
       const gone = [...before.keys()].filter((id) => !next.has(id));
       if (gone.length > 0) onDropped(gone);
     },
-    [commit, onDropped, noteDrops],
+    [commit, onDropped, noteDrops, closeDrops, onSaved],
   );
 
   const read = useCallback(async () => {
@@ -155,13 +171,18 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
     (assetIds: readonly string[], call: () => Promise<unknown>, entry: AcceptedEntry | null) => {
       // Only the latest save of a card can fail it.
       for (const id of assetIds) unsaved.current.delete(id);
-      setFailed((previous) => without(previous, assetIds));
+      // A failure's message stays while its card is tried again, and goes once that is stored.
+      setRetrying((previous) => new Set([...previous, ...assetIds]));
+      const landed = () => setRetrying((previous) => new Set([...previous].filter((id) => !assetIds.includes(id))));
       send(assetIds, call).then(
         () => {
           for (const id of assetIds) {
             if (entry === null) stored.current.delete(id);
             else stored.current.set(id, entry);
           }
+          landed();
+          setFailed((previous) => without(previous, assetIds));
+          if (entry !== null) onSaved(assetIds, true);
         },
         (error: unknown) => {
           // A later write for the same card decides what it shows.
@@ -176,12 +197,14 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
           commit(next);
           for (const id of last) unsaved.current.set(id, entry?.turn ?? null);
           setFailed((previous) => new Map([...previous, ...last.map((id): [string, string] => [id, messageOf(error)])]));
+          landed();
+          if (entry !== null) onSaved(last, false);
           // The write may have been stored before its answer was lost, which only a read can tell.
           void read();
         },
       );
     },
-    [send, commit, read],
+    [send, commit, read, onSaved],
   );
 
   const edit = useCallback(
@@ -232,12 +255,16 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const taken = acceptedEntries(result.review).filter((entry) => entry.bulk === true);
       const earlier = acceptedEntries(reviewRef.current).filter((entry) => entry.bulk === true);
       const touched = [...new Set([...earlier, ...taken].map((entry) => entry.suspect.asset_id))];
-      setBulkFailed(null);
+      setRetrying((previous) => new Set(previous).add(BULK));
+      const landed = () => setRetrying((previous) => new Set([...previous].filter((id) => id !== BULK)));
       const { turns } = await send(touched, () => acceptBulkTurns(taken)).catch((error: unknown) => {
         setBulkFailed(messageOf(error));
+        landed();
         void read();
         throw error;
       });
+      landed();
+      setBulkFailed(null);
       // A read still out may predate this answer.
       lastRead.current += 1;
       adopt(turns, clock.current);
@@ -248,9 +275,13 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const count = (wanted: boolean | undefined): number => states.filter((state) => state === wanted).length;
       const { paired, changed, picked } = result.skipped;
       const passed = taken.filter((_, place) => states[place] === undefined).map((entry) => entry.suspect.asset_id);
+      onSaved(
+        taken.filter((_, place) => states[place] !== undefined).map((entry) => entry.suspect.asset_id),
+        true,
+      );
       return { ...result, accepted: count(true), passed, skipped: { paired, changed: changed + count(undefined), picked: picked + count(false) } };
     },
-    [send, adopt, read, closeDrops],
+    [send, adopt, read, closeDrops, onSaved],
   );
 
   // Leaving the page would lose the writes not yet answered, so the browser asks first.
@@ -268,9 +299,11 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
     unsaved.current.clear();
     setFailed(NO_FAILURES);
     setBulkFailed(null);
+    setRetrying(NOT_RETRYING);
   }, []);
+  const shownRetrying = useMemo(() => new Set([...retrying].filter((id) => (id === BULK ? bulkFailed !== null : failed.has(id)))), [retrying, failed, bulkFailed]);
   return useMemo(
-    () => ({ review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError, dropped, closeDropped }),
-    [review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError, dropped, closeDropped],
+    () => ({ review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError, dropped, closeDropped: closeDrops, retrying: shownRetrying }),
+    [review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError, dropped, closeDrops, shownRetrying],
   );
 }

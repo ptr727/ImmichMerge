@@ -77,6 +77,17 @@ function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: (
   const dialog = useRef<HTMLDivElement>(null);
   useFocusTrap(dialog);
   useEffect(() => dialog.current?.querySelector<HTMLElement>("input:checked")?.focus(), []);
+  // The menu hangs from its button's right side, or from its left where that would run it off the window.
+  // Checked after every render, since a filter set here widens the button and can wrap it to the row's start.
+  useLayoutEffect(() => {
+    const box = dialog.current;
+    if (box === null) return;
+    box.style.left = "";
+    box.style.right = "";
+    if (box.getBoundingClientRect().left >= 0) return;
+    box.style.left = "0";
+    box.style.right = "auto";
+  });
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -140,7 +151,7 @@ function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: (
         <button
           type="button"
           role="switch"
-          aria-checked={query.compared}
+          aria-checked={query.compared === true}
           disabled={comparedOff}
           className={`${buttonClass} flex w-full items-center justify-between gap-2 text-left`}
           title={

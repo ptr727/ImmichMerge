@@ -7,6 +7,8 @@ export interface PageMessage {
   // Whether an answer was not saved, rather than something the page did by itself.
   failed: boolean;
   text: string;
+  // The answer is on its way again.
+  retrying?: boolean;
   name: string;
   close: () => void;
 }
@@ -22,11 +24,14 @@ export default function PageMessages({ messages }: { messages: readonly PageMess
       {messages.map((message) => (
         <li
           key={message.key}
-          role={message.failed ? "alert" : "status"}
           data-testid={message.failed ? "answer-failure" : "turn-dropped"}
           className={`flex items-center gap-2 rounded px-2 py-1 ${message.failed ? "bg-bad-bg text-bad-fg" : "bg-warn-bg text-warn-fg"}`}
         >
-          <span className="min-w-0 flex-1">{message.text}</span>
+          <span className="min-w-0 flex-1">
+            <span role={message.failed ? "alert" : "status"}>{message.text}</span>
+            {/* Outside the alert, so the failure is not read out again. */}
+            {message.retrying === true && <span data-testid="retrying"> Trying again...</span>}
+          </span>
           <button type="button" className={buttonClass} aria-label={`Close the message about ${message.name}`} title="Close this message" onClick={press(message.close)}>
             Close
           </button>
