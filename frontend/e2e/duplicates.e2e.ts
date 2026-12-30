@@ -65,6 +65,27 @@ async function looksThroughTheGrid(page: Page, first: string): Promise<void> {
   await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", first);
 }
 
+// How many pairs stand across at each card size, and that the focused card's photos and answers fit the screen.
+async function sizesTheCards(page: Page): Promise<void> {
+  const card = page.locator("[data-card]");
+  const columns = () => page.getByTestId("duplicate-grid").locator(":scope > div").evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+  for (const [width, height, across] of [
+    [1280, 720, { Small: 3, Medium: 2, Large: 1 }],
+    [1920, 1080, { Small: 4, Medium: 3, Large: 2 }],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const [size, expected] of Object.entries(across)) {
+      await page.getByRole("radio", { name: `${size} cards` }).click();
+      await expect.poll(columns).toBe(expected);
+      await expect(card.getByRole("button", { name: /^Skip/ })).toBeInViewport({ ratio: 1 });
+      await expect(card.getByRole("button", { name: "Open Photo A in One at a time" })).toBeInViewport({ ratio: 1 });
+      expect((await card.getByTestId("card-status").boundingBox())!.height).toBe(48);
+    }
+    await page.getByRole("radio", { name: "Medium cards" }).click();
+    expect((await card.getByRole("button", { name: "Open Photo A in One at a time" }).boundingBox())!.width).toBeGreaterThan(290);
+  }
+}
+
 test.afterAll(async ({ request }) => {
   const document = (await (await request.get(`${SMALL}/api/duplicates`)).json()) as { state: string };
   if (document.state === "running") expect((await request.post(`${SMALL}/api/duplicates/stop`, { data: {} })).ok()).toBe(true);
@@ -173,6 +194,7 @@ test("answers a card in the grid by pointer, and keeps the focus on it", async (
   await expect(card.getByTestId("card-answer")).toContainText("alignment engine:");
   await expect(card).toBeFocused();
   expect(await card.boundingBox()).toEqual(before);
+  await sizesTheCards(page);
   await page.setViewportSize({ width: 390, height: 800 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   await expect.poll(() => page.getByTestId("duplicate-grid").evaluate((grid) => grid.scrollWidth - grid.clientWidth)).toBe(0);

@@ -49,7 +49,7 @@ import {
   type DuplicatesMemory,
 } from "./duplicates";
 import type { Density } from "./CandidateGrid";
-import DuplicateCard, { AnswerLine, CARD_WIDTHS, CHOICES, HOW_TO_ASK, useStoredSize } from "./DuplicateCard";
+import DuplicateCard, { AnswerLine, CARD_WIDTHS, CHOICES, HOW_TO_ASK, MAYBE_REVISED, useStoredSize } from "./DuplicateCard";
 import { CardSizeControl } from "./gridControls";
 import { useSize, useZoomGestures } from "./hooks";
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
@@ -60,13 +60,18 @@ import PhotoAnalysis from "./PhotoAnalysis";
 import ShortcutHelp from "./ShortcutHelp";
 import type { DuplicateChoice, DuplicatePair, DuplicatesDocument } from "./types";
 import ScanControls from "./ScanControls";
-import { useScanRun } from "./useScanPoll";
+import { ACTION_TIMEOUT_MS, useScanRun } from "./useScanPoll";
 import { FIT, panBy, placement, zoomAt, type Point, type View } from "./zoom";
 import ZoomPicture from "./ZoomPicture";
 
 const CARD_GAP = 8;
 // Within this long of a move between the views, a second click is the tail of the press that made it.
 const DOUBLE_CLICK_MS = 600;
+// Within this long of a move of the cards that no scroll made up for, a pointer's press on one is not taken.
+const SHIFT_MS = 600;
+// How long after a save is given up on its answer is still listened for.
+const LATE_MS = 60_000;
+const NOT_KNOWN = "Not known to be saved: the server did not answer. Press an answer again.";
 
 // A press of an answer on its way to the server.
 export interface Press {
@@ -91,9 +96,18 @@ export interface Saves {
   pending: readonly Press[];
   finished: number;
   failures: ReadonlyMap<string, Unsaved>;
+  // The answers sent for a pair and given up on, since the last one confirmed.
+  unconfirmed: ReadonlyMap<string, readonly DuplicateChoice[]>;
+  // The pairs whose confirmed answer differs from one the server may have stored before it.
+  doubtful: ReadonlySet<string>;
 }
 
-const NO_SAVES: Saves = { pending: [], finished: 0, failures: new Map() };
+const NO_SAVES: Saves = { pending: [], finished: 0, failures: new Map(), unconfirmed: new Map(), doubtful: new Set() };
+
+function confirmed(saves: Saves, key: string, choice: DuplicateChoice): Pick<Saves, "unconfirmed" | "doubtful"> {
+  const differs = saves.unconfirmed.get(key)?.some((held) => held !== "skip" && held !== choice) ?? false;
+  return { unconfirmed: without(saves.unconfirmed, [key]), doubtful: differs ? new Set(saves.doubtful).add(key) : saves.doubtful };
+}
 
 function without<T>(map: ReadonlyMap<string, T>, keys: Iterable<string>): ReadonlyMap<string, T> {
   const left = new Map(map);
@@ -137,10 +151,13 @@ export function useDuplicatesSession(): DuplicatesSession {
   });
 
   const queue = useRef<readonly Press[]>([]);
+  // The newest press of each pair, so an older one's late answer is told apart.
+  const newest = useRef(new Map<string, Press>());
   const queued = useCallback(() => queue.current, []);
   const send = useCallback((press: Press) => {
     const key = pairKey(press.pair);
     if (queue.current.some((held) => pairKey(held.pair) === key)) return;
+    newest.current.set(key, press);
     queue.current = [...queue.current, press];
     const pending = queue.current;
     setSaves((previous) => ({ ...previous, pending, failures: without(previous.failures, [key]) }));
@@ -149,25 +166,53 @@ export function useDuplicatesSession(): DuplicatesSession {
     function next() {
       const sent = queue.current[0];
       const sentKey = pairKey(sent.pair);
-      const ended = (failure: Unsaved | null) => {
+      const ended = (failure: Unsaved | null, after: (previous: Saves) => Partial<Saves>) => {
         queue.current = queue.current.slice(1);
         const left = queue.current;
-        setSaves((previous) => ({ pending: left, finished: previous.finished + 1, failures: failure === null ? previous.failures : new Map(previous.failures).set(sentKey, failure) }));
+        setSaves((previous) => ({
+          ...previous,
+          ...after(previous),
+          pending: left,
+          finished: previous.finished + 1,
+          failures: failure === null ? previous.failures : new Map(previous.failures).set(sentKey, failure),
+        }));
         if (left.length > 0) next();
       };
-      answerDuplicate(sent.pair, sent.choice).then(
+      const cancel = new AbortController();
+      let givenUp = false;
+      const patience = setTimeout(() => {
+        givenUp = true;
+        ended({ pair: sent.pair, gone: false, dismissed: false, text: NOT_KNOWN }, (previous) => ({
+          unconfirmed: new Map(previous.unconfirmed).set(sentKey, [...(previous.unconfirmed.get(sentKey) ?? []), sent.choice]),
+        }));
+      }, ACTION_TIMEOUT_MS);
+      const last = setTimeout(() => cancel.abort(), LATE_MS);
+      const settled = () => {
+        clearTimeout(patience);
+        clearTimeout(last);
+      };
+      answerDuplicate(sent.pair, sent.choice, cancel.signal).then(
         (result) => {
-          const advance = sent.advance && showsSingle.current;
-          change((previous) => answered(previous, result, sent.pair, advance));
-          ended(null);
+          settled();
+          if (!givenUp) {
+            const advance = sent.advance && showsSingle.current;
+            change((previous) => answered(previous, result, sent.pair, advance));
+            ended(null, (previous) => confirmed(previous, sentKey, sent.choice));
+          } else if (newest.current.get(sentKey) === sent) {
+            // It was stored after all, and no later press of this pair says otherwise.
+            change((previous) => answered(previous, result, sent.pair, false));
+            setSaves((previous) => ({ ...previous, ...confirmed(previous, sentKey, sent.choice), finished: previous.finished + 1, failures: without(previous.failures, [sentKey]) }));
+          }
         },
         (error: unknown) => {
+          settled();
+          if (givenUp) return;
           // A newer engine or search dropped the pair, so keeping it on screen would hold the user there.
           const gone = isNotFound(error);
           const showing = showsSingle.current;
           const advance = sent.advance && showing;
           if (gone) change((previous) => dropped(previous, sentKey, advance, showing));
-          ended({ pair: sent.pair, gone, dismissed: false, text: gone ? "That pair is no longer proposed, so nothing was saved." : `Saving the answer failed: ${messageOf(error)}` });
+          ended({ pair: sent.pair, gone, dismissed: false, text: gone ? "That pair is no longer proposed, so nothing was saved." : `Saving the answer failed: ${messageOf(error)}` }, () => ({}));
         },
       );
     }
@@ -312,7 +357,7 @@ interface Props {
 export default function DuplicatesPage({ externalUrl, session }: Props) {
   const own = useDuplicatesSession();
   const { memory, change, saves, setSaves, send, queued, layout, setLayout, size, setSize, focus, setFocus, opened, setOpened } = session ?? own;
-  const { pending, finished, failures } = saves;
+  const { pending, finished, failures, unconfirmed, doubtful } = saves;
   const saving = pending.length > 0;
   const grid = layout === "grid" && opened === null;
   const [help, setHelp] = useState(false);
@@ -358,6 +403,22 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const [gridElement, setGridElement] = useState<HTMLDivElement | null>(null);
   const { width } = useSize(gridElement);
   const columns = width > 0 ? columnsFor(width, CARD_WIDTHS[size], CARD_GAP) : 1;
+  const [header, setHeader] = useState<HTMLDivElement | null>(null);
+  const shifted = useRef(Number.NEGATIVE_INFINITY);
+  useLayoutEffect(() => {
+    if (header === null || gridElement === null) return;
+    let height = header.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const by = header.offsetHeight - height;
+      if (by === 0) return;
+      height += by;
+      const before = gridElement.scrollTop;
+      gridElement.scrollTop = before + by;
+      if (Math.abs(gridElement.scrollTop - before - by) >= 1) shifted.current = Date.now();
+    });
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [header, gridElement]);
   const onCardPicture = useCallback((cardKey: string, assetId: string) => setCardPictures((previous) => new Set(previous).add(`${cardKey}:${assetId}`)), []);
   const cardSeen = (card: DuplicatePair) => cardPictures.has(`${pairKey(card)}:${card.first}`) && cardPictures.has(`${pairKey(card)}:${card.second}`);
 
@@ -434,7 +495,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       note(sending.choice === choice ? "This answer is still being saved." : "Not taken: this pair's answer is still being saved.");
       return;
     }
-    if (entries.get(cardKey)?.result?.answer === choice) {
+    if (entries.get(cardKey)?.result?.answer === choice && !unconfirmed.has(cardKey)) {
       forget([cardKey]);
       goOn();
       return;
@@ -522,7 +583,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const answer = (choice: DuplicateChoice) => {
     if (pair === null || queued().length > 0) return;
     // The stored answer again sends nothing, so it moves on even past a picture that cannot be loaded.
-    if (entry?.result?.answer === choice) {
+    if (entry?.result?.answer === choice && !unconfirmed.has(key)) {
       forget([key]);
       change(stepForward);
       return;
@@ -642,7 +703,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
 
   const blocked = exportBlocked(doc);
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
-  const note = entry === null ? null : revisitNote(entry);
+  const note = entry === null ? null : doubtful.has(key) && !entry.revised ? MAYBE_REVISED : revisitNote(entry);
   const advice = entry?.result == null || entry.result.answer === "skip" ? "Skip the pair." : "Press the same answer again to move on.";
   const nextTitle = saving
     ? "An answer is being saved"
@@ -742,80 +803,84 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     });
   };
   // The second click of a double click that changed the view lands on whatever now stands there.
-  const ignoreDoubleClick = (event: ReactMouseEvent) => {
-    if (event.detail > 1 && Date.now() - switched.current < DOUBLE_CLICK_MS) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
+  const ignoreStrayPress = (event: ReactMouseEvent) => {
+    const second = event.detail > 1 && Date.now() - switched.current < DOUBLE_CLICK_MS;
+    const moved = grid && event.detail > 0 && Date.now() - shifted.current < SHIFT_MS && event.target instanceof Element && event.target.closest("[data-card]") !== null;
+    if (!second && !moved) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (moved) setHint("The cards had just moved, so that press was not taken. Press again.");
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="duplicates-page" onClickCapture={ignoreDoubleClick} onClick={focusBack}>
-      <div className="border-b border-line bg-panel px-3 py-2 text-sm">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <LayoutSwitch value={grid ? "grid" : "single"} onChange={changeLayout} />
-          {opened !== null && (
-            <button type="button" className={buttonClass} title="Return to the card this pair was opened from (Esc)" onClick={backToGrid}>
-              Back to the grid
-            </button>
-          )}
-          {grid && <CardSizeControl value={size} onChange={setSize} noun="pair" />}
-          <PhotoAnalysis className="min-w-0 flex-1 basis-96" />
-        </div>
-      </div>
-      <div className="space-y-1 border-b border-line bg-panel px-3 py-2 text-sm">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h2 className="sr-only">Duplicates</h2>
-          <ScanControls
-            id="duplicates"
-            label="Duplicate search"
-            name="search"
-            startLabel="Find pairs"
-            titles={{ start: "Propose pairs of photos that may be copies. It reads Immich and changes nothing in it.", stop: "Stop the running search. The pairs it found stay." }}
-            scan={scan}
-            onStart={find}
-            phase={searchPhase}
-            done={searchCompared}
-            counts={(shown) => `${shown.queued} queued`}
-            countsId="duplicates-queued"
-            progressLabel="Pairs compared"
-            className="min-w-0"
-          />
-          <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2">
-            {doc !== null && (
-              <dl className="flex flex-wrap gap-x-3 tabular-nums" data-testid="duplicates-counts">
-                {(
-                  [
-                    ["Waiting", doc.waiting],
-                    ["Same", doc.same],
-                    ["Different", doc.different],
-                    ["Skipped", doc.skip],
-                    ["Revised", doc.revised],
-                  ] as const
-                ).map(([name, count]) => (
-                  <div key={name} className="flex gap-1">
-                    <dt className="text-muted">{name}</dt>
-                    <dd data-testid={`count-${name.toLowerCase()}`}>{count}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-            {blocked === null ? (
-              <a href={DUPLICATES_EXPORT_URL} download className={buttonClass} title="Download the answered pairs as JSON Lines. Skipped and changed answers are left out.">
-                Export
-              </a>
-            ) : (
-              <button type="button" className={buttonClass} disabled title={blocked}>
-                Export
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="duplicates-page" onClickCapture={ignoreStrayPress} onClick={focusBack}>
+      <div ref={setHeader} className="shrink-0">
+        <div className="border-b border-line bg-panel px-3 py-2 text-sm">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <LayoutSwitch value={grid ? "grid" : "single"} onChange={changeLayout} noun="pair" />
+            {opened !== null && (
+              <button type="button" className={buttonClass} title="Return to the card this pair was opened from (Esc)" onClick={backToGrid}>
+                Back to the grid
               </button>
             )}
-            <button type="button" className={buttonClass} title="Show the keyboard shortcuts (?)" onClick={() => setHelp(true)}>
-              Keys
-            </button>
+            {grid && <CardSizeControl value={size} onChange={setSize} noun="pair" />}
+            <PhotoAnalysis className="min-w-0 flex-1 basis-96" />
           </div>
         </div>
-        {!grid && skippedLine}
-        {!grid && readFailed}
+        <div className="space-y-1 border-b border-line bg-panel px-3 py-2 text-sm">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h2 className="sr-only">Duplicates</h2>
+            <ScanControls
+              id="duplicates"
+              label="Duplicate search"
+              name="search"
+              startLabel="Find pairs"
+              titles={{ start: "Propose pairs of photos that may be copies. It reads Immich and changes nothing in it.", stop: "Stop the running search. The pairs it found stay." }}
+              scan={scan}
+              onStart={find}
+              phase={searchPhase}
+              done={searchCompared}
+              counts={(shown) => `${shown.queued} queued`}
+              countsId="duplicates-queued"
+              progressLabel="Pairs compared"
+              className="min-w-0"
+            />
+            <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2">
+              {doc !== null && (
+                <dl className="flex flex-wrap gap-x-3 tabular-nums" data-testid="duplicates-counts">
+                  {(
+                    [
+                      ["Waiting", doc.waiting],
+                      ["Same", doc.same],
+                      ["Different", doc.different],
+                      ["Skipped", doc.skip],
+                      ["Revised", doc.revised],
+                    ] as const
+                  ).map(([name, count]) => (
+                    <div key={name} className="flex gap-1">
+                      <dt className="text-muted">{name}</dt>
+                      <dd data-testid={`count-${name.toLowerCase()}`}>{count}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {blocked === null ? (
+                <a href={DUPLICATES_EXPORT_URL} download className={buttonClass} title="Download the answered pairs as JSON Lines. Skipped and changed answers are left out.">
+                  Export
+                </a>
+              ) : (
+                <button type="button" className={buttonClass} disabled title={blocked}>
+                  Export
+                </button>
+              )}
+              <button type="button" className={buttonClass} title="Show the keyboard shortcuts (?)" onClick={() => setHelp(true)}>
+                Keys
+              </button>
+            </div>
+          </div>
+          {!grid && skippedLine}
+          {!grid && readFailed}
+        </div>
       </div>
 
       {grid ? (
@@ -839,6 +904,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
                       failure={failure?.text ?? null}
                       gone={failure?.gone ?? false}
                       notice={notices.get(cardKey) ?? null}
+                      doubtful={doubtful.has(cardKey)}
                       seen={cardSeen(card)}
                       onLoaded={onCardPicture}
                       onFocus={(focused) => {

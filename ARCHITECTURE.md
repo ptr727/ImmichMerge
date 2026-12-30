@@ -5038,6 +5038,10 @@ Left and Right do the same while the photos are fitted.
 A key is ignored with a modifier, on auto-repeat, in an input, and under a dialog.
 The grid takes a held arrow, and no other held key.
 Answers are saved one at a time, in the order of the presses.
+A save with no answer in 15 seconds is named as not known to be saved, and the next one goes.
+The server may still have stored it, so the same answer is then sent even where the pair already shows it.
+A later answer that differs from such a same or different is marked as perhaps left out of the export.
+An answer that comes late completes its pair, unless that pair was pressed again since.
 One at a time takes no press while an answer is being saved.
 The browser asks before a reload that would lose one.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
@@ -5066,7 +5070,13 @@ The pair on screen stays first when the queue is read again.
 
 `DuplicateCard.tsx` draws one card for each waiting pair, its photos fitted whole in boxes of a fixed shape.
 A card holds nothing of an engine's opinion before its answer, and every card has the same parts before and after.
-The area under its buttons has a fixed height, so an answer moves no card.
+The area under its buttons is three small lines of a fixed height, so an answer moves no card.
+Those lines are the answer and kind, the two verdicts, and a warning, and an error may take all three.
+A shortened line keeps its full text for a hover and a screen reader.
+The least card width is 400, 600, or 760 pixels, so large cards stand one across at 1280 and two at 1920.
+A photo's height is also limited by the window's, so a large card's answers stay on screen.
+Where the rows above the grid change height, the grid scrolls by the change, so no card moves.
+Where no scroll can make up for it, a pointer's press on a card is ignored for 600 ms.
 The grid holds up to 20 cards, in the order they were added.
 A read of the queue adds pairs at the end, and never moves or removes a card.
 An answered card stays with its answer and verdicts, can be changed, and leaves at **Show more pairs** or a reload.

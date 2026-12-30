@@ -669,7 +669,7 @@ A changed Same or Different is kept, but the export leaves it out, since you had
 
 The grid is for the easy pairs, several on a screen.
 Each card holds the two photos of a waiting pair, with **Same**, **Different**, and **Skip** under them.
-**Card size** sets small, medium, or large cards.
+**Card size** sets small, medium, or large cards, and large ones show one pair across on a 1280-pixel window.
 No answer covers more than one pair.
 
 | Key | Action |
@@ -683,7 +683,8 @@ An answered card stays in its place and shows what the two methods said.
 You can change its answer there, with the same effect on the export.
 **Show more pairs** takes the answered cards away and shows the next ones.
 An answer that could not be saved is named, and its card stays unanswered.
-
+A save that gets no reply in 15 seconds is named as not known to be saved, and the next answers go on.
+Press an answer again then, and note that a different one may leave the pair out of the export.
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.

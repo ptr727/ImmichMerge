@@ -796,7 +796,7 @@ describe("Duplicates grid", () => {
   });
 
   it("moves the focus by arrows over the columns, and does nothing for a key outside a card", async () => {
-    vi.stubGlobal("ResizeObserver", sizedObserver(() => ({ width: 1300, height: 600 })));
+    vi.stubGlobal("ResizeObserver", sizedObserver(() => ({ width: 1900, height: 600 })));
     const server = await grid(5);
     type("ArrowRight");
     expect(focused()).toBe(keyOf(2));
@@ -988,5 +988,168 @@ describe("Duplicates grid", () => {
     fireEvent.click(button("leave"));
     await waitFor(() => expect(cardText(2)).toBe("Saving the answer failed: the disk is full"));
     expect(cardText(1)).toContain("Answer: Same");
+  });
+});
+
+describe("Duplicates saves that are not answered", () => {
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const UNKNOWN = "Not known to be saved: the server did not answer. Press an answer again.";
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The first save gets no answer until released, and later ones are answered at once.
+  async function stuck(pairs: number, choice: string) {
+    const server = await grid(pairs);
+    const release = hold(server);
+    type(choice);
+    server.gate = null;
+    return { server, release };
+  }
+
+  it("gives a save up after 15 seconds, names the pair, and goes on to the next one", async () => {
+    const { server } = await stuck(3, "s");
+    type("d");
+    await wait(14_000);
+    expect(posted(server)).toEqual([[pair(1).first, "same"]]);
+    await wait(1_500);
+    await waitFor(() => expect(cardText(2)).toContain("Answer: Different"));
+    expect(cardText(1)).toBe(UNKNOWN);
+    expect(screen.getByTestId("unsaved").textContent).toContain(`Photos ${pair(1).first.slice(-6)} and ${pair(1).second.slice(-6)}: ${UNKNOWN}`);
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Show more pairs" }));
+    expect(cardKeys()).toEqual([1, 3].map(keyOf));
+  });
+
+  it("completes the card from a late answer", async () => {
+    const { release } = await stuck(2, "s");
+    await wait(16_000);
+    await release();
+    await waitFor(() => expect(cardText(1)).toContain("Answer: Same"));
+    expect(cardText(1)).toContain("Changing this answer leaves the pair out of the export.");
+    expect(screen.queryByTestId("unsaved")).toBeNull();
+  });
+
+  it("takes the stored result of the same answer pressed again, and keeps it over the older late one", async () => {
+    const { server, release } = await stuck(2, "s");
+    await wait(16_000);
+    fireEvent.click(inCard(1, /^Same/));
+    await waitFor(() => expect(cardText(1)).toContain("Answer: Same"));
+    expect(cardText(1)).not.toContain("left out");
+    expect(cardText(1)).not.toContain("may be left out");
+    await release();
+    expect(cardText(1)).toContain("Changing this answer leaves the pair out of the export.");
+    expect(posted(server).map(([, answer]) => answer)).toEqual(["same", "same"]);
+  });
+
+  it("says another answer may be left out, since the first may have been stored", async () => {
+    const { release } = await stuck(2, "s");
+    await wait(16_000);
+    fireEvent.click(inCard(1, /^Different/));
+    await waitFor(() => expect(cardText(1)).toContain("An earlier answer may have been stored, so the pair may be left out of the export."));
+    await release();
+    expect(cardText(1)).toContain("Answer: Different");
+  });
+
+  it("sends the answer a card already shows again, after a later one was given up on", async () => {
+    const server = await grid(2);
+    type("s");
+    await waitFor(() => expect(cardText(1)).toContain("Answer: Same"));
+    const release = hold(server);
+    fireEvent.click(inCard(1, /^Different/));
+    server.gate = null;
+    await wait(16_000);
+    fireEvent.click(inCard(1, /^Same/));
+    await waitFor(() => expect(posted(server).map(([, answer]) => answer)).toEqual(["same", "different", "same"]));
+    await waitFor(() => expect(cardText(1)).toContain("may be left out"));
+    await release();
+  });
+
+  it("stays on the pair in One at a time, and shows it may be left out after another answer", async () => {
+    const server = serve(2);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    const release = hold(server);
+    press("s");
+    server.gate = null;
+    await wait(16_000);
+    expect(shownPair()).toBe(keyOf(1));
+    expect(line("answer-error")).toBe(UNKNOWN);
+    press("d");
+    await shows(2);
+    press("b");
+    await waitFor(() => expect(line("revisit-note")).toBe("An earlier answer may have been stored, so the pair may be left out of the export."));
+    await release();
+  });
+});
+
+describe("Duplicates grid under a header that changes height", () => {
+  const watched = new Map<Element, ResizeObserverCallback>();
+  class Observer {
+    private readonly callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(element: Element): void {
+      watched.set(element, this.callback);
+      this.callback([{ contentRect: { width: 1300, height: 600 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+
+  async function shifting() {
+    vi.stubGlobal("ResizeObserver", Observer as unknown as typeof ResizeObserver);
+    const server = await grid(4);
+    const scroller = screen.getByTestId("duplicate-grid");
+    const header = scroller.parentElement!.firstElementChild as HTMLElement;
+    let top = 0;
+    let height = 100;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: (value: number) => (top = Math.max(0, value)) });
+    Object.defineProperty(header, "offsetHeight", { configurable: true, get: () => height });
+    const resize = (to: number) => {
+      height = to;
+      act(() => watched.get(header)!([], {} as ResizeObserver));
+    };
+    return { server, scroller, resize };
+  }
+
+  it("scrolls by the change, so the cards stay where they are", async () => {
+    const { server, scroller, resize } = await shifting();
+    resize(100);
+    scroller.scrollTop = 200;
+    resize(120);
+    expect(scroller.scrollTop).toBe(220);
+    resize(100);
+    expect(scroller.scrollTop).toBe(200);
+    fireEvent.click(inCard(1, /^Same/), { detail: 1 });
+    await waitFor(() => expect(posted(server)).toHaveLength(1));
+  });
+
+  it("takes no pointer press on a card for 600 ms where no scroll makes up for it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { server, scroller, resize } = await shifting();
+      resize(100);
+      scroller.scrollTop = 0;
+      resize(60);
+      fireEvent.click(inCard(1, /^Same/), { detail: 1 });
+      fireEvent.click(within(card(1)).getByRole("button", { name: "Open Photo A in One at a time" }), { detail: 1 });
+      expect(screen.getByTestId("grid-hint").textContent).toContain("The cards had just moved");
+      expect(cardKeys()).toHaveLength(4);
+      expect(posted(server)).toEqual([]);
+      // A key answers the card in focus, which a move does not change.
+      type("d");
+      await waitFor(() => expect(posted(server)).toEqual([[pair(1).first, "different"]]));
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      fireEvent.click(inCard(2, /^Same/), { detail: 1 });
+      await waitFor(() => expect(posted(server)).toHaveLength(2));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

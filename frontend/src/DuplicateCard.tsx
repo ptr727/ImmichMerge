@@ -17,8 +17,10 @@ export const ANSWER_LABELS: Record<DuplicateChoice, string> = { same: "Same", di
 
 export const HOW_TO_ASK = "Same shot, even if edited?";
 
+export const MAYBE_REVISED = "An earlier answer may have been stored, so the pair may be left out of the export.";
+
 // The least width of a card at each size, which sets how many stand in a row.
-export const CARD_WIDTHS: Record<Density, number> = { small: 300, medium: 400, large: 600 };
+export const CARD_WIDTHS: Record<Density, number> = { small: 400, medium: 600, large: 760 };
 
 export function useStoredSize(key: string): [Density, (size: Density) => void] {
   const [size, setSize] = useState<Density>(() => {
@@ -73,6 +75,8 @@ interface Props {
   failure: string | null;
   gone: boolean;
   notice: string | null;
+  // A save before this answer was never confirmed, and it held another one.
+  doubtful: boolean;
   // Whether both pictures have loaded.
   seen: boolean;
   onLoaded: (key: string, assetId: string) => void;
@@ -83,6 +87,7 @@ interface Props {
 
 function Photo({ label, assetId, size, tabIndex, advice, onLoaded, onOpen }: { label: string; assetId: string; size: [number, number]; tabIndex: number; advice: string; onLoaded: () => void; onOpen: () => void }) {
   const [failed, setFailed] = useState(false);
+  const pixels = `${size[0]} x ${size[1]}`;
   return (
     <figure className="min-w-0">
       {/* The message lies over the picture, so a failed load never moves a card. */}
@@ -94,7 +99,7 @@ function Photo({ label, assetId, size, tabIndex, advice, onLoaded, onOpen }: { l
           title="Open this pair in One at a time (Z)"
           onKeyDown={refuseRepeat}
           onClick={onOpen}
-          className="relative block aspect-[4/3] w-full overflow-hidden rounded border border-line bg-raised focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          className="relative block aspect-[4/3] max-h-[max(12rem,calc(100dvh_-_24rem))] w-full overflow-hidden rounded border border-line bg-raised focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         >
           <img src={assetUrl(assetId)} alt={`${label} of the pair`} draggable={false} onLoad={onLoaded} onError={() => setFailed(true)} className="absolute inset-0 h-full w-full object-contain" />
         </button>
@@ -104,17 +109,62 @@ function Photo({ label, assetId, size, tabIndex, advice, onLoaded, onOpen }: { l
           </p>
         )}
       </div>
-      <figcaption className="text-muted tabular-nums">
-        <span className="block">{label}</span>
-        <span className="block" data-testid="pair-size">
-          {size[0]} x {size[1]} pixels
+      <figcaption className="truncate text-xs leading-4 text-muted tabular-nums" title={`${label}, ${pixels} pixels`}>
+        <span aria-hidden="true">{label.slice(-1)}</span>
+        <span className="sr-only">{label},</span>{" "}
+        <span data-testid="pair-size">
+          {pixels}
+          <span className="sr-only"> pixels</span>
         </span>
       </figcaption>
     </figure>
   );
 }
 
-export default function DuplicateCard({ pair, number, tabStop, entry, pending, failure, gone, notice, seen, onLoaded, onFocus, onAnswer, onOpen }: Props) {
+// One line of a card's result: a short text on screen, and the full one for a hover and a screen reader.
+function Line({ short, full = short, className = "" }: { short: string; full?: string; className?: string }) {
+  return (
+    <p className={`truncate ${className}`} title={full}>
+      {full === short ? (
+        short
+      ) : (
+        <>
+          <span aria-hidden="true">{short}</span>
+          <span className="sr-only">{full}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+function Result({ pending, result }: { pending: DuplicateChoice | null; result: DuplicateResult | null }) {
+  const saving = pending === null ? null : <Line short={`Saving ${ANSWER_LABELS[pending]}...`} full={`Saving the answer ${ANSWER_LABELS[pending]}...`} />;
+  if (result === null) return saving;
+  const answer = `Answer: ${ANSWER_LABELS[result.answer]}`;
+  const verdicts = Object.entries(result.verdicts ?? {});
+  return (
+    <div data-testid="card-answer">
+      {saving ?? <Line className="font-semibold" short={result.category === null ? answer : `${answer}, kind ${result.category}`} full={result.category === null ? answer : `${answer}. Kind: ${result.category}.`} />}
+      {verdicts.length > 0 && (
+        <Line
+          className="tabular-nums"
+          short={verdicts.map(([engine, verdict]) => `${engine} ${verdict.outcome} ${verdict.score.toFixed(2)}`).join(", ")}
+          full={verdicts.map(([engine, verdict]) => `${engine} engine: ${verdict.outcome}, score ${verdict.score.toFixed(2)}`).join(". ")}
+        />
+      )}
+    </div>
+  );
+}
+
+function Warning({ result, revised, doubtful }: { result: DuplicateResult | null; revised: boolean; doubtful: boolean }) {
+  if (result === null) return null;
+  if (revised) return <Line className="text-muted" short="Changed: left out of the export." full="This answer was changed, so the pair is left out of the export." />;
+  if (doubtful) return <Line className="text-muted" short="May be left out of the export." full={MAYBE_REVISED} />;
+  if (result.answer === "skip") return null;
+  return <Line className="text-muted" short="A change leaves it out of the export." full="Changing this answer leaves the pair out of the export." />;
+}
+
+export default function DuplicateCard({ pair, number, tabStop, entry, pending, failure, gone, notice, doubtful, seen, onLoaded, onFocus, onAnswer, onOpen }: Props) {
   const key = pairKey(pair);
   const tabIndex = tabStop ? 0 : -1;
   const advice = entry === null || entry.result?.answer === "skip" ? " Skip the pair." : "";
@@ -156,17 +206,20 @@ export default function DuplicateCard({ pair, number, tabStop, entry, pending, f
         })}
       </div>
       {/* A fixed height, so an answer never moves a card. */}
-      <div aria-live="polite" className="h-28 overflow-y-auto leading-5" data-testid="card-status">
-        {failure !== null && (
-          <p role="alert" className="text-bad-fg">
-            {failure}
-          </p>
+      <div aria-live="polite" className="h-12 overflow-hidden text-xs leading-4" data-testid="card-status">
+        {failure !== null ? (
+          <>
+            <p role="alert" className={`text-bad-fg ${notice === null ? "line-clamp-3" : "line-clamp-2"}`} title={failure}>
+              {failure}
+            </p>
+            {notice !== null && <Line short={notice} />}
+          </>
+        ) : (
+          <>
+            <Result pending={pending} result={entry?.result ?? null} />
+            {notice !== null ? <Line short={notice} /> : <Warning result={entry?.result ?? null} revised={entry?.revised ?? false} doubtful={doubtful} />}
+          </>
         )}
-        {notice !== null && <p>{notice}</p>}
-        {pending !== null && <p>Saving the answer {ANSWER_LABELS[pending]}...</p>}
-        {entry?.result != null && <AnswerLine result={entry.result} label="Answer" testId="card-answer" />}
-        {entry?.result != null && entry.revised && <p className="text-muted">This answer was changed, so the pair is left out of the export.</p>}
-        {entry?.result != null && !entry.revised && entry.result.answer !== "skip" && <p className="text-muted">Changing this answer leaves the pair out of the export.</p>}
       </div>
     </div>
   );
