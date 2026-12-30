@@ -38,6 +38,7 @@ import {
   fromTurned,
   listedIndex,
   noteDropped,
+  ranShown,
   refreshSeen,
   search,
   searchFailed,
@@ -167,6 +168,8 @@ interface Listing {
   total: number | null;
   pages: Pages;
   readVersion: number;
+  // The version of the last read that succeeded, with every page held from it.
+  goodVersion: number;
   error: string | null;
   ensure: (first: number, last: number, ahead?: number) => void;
 }
@@ -196,7 +199,7 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
 
 export default function OneAtATime(props: OneAtATimeProps) {
   const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runBlock, externalUrl, note } = props;
-  const { total, pages, readVersion, ensure } = listing;
+  const { total, pages, readVersion, goodVersion, ensure } = listing;
   const mode: SeekMode = query.status === "pending" ? "open" : "any";
   const current = currentSeen(walk);
   const suspect = current?.suspect ?? null;
@@ -211,7 +214,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
 
   const open = (item: Suspect) => item.status === "pending" && !busyIds.has(item.asset_id) && review.get(item.asset_id)?.accepted !== true;
   // A read that failed after a run leaves the pages as they were before it.
-  const ready = total !== null && readVersion >= hold && !(listing.error !== null && readVersion === hold && hold > 0);
+  const ready = total !== null && goodVersion >= hold;
   const found = walk.seek !== null && !walk.ended && ready ? search(walk, pages, total, open, walk.seek) : null;
   useEffect(() => {
     if (found?.kind === "found") setWalk((previous) => arrive(previous, found.seen));
@@ -231,13 +234,20 @@ export default function OneAtATime(props: OneAtATimeProps) {
   useEffect(() => {
     if (wantedIndex !== null && !readFailed) ensure(wantedIndex, wantedIndex);
   }, [ensure, wantedIndex, readFailed]);
-  const stuck = listing.error !== null && (total === null || !ready || wantedIndex !== null);
+  const stuck = listing.error !== null && (total === null || (!ready && readVersion >= hold) || wantedIndex !== null);
   const upcoming = current !== null && walk.at < walk.trail.length - 1 ? walk.trail[walk.at + 1].suspect : ahead?.kind === "found" ? ahead.seen.suspect : null;
 
   const entry = id === null ? undefined : review.get(id);
-  const lead: 0 | Turn = entry?.turn ?? suspect?.proposed_turn ?? 0;
+  const ran = ranShown(walk) ? walk.ran : null;
+  const busy = id !== null && busyIds.has(id);
+  // The turn the photo was answered with, where it was, and else the one picked or proposed.
+  // A pending photo is busy only while its dismissal is on its way.
+  const given: 0 | Turn | null =
+    ran !== null ? (ran.edits === suspect?.edits_fingerprint ? ran.turn : 0) : suspect !== null && (suspect.status !== "pending" || busy) ? 0 : entry !== undefined ? shownAngle(entry) : null;
+  const shownAlone: 0 | Turn = given ?? suspect?.proposed_turn ?? 0;
 
   const [alone, setAlone] = useState(false);
+  const lead: 0 | Turn = alone ? shownAlone : (entry?.turn ?? suspect?.proposed_turn ?? 0);
   const shownKey = suspect === null ? "" : `${suspect.asset_id}:${suspect.edits_fingerprint}`;
   const fresh = (key: string): Held => ({ key, view: FIT, natural: null, loaded: false, failed: false });
   const [held, setHeld] = useState<Held>(() => fresh(shownKey));
@@ -246,7 +256,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const loaded = held.key === shownKey && held.loaded;
   const failed = held.key === shownKey && held.failed;
   // An answer is ground truth, so none is taken on a photo nobody has seen. A restore judges nothing, so it does not wait.
-  const waiting = suspect === null || suspect.status !== "pending" || loaded ? null : failed ? "This picture could not be loaded, so it cannot be answered here" : "Wait for the picture to load";
+  const waiting = suspect === null || ran !== null || suspect.status !== "pending" || loaded ? null : failed ? "This picture could not be loaded, so it cannot be answered here" : "Wait for the picture to load";
   const view = held.key === shownKey ? held.view : FIT;
   const setView = (update: (previous: View) => View) => setHeld((previous) => (previous.key === shownKey ? { ...previous, view: update(previous.view) } : previous));
   const onNatural = (size: Size) =>
@@ -257,16 +267,20 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => root.current?.focus({ preventScroll: true }), []);
 
-  const busy = id !== null && busyIds.has(id);
   const goOn = (answered: boolean) => {
     if (answered) setWalk((previous) => advance(previous, isOpen, mode));
   };
-  const shownAlone: 0 | Turn = entry === undefined ? (suspect?.proposed_turn ?? 0) : shownAngle(entry);
   // Upright says so of the unturned picture, so it is taken only while that one is on screen.
-  const unturnedHidden = alone && suspect?.status === "pending" && shownAlone !== 0;
+  const unturnedHidden = alone && ran === null && suspect?.status === "pending" && shownAlone !== 0;
+  // The photo an answer key was refused on, for as long as the reason holds.
   const [hinted, setHinted] = useState<string | null>(null);
+  if (hinted !== null && !(hinted === shownKey && (unturnedHidden || ran !== null))) setHinted(null);
+  const refuseRan = () => {
+    if (ran !== null) setHinted(shownKey);
+    return ran !== null;
+  };
   const actions =
-    suspect === null
+    suspect === null || ran !== null
       ? null
       : suspectActions(suspect, entry, accepted.length, busy, runBlock, {
           onAccept: (item) => goOn(props.onAccept(item)),
@@ -276,7 +290,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
           onUnpair: props.onUnpair,
         });
   const pick = (angle: 0 | Turn) => {
-    if (suspect === null || waiting !== null) return;
+    if (suspect === null || refuseRan() || waiting !== null) return;
     const before = entry;
     if (before?.accepted === true && before.turn !== 0 && before.turn !== angle) {
       const { turn } = before;
@@ -285,26 +299,27 @@ export default function OneAtATime(props: OneAtATimeProps) {
     props.onPick(suspect, angle);
   };
   const accept = () => {
-    if (suspect !== null && waiting === null) goOn(props.onAccept(suspect));
+    if (suspect !== null && !refuseRan() && waiting === null) goOn(props.onAccept(suspect));
   };
   const upright = () => {
-    if (suspect === null || waiting !== null) return;
+    if (suspect === null || refuseRan() || waiting !== null) return;
     if (unturnedHidden) setHinted(shownKey);
     else goOn(props.onDismiss(suspect));
   };
   const cannotTell = () => {
-    if (suspect !== null && waiting === null) goOn(props.onCannotTell(suspect));
+    if (suspect !== null && !refuseRan() && waiting === null) goOn(props.onCannotTell(suspect));
   };
 
   const earliest = !canStepBack(walk);
-  const nothingAhead = walk.seek !== null ? !walk.ended || ahead === null || ahead.kind === "none" : total === null || (walk.at >= walk.trail.length - 1 && ahead?.kind === "none");
+  const nothingAhead =
+    walk.seek !== null ? !walk.ended || ahead === null || ahead.kind === "none" : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none");
   // Stepping off a photo says its error was seen, so an answer no longer comes back to it.
   const leave = (previous: Walk) => (id === null ? previous : clearError(previous, id));
   const back = () => {
     if (!earliest) setWalk((previous) => stepBack(leave(previous)));
   };
   const forward = () => {
-    if (!nothingAhead) setWalk((previous) => stepNext(leave(previous), mode));
+    if (!nothingAhead) setWalk((previous) => stepNext(leave(previous), isOpen, mode));
   };
   const zoom = () => {
     if (suspect !== null) setView(toggleZoom);
@@ -385,13 +400,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
             : progress !== null && progress.left > 0
               ? `Nothing further is left to answer. ${plural(progress.left, "suspect", "suspects")} passed over: Previous walks back.`
               : "Nothing is left to answer.";
-  const error = id === null ? undefined : walk.errors.get(id);
+  const error = id === null ? undefined : walk.errors.get(id)?.text;
   const unsaved = [...walk.errors].filter(([other]) => other !== id);
   const droppedTurn = id !== null && entry?.accepted !== true && suspect?.status === "pending" ? walk.dropped.get(id) : undefined;
-  const hint = unturnedHidden && hinted === shownKey ? "Press 1 to see the photo as it is first" : null;
-  // A failed save is already told above the facts, so the note does not say it again.
-  const told = error !== undefined || (note !== null && unsaved.some(([, text]) => note.endsWith(text)));
-  const said = hint ?? (told ? null : note);
+  const hint = hinted !== shownKey ? null : ran !== null ? "It takes no answer now. Press Right for another photo." : unturnedHidden ? "Press 1 to see the photo as it is first" : null;
+  const said = hint ?? (error === undefined ? note : null);
   const link = suspect === null ? null : immichLink(externalUrl, `/photos/${suspect.asset_id}`);
   const plan = suspect === null ? null : acceptPlan(suspect, entry, accepted.length);
   const confidence = suspect === null ? null : formatConfidence(suspect.confidence);
@@ -434,8 +447,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 view={view}
                 onView={setView}
                 onNatural={onNatural}
-                picked={entry !== undefined && angle === shownAngle(entry)}
-                turnable={canTurn(suspect) && !busy}
+                picked={ran !== null || entry !== undefined ? angle === given : false}
+                turnable={canTurn(suspect) && !busy && ran === null}
                 waiting={waiting}
                 busy={busy}
                 other={angle === 0 ? undefined : others?.get(angle)}
@@ -457,7 +470,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
         {unsaved.length > 0 && (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
             <span>
-              {photoLabel({ asset_id: unsaved[0][0] })} was not saved. {unsaved[0][1]}
+              {photoLabel({ asset_id: unsaved[0][0] })} was not saved. {unsaved[0][1].text}
               {unsaved.length > 1 && ` (${unsaved.length - 1} more)`}
             </span>
             <button type="button" className={buttonClass} title="Go to the photo whose answer was not saved" onClick={pressed(() => setWalk((previous) => showSeen(previous, unsaved[0][0])))}>
@@ -485,7 +498,12 @@ export default function OneAtATime(props: OneAtATimeProps) {
                   {statusLabel(suspect.status)}
                 </span>
               )}
-              {suspect.undo === null && (suspect.status === "pending" || suspect.status === "dismissed") && plan !== null && (
+              {ran !== null && (
+                <span data-testid="ran-status" className="font-medium text-warn-fg">
+                  {suspect.status === "fixed" ? "The run that just ended fixed this photo" : "The run that just ended included this photo"}
+                </span>
+              )}
+              {ran === null && suspect.undo === null && (suspect.status === "pending" || suspect.status === "dismissed") && plan !== null && (
                 <span data-testid="accept-status" className="truncate">
                   {plan.status}
                 </span>
@@ -524,8 +542,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
           </button>
           <button
             type="button"
-            className={`${answerButton} ${slot(suspect === null || suspect.status === "pending")}`}
-            aria-disabled={suspect === null || busy || waiting !== null || unturnedHidden}
+            className={`${answerButton} ${slot(suspect === null || suspect.status === "pending" || ran !== null)}`}
+            aria-disabled={suspect === null || ran !== null || busy || waiting !== null || unturnedHidden}
             aria-keyshortcuts="D"
             title={waiting ?? (unturnedHidden ? "Press 1 to see the photo as it is first" : busy ? SETTLING_TITLE : "The photo is already upright, so keep it as is (D)")}
             onKeyDown={refuseRepeat}

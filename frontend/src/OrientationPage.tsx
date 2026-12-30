@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
 import { LayoutSwitch, useStoredLayout, type Layout } from "./answerParts";
 import { getJson, isAbort, messageOf, postJson, suspectsUrl } from "./api";
 import BulkAccept, { BULK_SOURCE, skipNote } from "./BulkAccept";
@@ -135,13 +135,15 @@ interface Listing {
   key: string;
   // The version of the last read that ended, answered or failed, and -1 before the first.
   version: number;
+  // The version of the last read that succeeded with every page held from it.
+  goodVersion: number;
   total: number | null;
   counts: SuspectsPage["counts"] | null;
   pages: Map<number, Suspect[]>;
   error: string | null;
 }
 
-const emptyListing = (key: string): Listing => ({ key, version: -1, total: null, counts: null, pages: new Map(), error: null });
+const emptyListing = (key: string): Listing => ({ key, version: -1, goodVersion: -1, total: null, counts: null, pages: new Map(), error: null });
 
 export interface SuspectListing {
   total: number | null;
@@ -150,6 +152,7 @@ export interface SuspectListing {
   error: string | null;
   // The version of the last read that ended, so a caller can wait for the read its change asked for.
   readVersion: number;
+  goodVersion: number;
   ensure: (first: number, last: number, ahead?: number) => void;
   // Shows a status the server has already answered with, until the read after it lands.
   patch: (assetId: string, status: SuspectStatus, answer: DismissAnswer | null) => void;
@@ -195,7 +198,9 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
               const pages = new Map(previous.key === forKey ? previous.pages : []);
               pages.set(page, data.suspects);
               for (const held of [...pages.keys()]) if (held * SUSPECTS_PAGE >= Math.max(data.total, 1)) pages.delete(held);
-              return { key: forKey, version: forVersion, total: data.total, counts: data.counts, pages, error: null };
+              // A page added after a failed read leaves the others stale, so the failure stands.
+              const stale = previous.key === forKey && previous.pages.size > 0 && previous.goodVersion < forVersion;
+              return { key: forKey, version: forVersion, goodVersion: stale ? previous.goodVersion : forVersion, total: data.total, counts: data.counts, pages, error: stale ? previous.error : null };
             }),
           (error: unknown) => fail(error, forKey, forVersion),
         )
@@ -216,7 +221,7 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
               const first = answers[0][1];
               const pages = new Map<number, Suspect[]>();
               for (const [page, data] of answers) if (page * SUSPECTS_PAGE < Math.max(first.total, 1)) pages.set(page, data.suspects);
-              return { key: forKey, version: forVersion, total: first.total, counts: first.counts, pages, error: null };
+              return { key: forKey, version: forVersion, goodVersion: forVersion, total: first.total, counts: first.counts, pages, error: null };
             }),
           (error: unknown) => fail(error, forKey, forVersion),
         )
@@ -267,7 +272,7 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
       return { ...previous, pages };
     });
   }, []);
-  return { total, counts: current.counts, pages, error: current.error, readVersion: current.version, ensure, patch };
+  return { total, counts: current.counts, pages, error: current.error, readVersion: current.version, goodVersion: current.goodVersion, ensure, patch };
 }
 
 type Running = { label: string; controller: AbortController } | null;
@@ -566,12 +571,16 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (changed.length > 0) {
         setHold(versionRef.current + 1);
         const mode = pendingRef.current ? "open" : "any";
-        const held = currentReview();
-        setWalk((previous) => removeSeen(previous, changed, (suspect) => suspect.status === "pending" && held.get(suspect.asset_id)?.accepted !== true, mode));
+        const after = (assetId: string): { patch: Partial<Suspect>; turn: 0 | Turn } => {
+          const item = ended.items.find((found) => found.asset_id === assetId);
+          if (item?.outcome !== "verified") return { patch: { undo: null }, turn: 0 };
+          return ended.kind === "apply" ? { patch: { status: "fixed", undo: null }, turn: item.turn ?? 0 } : { patch: { status: "pending", undo: null }, turn: 0 };
+        };
+        setWalk((previous) => removeSeen(previous, changed, mode, after));
       }
     }
     refresh();
-  }, [runState, refresh, forget, setWalk, currentReview]);
+  }, [runState, refresh, forget, setWalk]);
 
   const { width } = useSize(scrollEl);
   const columns = width > 0 ? columnsFor(width - PAD * 2, CARD_WIDTH, GAP) : 4;
@@ -715,8 +724,23 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     return () => window.removeEventListener("keydown", onKey);
   }, [help, view, single, setSelected]);
 
+  const singleRef = useRef(single);
+  const walkRef = useRef(walk);
+  useLayoutEffect(() => {
+    singleRef.current = single;
+    walkRef.current = walk;
+  });
   // A note about one photo names it in the one-at-a-time view, which may have gone on by the time it lands.
   const say = useCallback((suspect: Pick<Suspect, "asset_id">, text: string) => setNote(single ? `${photoLabel(suspect)}: ${text}` : text), [single]);
+
+  // The one-at-a-time view shows a failure on the photo's own alert, which goes when its cause does.
+  const sayFailed = useCallback(
+    (id: string, text: string) => {
+      const alerted = singleRef.current && walkRef.current.trail.some((entry) => entry.suspect.asset_id === id);
+      if (!alerted) say({ asset_id: id }, text);
+    },
+    [say],
+  );
 
   // A card whose dismiss, restore, or unpair is still settling takes no turn, accept, or dismiss key, and the note says why.
   const refusedWhileBusy = useCallback((suspect: Suspect) => {
@@ -751,11 +775,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   // Sends one card's dismiss, restore, or unpair. The card stays busy until the read that shows the answer lands, and
   // a focused card the answer takes out of the grid hands the focus to the card that takes its place.
   const sendForCard = useCallback(
-    <T,>(id: string, url: string, action: string, onAnswer: (result: T) => void, extra?: { answer: DismissAnswer }) => {
+    <T,>(id: string, statusFrom: SuspectStatus, url: string, action: string, onAnswer: (result: T) => void, extra?: { answer: DismissAnswer }) => {
       busyRef.current = new Set(busyRef.current).add(id);
       setBusyIds((previous) => new Set(previous).add(id));
       setNote(null);
       const sentUnder = keyRef.current;
+      const from = statusFrom;
       onWalk((previous) => clearError(previous, id));
       // The card's own accept may still be on its way, and reaches the server first.
       settled()
@@ -778,15 +803,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           },
           (error: unknown) => {
             const text = `${action} failed: ${messageOf(error)}`;
-            say({ asset_id: id }, text);
-            onWalk((previous) => failAnswer(previous, id, text), sentUnder);
+            sayFailed(id, text);
+            onWalk((previous) => failAnswer(previous, id, { text, from, save: false }), sentUnder);
           },
         )
         .finally(() => {
           if (!holds.current.has(id)) release(id);
         });
     },
-    [refresh, release, scrollEl, settled, onWalk, say],
+    [refresh, release, scrollEl, settled, onWalk, sayFailed],
   );
 
   // Dismisses a pending card with what the user says of the photo, or restores a dismissed one.
@@ -800,7 +825,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       }
       const id = suspect.asset_id;
       const sentUnder = keyRef.current;
-      sendForCard<StatusChange>(id, `/api/orientation/${restoring ? "restore" : "dismiss"}`, restoring ? "Restore" : "Dismiss", (result) => {
+      sendForCard<StatusChange>(id, suspect.status, `/api/orientation/${restoring ? "restore" : "dismiss"}`, restoring ? "Restore" : "Dismiss", (result) => {
         if (result.changed.includes(id)) {
           patch(id, restoring ? "pending" : "dismissed", restoring ? null : answer);
           onWalk((previous) => noteDismissed(patchSeen(previous, id, { status: restoring ? "pending" : "dismissed", dismiss_answer: restoring ? null : answer }), id, !restoring), sentUnder);
@@ -815,13 +840,18 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             : shown === suspect.status
               ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
               : `Not changed: it shows ${statusLabel(shown).toLowerCase()} now.`;
-        say(suspect, text);
-        onWalk((previous) => failAnswer(shown === null ? previous : patchSeen(previous, id, { status: shown }), id, text), sentUnder);
+        sayFailed(id, text);
+        // A photo already in the wanted state needs no answer, so it is not one that was left unsaved.
+        const done = shown === (restoring ? "pending" : "dismissed");
+        onWalk((previous) => {
+          const patched = shown === null ? previous : patchSeen(previous, id, { status: shown });
+          return done ? patched : failAnswer(patched, id, { text, from: suspect.status, save: false });
+        }, sentUnder);
       }, !restoring && answer === "unclear" ? { answer } : undefined);
       // A restore leaves the photo to be answered.
       return !restoring;
     },
-    [forget, patch, refusedWhileBusy, sendForCard, onWalk, say],
+    [forget, patch, refusedWhileBusy, sendForCard, onWalk, say, sayFailed],
   );
 
   // Accept does what the card's pick calls for.
@@ -854,9 +884,16 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     for (const id of walk.queued) {
       const why = failed.get(id);
       if (why === undefined || review.get(id)?.accepted === true) continue;
-      onWalk((previous) => noteQueued(failAnswer(previous, id, `Saving the turn failed: ${why}`), id, false));
+      onWalk((previous) => noteQueued(failAnswer(previous, id, { text: `Saving the turn failed: ${why}`, from: "pending", save: true }), id, false));
     }
   }, [walk.queued, failed, review, onWalk]);
+
+  // A save's error goes with its cause: a newer save, a read that shows the turn stored, or another accepted turn.
+  useEffect(() => {
+    for (const [id, failure] of walk.errors) {
+      if (failure.save && (!failed.has(id) || review.get(id)?.accepted === true)) onWalk((previous) => clearError(previous, id));
+    }
+  }, [walk.errors, failed, review, onWalk]);
 
   const onCannotTell = useCallback((suspect: Suspect) => onDismiss(suspect, "unclear"), [onDismiss]);
 
@@ -870,7 +907,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     (suspect: Suspect) => {
       if (refusedWhileBusy(suspect)) return;
       const id = suspect.asset_id;
-      sendForCard<UnpairResult>(id, "/api/orientation/unpair", "Unpair", (result) => {
+      sendForCard<UnpairResult>(id, suspect.status, "/api/orientation/unpair", "Unpair", (result) => {
         if (result.changed.includes(id)) onWalk((previous) => patchSeen(previous, id, { status: "pending", paired: false, pair_asset_id: null }));
         say(suspect, result.changed.includes(id) ? "Unpaired. Both copies show pending unless one has a fix, so this one can be turned." : "Not changed: it has no pair link now.");
       });
@@ -1000,7 +1037,18 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   // The button leaves with the message, so the focused card takes the focus and its keys keep working.
   const dismissFailure = () => {
     dismissFailed();
-    (scrollEl?.querySelector<HTMLElement>(`[data-index="${focusIndex}"]`) ?? scrollEl)?.focus({ preventScroll: true });
+    (scrollEl?.querySelector<HTMLElement>(`[data-index="${focusIndex}"]`) ?? scrollEl ?? document.querySelector<HTMLElement>('[data-testid="single-view"]'))?.focus({ preventScroll: true });
+  };
+  // A pointer's press on a control above the one-at-a-time view hands it the focus, so Enter answers again.
+  // A control that opens a dialog keeps it.
+  const focusView = (event: ReactMouseEvent) => {
+    const pressed = event.target instanceof Element ? event.target.closest("button") : null;
+    if (!single || event.detail === 0 || pressed === null) return;
+    setTimeout(() => {
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const active = document.activeElement;
+      if (active === pressed || active === document.body) document.querySelector<HTMLElement>('[data-testid="single-view"]')?.focus({ preventScroll: true });
+    });
   };
   const accepted = acceptedEntries(review);
   const selectedAccepted = selectedEntries(accepted, selected);
@@ -1044,6 +1092,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     if (next === layout) return;
     if (next === "single") {
       const focused = suspectAt(pages, focusIndex);
+      setNote(null);
       if (focused !== null && focused.asset_id !== walk.parked) onWalk((previous) => ({ ...visitListed(previous, pages, focused, focusIndex), parked: null }));
     } else {
       const seen = currentSeen(walk);
@@ -1075,6 +1124,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="orientation-page">
+      <div className="contents" onClick={focusView}>
       <div className="space-y-2 border-b border-line bg-panel px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {viewSwitch}
@@ -1238,6 +1288,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       </div>
       {runNote}
       {runPanel}
+      </div>
       {single && (
         <>
           {listing.error !== null && total === null && (

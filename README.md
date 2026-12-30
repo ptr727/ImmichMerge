@@ -487,6 +487,7 @@ An answer waits for the photo to load, and one that fails to load is passed with
 A photo you dismissed is still reached with Previous, and Enter restores it.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
+When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
 Cards cannot be selected in this layout, and **Apply N accepted** stays.
 
 ### Turning Photos
