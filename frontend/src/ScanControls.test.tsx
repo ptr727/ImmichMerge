@@ -240,7 +240,10 @@ describe("the scan row's button", () => {
     server.refusal = { status: 409, detail: "Another CLIP scan is running" };
     server.document = { ...RUNNING, run: "two" };
     fireEvent.click(button());
-    await later(SCAN_POLL_MS * 2);
+    await later(SCAN_POLL_MS);
+    // The poll loop that the refusal restarts is set up as the first wait ends.
+    await later(SCAN_POLL_MS);
+    expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring");
     expect(screen.getByTestId("clip-request-note").textContent).toBe("Another CLIP scan is running");
     server.document = { ...IDLE, run: "two", state: "finished" };
     await later(SCAN_POLL_MS);
