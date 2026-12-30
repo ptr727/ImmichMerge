@@ -4354,7 +4354,9 @@ That dismisses the suspect at once through the dismiss route, drops the pick, an
 With a turn picked it queues that turn for an apply.
 With nothing picked, the button is disabled, and Enter says to pick the upright option first.
 A card has no separate Dismiss button.
-D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
+D is a shortcut for keeping the photo as is, which dismisses the suspect.
+With a turn picked or accepted, D records nothing, and says how to answer.
+Picture 1 carries a **Current** mark.
 Both say that the photo is already the right way up, and the dismissal is recorded as `upright`.
 **Can't tell**, or X, dismisses a photo with no clear way up, and is recorded as `unclear`.
 A queued card drops that button to make room for Apply, and X still works there.
@@ -4373,6 +4375,7 @@ A reload of the page drops it.
 An accepted turn is stored in `state.db`, so it survives a reload, and every browser sees it (Accepted Turns below).
 Each holds the asset, the turn, and the edit fingerprint its card showed.
 Enter on an accepted card un-accepts it.
+A turn taken back shows no picked picture, until the user picks one again.
 One at a time, Enter pressed again before another photo shows takes nothing back, and says so.
 Picking another angle, the current picture included, drops the card's acceptance, so an accepted turn is always the one its card shows.
 Dismissing a card drops its pick and its accepted turn.
@@ -4429,10 +4432,14 @@ Previous walks the photos seen, which the view keeps as last read where the filt
 A live apply or undo drops the other photos it changed from those.
 No new photo is taken after it until a read of the queue succeeds.
 Under the pending filter the progress counts accepted turns, and dismissals made in this visit, against those left.
+A dismissal counts from the moment it is sent.
 Under another filter it shows the photo's place in the listing.
 The layout leaves out the selection controls.
 Once a later try saves a failed answer, Right goes to the first photo still unanswered.
-Its answers stand under the photo, and the D key has an **Already upright** button there.
+Its answers stand under the photo, and the D key has a **1 is already upright** button there.
+The pointer or the focus on that button outlines picture 1.
+Next, or Right, first records a pick that is not accepted, as Enter does.
+A turn that was taken back is no such pick, and neither is one on a photo showing a failed answer.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
 The selection follows the workbench's.
