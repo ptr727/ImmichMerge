@@ -372,6 +372,7 @@ def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source
     assert page["counts"] == {
         "source": {"duplicates": 1, "clip": 0, "rotation": 0, "import": 3, "search": 1, "flag": 0},
         "status": {"pending": 5, "dismissed": 0, "fixed": 0, "partner fixed": 0},
+        "compared": 0,
     }
     entry = page["suspects"][2]
     assert entry == {
@@ -680,3 +681,98 @@ def test_a_row_takes_the_detector_of_the_turn_it_takes_and_a_live_change_clears_
         user_state(tmp_path), NewChange(None, A, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=True
     )
     assert detector() is None
+
+
+UNEDITED = edits_fingerprint([])
+EDITED = edits_fingerprint(ROTATE_90)
+
+
+def judge(
+    user: state.UserState,
+    asset: str,
+    *,
+    revision: str = "r1",
+    place: float = 0.5,
+    model: str | None = UNEDITED,
+    clip: str | None = UNEDITED,
+    source: str = "rotation",
+) -> None:
+    """A queued photo with the opinions of both detectors, `None` leaving a detector's out."""
+    add_suspects(user, [Proposal(asset, source, None, 90, 0.9)], set(), change_mark(user))
+    detail = {"name": "rotation", "revision": revision, "position": place, "above_threshold": True}
+    opinions = [
+        state.Opinion(asset, name, 90, 0.9, fingerprint, own)
+        for name, fingerprint, own in (("rotation", model, detail), ("clip", clip, {"name": "clip"}))
+        if fingerprint is not None
+    ]
+    state.record_upright_opinions(user, opinions, set(), change_mark(user))
+
+
+def compared(queue: Orientation, *filters: Any) -> tuple[list[str], int, int]:
+    """The listed ids, the total, and the compared count of a page that takes only the compared suspects."""
+    source, status, faces, limit, offset = filters or (None, None, "any", 10, 0)
+    page = queue.page(source, status, faces, limit, offset, compared=True)
+    return [entry["asset_id"] for entry in page["suspects"]], page["total"], page["counts"]["compared"]
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [{"revision": "r0"}, {"place": 0.6}, {"model": EDITED}, {"model": None}, {"clip": EDITED}, {"clip": None}],
+)
+def test_a_suspect_is_compared_only_where_every_condition_holds(tmp_path: Path, failing: dict[str, Any]) -> None:
+    user = user_state(tmp_path)
+    judge(user, A)
+    judge(user, D, **failing)
+    state.advance_rotation_mark(user, "r1", 0.5)
+    assert compared(make_queue(tmp_path, listing_stub())) == ([A], 1, 1)
+
+
+def test_nothing_is_compared_without_a_rotation_mark_or_an_opinion(tmp_path: Path) -> None:
+    user = user_state(tmp_path)
+    judge(user, A)
+    add_suspects(user, [Proposal(D, "search")], set(), change_mark(user))
+    queue = make_queue(tmp_path, listing_stub())
+    assert compared(queue) == ([], 0, 0)
+    state.advance_rotation_mark(user, "r1", 0.1)
+    assert compared(queue) == ([], 0, 0)
+    assert queue.page(None, None, "any", 10, 0)["total"] == 2
+
+
+def test_a_pending_suspect_edited_since_both_judged_it_is_not_compared(tmp_path: Path) -> None:
+    user = user_state(tmp_path)
+    judge(user, A)
+    judge(user, B)
+    state.advance_rotation_mark(user, "r1", 0.5)
+    queue = make_queue(tmp_path, listing_stub())
+    assert compared(queue) == ([A], 1, 1)
+    queue.dismiss([B])
+    assert compared(queue) == ([A, B], 2, 2)
+
+
+def test_the_compared_filter_combines_with_the_others_and_pages(tmp_path: Path) -> None:
+    user = user_state(tmp_path)
+    judge(user, A, source="clip")
+    judge(user, C)
+    judge(user, D)
+    judge(user, E, clip=None)
+    state.advance_rotation_mark(user, "r1", 0.5)
+    queue = make_queue(tmp_path, listing_stub())
+    queue.dismiss([D])
+    assert compared(queue) == ([A, C, D], 3, 3)
+    assert compared(queue, None, None, "any", 1, 1) == ([C], 3, 3)
+    assert compared(queue, "rotation", None, "any", 10, 0) == ([C, D], 2, 2)
+    assert compared(queue, None, "dismissed", "any", 10, 0) == ([D], 1, 1)
+    assert compared(queue, None, None, "none", 10, 0) == ([A, D], 2, 2)
+    unfiltered = queue.page("rotation", "pending", "any", 10, 0)
+    assert (unfiltered["total"], unfiltered["counts"]["compared"]) == (2, 1)
+
+
+def test_another_owners_opinions_never_make_a_suspect_compared(tmp_path: Path) -> None:
+    mine, theirs = user_state(tmp_path), state.UserState(tmp_path, "another-owner")
+    judge(mine, A, model=None, clip=None)
+    judge(mine, D, clip=None)
+    judge(theirs, A)
+    judge(theirs, D)
+    state.advance_rotation_mark(mine, "r1", 0.5)
+    state.advance_rotation_mark(theirs, "r1", 0.5)
+    assert compared(make_queue(tmp_path, listing_stub())) == ([], 0, 0)

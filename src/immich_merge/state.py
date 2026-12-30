@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from immich_merge import get_version
+from immich_merge.fingerprint import edits_fingerprint
 
 MIGRATIONS: list[str] = [
     """
@@ -2923,6 +2924,30 @@ def record_rotation_look(
             outcome = _add_one(conn, owner, proposal, fixed | _changed_since(conn, owner, mark), stamp)
         _store_opinion(conn, owner, opinion, stamp)
     return outcome
+
+
+def compared_suspects(user: UserState) -> set[str]:
+    """The queued assets the rotation comparison takes, by `sample` and `tallies` of `scripts/rotation_score.py`.
+
+    The model judged the unedited picture at or below the mark, under its revision, and CLIP judged it too.
+    CROSS JOIN keeps SQLite walking the queue, which is far smaller than the stored opinions.
+    """
+    owner = user.owner_id
+    unedited = edits_fingerprint([])
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT s.asset_id FROM rotation_marks k "
+            "CROSS JOIN orientation_suspects s ON s.owner_id = k.owner_id "
+            "CROSS JOIN turn_opinions m "
+            "ON m.owner_id = s.owner_id AND m.asset_id = s.asset_id AND m.detector = 'rotation' "
+            "CROSS JOIN turn_opinions c "
+            "ON c.owner_id = s.owner_id AND c.asset_id = s.asset_id AND c.detector = 'clip' "
+            "WHERE k.owner_id = ? AND m.edits_fingerprint = ? AND c.edits_fingerprint = ? "
+            "AND json_extract(m.detector_json, '$.revision') = k.revision "
+            "AND json_extract(m.detector_json, '$.position') <= k.position",
+            (owner, unedited, unedited),
+        ).fetchall()
+    return {str(row[0]) for row in rows}
 
 
 def judged_ids(user: UserState, detector: str, revision: str) -> set[str]:

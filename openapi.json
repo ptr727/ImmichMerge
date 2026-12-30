@@ -5720,6 +5720,10 @@
             },
             "SuspectCounts": {
                 "properties": {
+                    "compared": {
+                        "title": "Compared",
+                        "type": "integer"
+                    },
                     "source": {
                         "additionalProperties": {
                             "type": "integer"
@@ -5755,7 +5759,8 @@
                 },
                 "required": [
                     "source",
-                    "status"
+                    "status",
+                    "compared"
                 ],
                 "title": "SuspectCounts",
                 "type": "object"
@@ -5798,7 +5803,7 @@
                 "type": "object"
             },
             "SuspectsPage": {
-                "description": "One page of the suspects a query matches, how many it matches in all, and the counts of the whole queue.",
+                "description": "One page of the suspects a query matches, how many it matches in all, and counts.\n\n`source` and `status` count the whole queue.\n`compared` counts the matches of the other filters that the rotation comparison takes.",
                 "properties": {
                     "counts": {
                         "$ref": "#/components/schemas/SuspectCounts"
@@ -6416,7 +6421,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "17"
+        "version": "18"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -8885,6 +8890,16 @@
                             ],
                             "title": "Faces",
                             "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "compared",
+                        "required": false,
+                        "schema": {
+                            "default": false,
+                            "title": "Compared",
+                            "type": "boolean"
                         }
                     },
                     {

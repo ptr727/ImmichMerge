@@ -1043,14 +1043,18 @@ It helps you decide whether the model can replace CLIP.
 Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
-2. Run the CLIP scan when the rotation scan pauses or ends, and do it before you answer.
-   A finished CLIP scan shows how many candidates it took, such as `500 of 500`.
-   Run it again until a finished scan shows a number below 500, or no number.
-   A large library can take several scans, and stopping early leaves CLIP's later finds and false alarms out of the totals.
-3. Answer the cards.
+2. Run the CLIP scan once when the rotation scan pauses or ends, and do it before you answer.
+3. Answer the compared cards, which `GET /api/orientation/suspects?compared=true&status=pending` lists.
+   The page has no control for this filter yet.
    Start the rotation scan again for more, and repeat from step 2.
 4. [Export your answers][export-answers].
 5. Run the script on that file.
+
+A card is compared where the rotation model and CLIP both judged the unedited photo.
+The model must also have judged it at or below the point its scan has reached.
+A pending card whose photo has edits now is left out, since its answer would not count.
+A photo CLIP has not reached yet has no CLIP opinion, so it is not compared.
+One CLIP scan takes at most 500 candidates, so CLIP's later finds and false alarms can be missing from the totals.
 
 The command needs [uv][uv-link] and a checkout of this repository, at the release of the tool that wrote the file.
 Run it from that checkout, and give `--export` the path of your file.
@@ -1071,6 +1075,7 @@ A card that was accepted in bulk counts only once its turn is applied.
 
 A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
 The totals are not final while a card still waits for an answer, or for its accepted turn to be applied.
+A waiting card that is not compared does not change the **Side by side** block.
 Only the model's count of photos with no answer also holds photos that never got a card, so it need not reach 0.
 The grid shows each source's surest cards first, so shares read before every card is answered can look better than the final ones.
 [ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
