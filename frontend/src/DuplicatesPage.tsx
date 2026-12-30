@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import {
   DUPLICATES_EXPORT_URL,
   answerDuplicate,
@@ -15,9 +15,12 @@ import {
 } from "./api";
 import {
   EMPTY_MEMORY,
+  PASS_MAX,
   QUEUE_LIMIT,
+  QUEUE_MAX,
   REFILL_AT,
   answered,
+  canPass,
   currentPair,
   dropped,
   exportBlocked,
@@ -25,23 +28,25 @@ import {
   nextPair,
   pairKey,
   panStep,
+  passedCount,
   refilled,
   revisited,
   searchPhase,
   skippedNote,
   stepBack,
   stepForward,
+  stepNext,
   toggleZoom,
-  type Answered,
   type DuplicatesMemory,
+  type Seen,
 } from "./duplicates";
 import { useSize, useZoomGestures } from "./hooks";
-import { CheckIcon } from "./icons";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
 import { fitRect } from "./logic";
 import { buttonClass } from "./Modal";
 import PhotoAnalysis from "./PhotoAnalysis";
 import ShortcutHelp from "./ShortcutHelp";
-import type { DuplicateChoice, DuplicatesDocument } from "./types";
+import type { DuplicateChoice, DuplicateResult, DuplicatesDocument } from "./types";
 import { useScanRun } from "./useScanPoll";
 import { FIT, panBy, placement, zoomAt, type Point, type View } from "./zoom";
 import ZoomPicture from "./ZoomPicture";
@@ -164,12 +169,11 @@ function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advic
   );
 }
 
-function LastAnswer({ entry, again }: { entry: Answered; again: boolean }) {
-  const { result } = entry;
+function AnswerLine({ result, label, testId, className = "" }: { result: DuplicateResult; label: string; testId: string; className?: string }) {
   return (
-    <>
+    <div className={`flex flex-wrap gap-x-3 ${className}`} data-testid={testId}>
       <span className="font-semibold">
-        {again ? "This pair's answer" : "Last answer"}: {ANSWER_LABELS[result.answer]}
+        {label}: {ANSWER_LABELS[result.answer]}
       </span>
       {result.category !== null && <span>Kind: {result.category}</span>}
       {Object.entries(result.verdicts ?? {}).map(([engine, verdict]) => (
@@ -177,13 +181,88 @@ function LastAnswer({ entry, again }: { entry: Answered; again: boolean }) {
           {engine} engine: {verdict.outcome}, score {verdict.score.toFixed(2)}
         </span>
       ))}
-    </>
+    </div>
   );
 }
 
-function revisitNote(entry: Answered): string | null {
+// Not atomic, and each line is keyed by what it says, so a line that stays is not read out again.
+function AnswerStrip({ memory }: { memory: DuplicatesMemory }) {
+  const entry = revisited(memory);
+  const { latest, gone } = memory;
+  const last = latest !== null && (entry === null || pairKey(latest) !== pairKey(entry.pair)) ? latest : null;
+  return (
+    <div role="status" aria-atomic="false" className="flex min-w-0 flex-col gap-1 pl-2" data-testid="last-answer">
+      {gone ? (
+        <span>That pair is no longer proposed, so nothing was saved.</span>
+      ) : (
+        <>
+          {entry !== null &&
+            (entry.result === null ? (
+              <div key={`own:${pairKey(entry.pair)}`} className="font-semibold" data-testid="own-answer">
+                This pair is not answered yet.
+              </div>
+            ) : (
+              <AnswerLine key={`own:${pairKey(entry.pair)}:${entry.result.answer}`} result={entry.result} label="This pair's answer" testId="own-answer" />
+            ))}
+          {last !== null && (
+            <AnswerLine
+              key={`last:${pairKey(last)}:${last.answer}`}
+              result={last}
+              label="Last answer"
+              testId="latest-answer"
+              className={entry === null ? "" : "border-t border-line pt-1 text-muted"}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+interface ArrowProps {
+  label: string;
+  shortcuts: string;
+  title: string;
+  disabled: boolean;
+  onPress: () => void;
+  children: ReactNode;
+}
+
+// As tall as the pair, with the chevron held in view where the stacked photos scroll.
+function Arrow({ label, shortcuts, title, disabled, onPress, children }: ArrowProps) {
+  return (
+    <button
+      type="button"
+      className={`${buttonClass} flex w-10 shrink-0 flex-col items-center px-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-40`}
+      aria-label={label}
+      aria-disabled={disabled}
+      aria-keyshortcuts={shortcuts}
+      title={title}
+      onKeyDown={refuseRepeat}
+      onClick={onPress}
+    >
+      <span className="sticky top-4 bottom-4 my-auto">{children}</span>
+    </button>
+  );
+}
+
+function Progress({ doc, running }: { doc: DuplicatesDocument; running: boolean }) {
+  const done = doc.same + doc.different + doc.skip;
+  const total = done + doc.waiting;
+  if (total === 0) return null;
+  return (
+    <div className="ml-auto flex flex-wrap items-center gap-2 tabular-nums" data-testid="answer-progress">
+      <progress aria-label="Pairs answered" value={done} max={total} className="w-40" />
+      <span>
+        {done} of {total} answered, {doc.waiting} left{running ? ", and more are being found" : ""}
+      </span>
+    </div>
+  );
+}
+
+function revisitNote(entry: Seen): string | null {
   if (entry.revised) return "This answer was changed, so the pair is left out of the export.";
-  if (entry.result.answer === "skip") return null;
+  if (entry.result === null || entry.result.answer === "skip") return null;
   return "Changing this answer keeps the new one, but leaves the pair out of the export, since the engines' verdicts have been shown.";
 }
 
@@ -206,7 +285,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const pair = currentPair(memory);
   const key = pair === null ? "" : pairKey(pair);
   const entry = revisited(memory);
-  const last = entry ?? memory.trail[memory.trail.length - 1] ?? null;
+  const passed = passedCount(memory);
   const upcoming = nextPair(memory);
 
   const [shownKey, setShownKey] = useState(key);
@@ -228,11 +307,13 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const [queueRead, setQueueRead] = useState<{ wanted: string; error: string | null } | null>(null);
   const low = memory.queue.length <= REFILL_AT;
   // A change of any of these can mean there are pairs the held queue lacks.
-  const wanted = doc === null ? null : [doc.run, doc.done, doc.state, low, memory.queue.length === 0 ? doc.waiting : "", finished, retry].join("|");
+  const wanted = doc === null ? null : [doc.run, doc.done, doc.state, low, memory.queue.length === 0 ? [doc.waiting, memory.back === 0] : "", passed, finished, retry].join("|");
+  // The server lists the passed pairs among the waiting ones, so the read reaches past them.
+  const limit = Math.min(QUEUE_MAX, QUEUE_LIMIT + passed);
   useEffect(() => {
     if (wanted === null) return;
     const controller = new AbortController();
-    readDuplicateQueue(QUEUE_LIMIT, controller.signal).then(
+    readDuplicateQueue(limit, controller.signal).then(
       ({ pairs }) => {
         change((previous) => refilled(previous, pairs));
         setQueueRead({ wanted, error: null });
@@ -242,12 +323,12 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       },
     );
     return () => controller.abort();
-  }, [wanted, change]);
+  }, [wanted, limit, change]);
 
   const answer = (choice: DuplicateChoice) => {
     if (pair === null || busyRef.current) return;
     // The stored answer again sends nothing, so it moves on even past a picture that cannot be loaded.
-    if (entry !== null && entry.result.answer === choice) {
+    if (entry?.result?.answer === choice) {
       change(stepForward);
       return;
     }
@@ -266,15 +347,24 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       (error: unknown) => {
         // A newer engine or search dropped the pair, so keeping it on screen would hold the user there.
         const gone = isNotFound(error);
-        if (gone) change(dropped);
+        if (gone) change((previous) => dropped(previous, key));
         ended(gone ? null : { key, text: `Saving the answer failed: ${messageOf(error)}` });
       },
     );
   };
-  const back = () => {
+  const move = (step: (previous: DuplicatesMemory) => DuplicatesMemory) => {
     if (busyRef.current) return;
     setSaves((previous) => ({ ...previous, failure: null }));
-    change(stepBack);
+    change(step);
+  };
+  // A press on a disabled arrow goes nowhere, so it must leave a save's error on screen.
+  const earliest = memory.back >= memory.trail.length;
+  const nothingAhead = memory.back === 0 && !canPass(memory);
+  const back = () => {
+    if (!earliest) move(stepBack);
+  };
+  const forward = () => {
+    if (!nothingAhead) move(stepNext);
   };
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
@@ -297,14 +387,21 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
         return;
       }
       if (event.shiftKey || pair === null) {
-        if (!event.shiftKey && !event.repeat && event.key.toLowerCase() === "b") back();
+        if (!event.shiftKey && !event.repeat && (event.key.toLowerCase() === "b" || event.key === "ArrowLeft")) back();
         return;
       }
       const arrow = ARROWS[event.key];
       if (arrow !== undefined) {
-        if (view.scale === 1) return;
+        if (view.scale > 1) {
+          event.preventDefault();
+          setView((previous) => panStep(previous, ...arrow));
+          return;
+        }
+        if (arrow[0] === 0) return;
         event.preventDefault();
-        setView((previous) => panStep(previous, ...arrow));
+        if (event.repeat) return;
+        if (arrow[0] < 0) back();
+        else forward();
         return;
       }
       if (event.repeat) return;
@@ -328,7 +425,18 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const blocked = exportBlocked(doc);
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
   const note = entry === null ? null : revisitNote(entry);
-  const advice = entry === null || entry.result.answer === "skip" ? "Skip the pair." : "Press the same answer again to move on.";
+  const advice = entry?.result == null || entry.result.answer === "skip" ? "Skip the pair." : "Press the same answer again to move on.";
+  const nextTitle = saving
+    ? "An answer is being saved"
+    : memory.back > 0
+      ? memory.back === 1 && memory.queue.length === 0
+        ? "Leave this pair, changing nothing (Right)"
+        : "Go to the newer pair, changing nothing (Right)"
+      : !nothingAhead
+        ? "Go to the next pair and leave this one waiting (Right)"
+        : passed >= PASS_MAX
+          ? `${PASS_MAX} pairs are passed over. Answer or skip this one to go on.`
+          : "No other pair is waiting";
   const answeredSome = doc !== null && doc.same + doc.different + doc.skip > 0;
   const emptyText =
     doc === null
@@ -444,23 +552,31 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
         )}
       </div>
 
-      {pair === null ? (
-        <div className="min-h-0 flex-1 space-y-3 p-4">
-          <p className="text-sm text-muted" data-testid="duplicates-empty">
-            {emptyText}
-          </p>
-          {!running && answeredSome && doc.waiting === 0 && (
-            <button type="button" className={buttonClass} disabled={starting} title="Run another search, which proposes pairs not yet asked about" onClick={find}>
-              Find more pairs
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="grid flex-1 grid-cols-1 gap-3 p-3 md:auto-rows-fr md:grid-cols-2" data-testid="pair" data-pair={key}>
-          <Pane key={`${key}:first`} label="Photo A" assetId={pair.first} size={pair.first_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
-          <Pane key={`${key}:second`} label="Photo B" assetId={pair.second} size={pair.second_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
-        </div>
-      )}
+      <div className="flex flex-1 gap-2 p-2">
+        <Arrow label="Previous pair" shortcuts="B ArrowLeft" title={saving ? "An answer is being saved" : earliest ? "There is no earlier pair" : "Reopen the previous pair (B, Left)"} disabled={saving || earliest} onPress={back}>
+          <ChevronLeftIcon className="h-7 w-7" />
+        </Arrow>
+        {pair === null ? (
+          <div className="min-w-0 flex-1 space-y-3 p-2">
+            <p className="text-sm text-muted" data-testid="duplicates-empty">
+              {emptyText}
+            </p>
+            {!running && answeredSome && doc.waiting === 0 && (
+              <button type="button" className={buttonClass} disabled={starting} title="Run another search, which proposes pairs not yet asked about" onClick={find}>
+                Find more pairs
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 py-1 md:auto-rows-fr md:grid-cols-2" data-testid="pair" data-pair={key}>
+            <Pane key={`${key}:first`} label="Photo A" assetId={pair.first} size={pair.first_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
+            <Pane key={`${key}:second`} label="Photo B" assetId={pair.second} size={pair.second_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
+          </div>
+        )}
+        <Arrow label="Next pair" shortcuts="ArrowRight" title={nextTitle} disabled={saving || nothingAhead} onPress={forward}>
+          <ChevronRightIcon className="h-7 w-7" />
+        </Arrow>
+      </div>
       {upcoming !== null &&
         [upcoming.first, upcoming.second].map((assetId) => <img key={assetId} src={assetUrl(assetId)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />)}
 
@@ -473,7 +589,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
         )}
         <div className="flex flex-wrap items-center gap-2">
           {CHOICES.map(({ choice, label, key: letter, title }) => {
-            const marked = entry?.result.answer === choice;
+            const marked = entry?.result?.answer === choice;
             const waiting = choice !== "skip" && !seen && !marked;
             return (
               <button
@@ -481,7 +597,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
                 type="button"
                 className={answerButton}
                 aria-disabled={pair === null || saving || waiting}
-                aria-pressed={entry === null ? undefined : marked}
+                aria-pressed={entry?.result == null ? undefined : marked}
                 aria-keyshortcuts={letter}
                 title={saving ? "An answer is being saved" : pair !== null && waiting ? "Wait for both pictures to load" : title}
                 onKeyDown={refuseRepeat}
@@ -496,18 +612,6 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
           <button
             type="button"
             className={answerButton}
-            aria-disabled={saving || memory.back >= memory.trail.length}
-            aria-keyshortcuts="B"
-            title={memory.back >= memory.trail.length ? "There is no earlier pair" : "Reopen the previous pair (B)"}
-            onKeyDown={refuseRepeat}
-            onClick={back}
-          >
-            Back
-            <Kbd>B</Kbd>
-          </button>
-          <button
-            type="button"
-            className={answerButton}
             aria-disabled={pair === null}
             aria-keyshortcuts="Z"
             title="Toggle between the whole photos and zoomed (Z). The wheel zooms and a drag moves both photos."
@@ -516,9 +620,8 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
             Zoom
             <Kbd>Z</Kbd>
           </button>
-          <div role="status" className="flex flex-wrap gap-x-3 pl-2" data-testid="last-answer">
-            {memory.gone ? <span>That pair is no longer proposed, so nothing was saved.</span> : last !== null && <LastAnswer entry={last} again={entry !== null} />}
-          </div>
+          <AnswerStrip memory={memory} />
+          {doc !== null && <Progress doc={doc} running={running} />}
         </div>
       </div>
       {help && <ShortcutHelp duplicates onClose={() => setHelp(false)} />}

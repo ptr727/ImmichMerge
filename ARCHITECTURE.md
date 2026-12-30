@@ -4922,6 +4922,8 @@ The state starts with a capital, and while `waiting_for` names a queue it reads 
 It shows no counts while `unchanged` is null, as during a run's first wait.
 The label's title says what the analysis does, and that nothing uses the result yet.
 Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
+The answer bar under the pair counts the answers, a skip included, of the answered and waiting pairs, with a bar.
+While a search runs it also says that more are being found, since the total grows.
 Export is disabled with its reason while `exportable` is 0.
 
 The two photos sit in two frames of equal size, stacked on a narrow window.
@@ -4935,10 +4937,13 @@ Each frame shows the recorded size and, where an external URL is set, a link to 
 Nothing on the page tells an engine's opinion, a score, a source, or a stratum before the answer.
 
 One view, a scale and a relative middle point, places both pictures, so zooming or panning one moves the other to the same relative place.
-The wheel zooms at the pointer up to 12 times, a drag or the arrow keys pan, and `Z` toggles between fit and 3 times.
+The wheel zooms at the pointer up to 12 times, and `Z` toggles between fit and 3 times.
+A drag pans, and so do the arrow keys while zoomed.
 The next pair starts fitted, and its pictures are loaded ahead.
 
 `S` answers same, `D` different, `K` skips, and `B` goes back.
+An arrow button at each side of the pair steps to the previous or the next pair.
+Left and Right do the same while the photos are fitted.
 A key is ignored with a modifier, on auto-repeat, in an input, and under a dialog.
 One answer is saved at a time, and a second press during it does nothing.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
@@ -4947,10 +4952,19 @@ A failed save keeps the pair on screen with the error, except a 404, which says 
 Then the page drops the pair, says that nothing was saved, and reads the queue afresh.
 A save's outcome is held with the page's place, so a page returned to during a save refreshes and shows a failure on its pair.
 After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
+On a reopened pair that pair's own line comes first, its answer or that it has none.
+The latest answer stands on a line under it, where it is another pair's.
 
-Back reopens an earlier pair with its answer marked, and says first what a change does to the export.
+Previous reopens an earlier pair with its answer marked, and says first what a change does to the export.
 Answering it the same way again sends nothing.
-The app holds the queue and the answered trail, so the place outlives a visit to another page, and a reload drops it.
+Next on a reopened pair steps toward the newest, and keeps the stored answer.
+Next on an unanswered pair passes it, sending nothing, so it stays waiting on the server and joins the trail unanswered.
+A passed pair reopened shows no verdicts of its own, and answering it is a first answer.
+Passed pairs come up again, oldest first, once a read of the queue lists no other waiting pair.
+A read asks for 20 pairs more than are passed over, up to the server's 200, so it reaches past them.
+At 199 passed pairs Next is disabled on an unanswered one, so a read of 200 still reaches any other waiting pair.
+Next is also disabled on an unanswered pair that was not reopened, where no other pair waits.
+The app holds the queue and the trail, so the place outlives a visit to another page, and a reload drops it.
 The pair on screen stays first when the queue is read again.
 
 ### State and Routes
