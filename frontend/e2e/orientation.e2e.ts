@@ -192,7 +192,7 @@ test.describe("Orientation tab", () => {
     await expect(card.getByRole("button", { name: "Accept", exact: true })).toBeDisabled();
     await expect(card.getByTestId("accept-status")).toHaveText("Pick the upright option");
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Pick the upright option first, with 1, 2, 3, or 4.");
+    await expect(page.getByTestId("orientation-note")).toHaveText("Photo 000002: Pick the upright option first, with 1, 2, 3, or 4.");
     await expect(card).toHaveAttribute("data-accepted", "false");
 
     await page.keyboard.press("3");

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { refuseRepeat } from "./answerParts";
 import { HourglassIcon, SpinnerIcon } from "./icons";
 import { buttonClass } from "./Modal";
 import { aboutLeft, agoText } from "./timeLeft";
@@ -42,10 +43,7 @@ export function ScanButton({ text, other, title, waiting, stops = false, onPress
       onClick={() => {
         if (reason === null) onPress();
       }}
-      // A held Enter would press again and again.
-      onKeyDown={(event) => {
-        if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
-      }}
+      onKeyDown={refuseRepeat}
     >
       <span className="grid justify-items-center">
         <span className="col-start-1 row-start-1">{text}</span>
