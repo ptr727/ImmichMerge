@@ -14,6 +14,9 @@ Find and merge similar people in Immich using face-embedding distance.
   - Undoing a merge leaves a face, name, birth date, or hidden flag that a later merge put on the same person. Before, it reversed those too.
   - Undoing a merge returns what that merge took. A later merge holds a face only until it is undone. A person that a later merge took, or that Immich refused and you then merged by hand, is not created again. A person that Immich emptied but failed to delete gets its faces back.
   - Shows each scan as one row, with one Start or Stop button, a spinner, the time left, and how the last run ended.
+  - Lays out the Orientation tab in order: finding photos, choosing what to review, the photos, and applying. One **Find photos** panel holds every scan, and **Filters** holds the rest.
+  - Adds small, medium, and large cards to the Orientation grid.
+  - Says on the Orientation tab when an accepted turn is dropped, and keeps a failed answer's message until it is saved or closed.
   - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich, and needs the `smart_search` grant.
   - A search on that page favors likely edited copies, and queues up to 300 pairs. The page counts the pairs answered and left, and arrows go to the previous and next pair.
   - Adds a photo analysis to the Duplicates page that stores small measurements of every photo in the background. Nothing uses them yet, and finding duplicates will.

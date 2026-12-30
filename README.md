@@ -384,6 +384,13 @@ A video, a live photo, a GIF, and an SVG are never queued.
 The duplicate scan, the two smart search presets, and the CLIP scan also run on their own, as described under Automatic Scans below.
 The workbench flag runs only when you use it.
 
+The tab reads from top to bottom: **Find photos**, the review row, the photos, and the apply bar.
+**Find photos** holds every way of finding photos, one row each.
+It opens by itself while no photo waits for an answer, until you press it.
+Closed, it still shows what runs, with its progress, and any scan that failed.
+The review row chooses what is shown, and **Filters** holds the source, the faces, and the detectors.
+In the grid, **S**, **M**, and **L** set the card size, and the browser keeps the choice.
+
 ### Automatic Scans
 
 `IMMICHMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
@@ -405,7 +412,7 @@ Without it, or where the queue status cannot be read, the scan runs anyway.
 A search can then miss a photo whose smart search data is not ready yet.
 It can also miss one whose smart search job failed, for example while Immich's machine learning service was down.
 The Smart search action on the tab searches the whole library, so use it to find such photos.
-The Orientation tab shows the interval, the next run, and what the last scan did.
+The **Automatic scans** row shows the interval, the next run, and what the last scan did.
 Scan now runs one at once, also while the schedule is off.
 
 Each scan's row shows a spinner while it runs, with a progress bar where the total is known.
@@ -469,7 +476,8 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
 - **Flagged from the workbench.**
   "Photo is sideways" in the inspector queues that photo with no proposed turn.
 
-The grid filters by source, by face count, and by status.
+**Filters** narrows the photos by source and by face count, and the status filter stands in the review row.
+**Both detectors judged it** keeps only the pending cards that compare the two detectors.
 A sideways photo often has no detected faces, so the face count filter helps find them.
 Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, and Restore brings it back.
 
@@ -478,7 +486,6 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, an
 The **Layout** switch shows the suspects as a **Grid** of cards, or **One at a time**, and the browser keeps the choice.
 The grid is for the easy cards, where many fit on a screen.
 One at a time shows one photo large, in its four turns, with its answers under it.
-The scans, and on a narrow screen the filters, are behind **Scans and filters** there.
 
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
 - Enter accepts the pick, D says the photo is **Already upright**, and X says **Can't tell**.
@@ -492,12 +499,16 @@ An answer waits for the photo to load, and one that fails to load is passed with
 A photo you dismissed is still reached with Previous, and Enter restores it.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
+Once a later try saves it, Right goes to the first photo still unanswered.
 Where the photo was dismissed already with another answer, the page says which, and Enter or D restores it first.
 When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
-Cards cannot be selected in this layout, and **Apply N accepted** stays.
+A photo you saw is offered again when its accepted turn is dropped.
+Cards cannot be selected in this layout, and **Apply N accepted** stands in the answer bar.
 
 ### Turning Photos
 
+The page asks which way up the photo should be, and **Keys** beside that question lists the shortcuts.
+A slightly tilted photo is upright, so keep it as it is.
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
 A second mark, "CLIP says" or "Model says", shows another turn than the proposed one.
@@ -512,6 +523,7 @@ A bulk accept can queue such a photo.
 With a turn picked, it queues the turn for apply.
 Enter is Accept.
 Queued turns are sent only when you apply.
+The apply bar shows at the bottom once a card is selected or a turn is accepted.
 **Apply N accepted** opens a confirmation over every accepted turn, with the number of photos, the mode, and a contact sheet.
 It warns about photos that have other edits and about face detection running in Immich.
 An accepted card also has **Apply** (apply this turn), which opens a compact confirmation for that one photo.
@@ -520,13 +532,16 @@ Enter confirms it, and Esc cancels it and keeps the turn accepted.
 Accepted turns are stored on the server, so they survive a reload, and another browser shows them once it reads the suspects.
 A turn you picked but did not accept stays in the browser, so a reload drops it.
 The tool drops an accepted turn once its photo is fixed, dismissed, or edited in Immich.
+Where you did not do that yourself, the page says which photo lost its turn.
+An answer that was not stored stays listed until a later try saves it, or you close its message.
 
 Space toggles the focused card's selection, so a second press deselects it.
 Shift with the arrows or a click selects a range, and a click on a card's body toggles it.
-**Select visible** selects the cards the filter shows that the grid has read so far, and Esc clears the selection.
+**Select visible**, in the apply bar or under **Filters**, selects the shown cards that the grid has read.
+Esc clears the selection.
 **Apply N selected** opens the confirmation over the accepted turns on the selected cards only, and leaves selected cards with no accepted turn alone.
 
-To accept many of the CLIP detector's turns at once, filter by the CLIP source and choose **Accept all proposed turns at or above...**.
+To accept many of the CLIP detector's turns at once, choose the CLIP source under **Filters**, then **Accept all proposed turns at or above...**.
 Set the lowest confidence to accept, and the turns join the accepted ones, with nothing sent to Immich.
 There is no default, so start high, and look over the contact sheet when you apply.
 Running it again replaces the turns it accepted before, so a higher confidence narrows them.
@@ -1072,16 +1087,11 @@ Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
 2. Run the CLIP scan once when the rotation scan pauses or ends, and do it before you answer.
-3. Answer the compared cards, which the page has no control to show yet.
-   `GET /api/orientation/suspects?compared=true&status=pending&limit=500&offset=0` lists them, and a higher `offset` reads the rest.
-   Read every page before you answer, since a dismissed card leaves the list.
-   To accept a turn, send `{asset_id, turn, edits_fingerprint}` to `POST /api/orientation/turns`.
-   To say a photo is upright, send `{"asset_ids": [...]}` to `POST /api/orientation/dismiss`.
-   For a photo with no clear way up, add `"answer": "unclear"` to that body, since the route records upright without it.
-   An accepted card stays listed until its turn is applied.
+3. Turn on **Both detectors judged it** under **Filters**, and answer every card it shows.
+   `compared=true` on `GET /api/orientation/suspects` lists the same cards.
    Then start the rotation scan again for more, and repeat from step 2.
    Its unanswered proposals count toward its limit of 300 waiting, compared or not.
-   When a new scan adds nothing, answer some cards under the **Rotation model** filter, `source=rotation` in the API.
+   When a new scan adds nothing, answer some cards under the **Rotation model** source.
 4. [Export your answers][export-answers].
 5. Run the script on that file.
 

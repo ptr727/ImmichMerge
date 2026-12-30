@@ -2201,6 +2201,11 @@ Each thing that runs in the background has one row, which `ScanRow` in `ScanCont
 That covers the CLIP scan, the rotation scan, the automatic scans, the photo analysis, and the duplicate search.
 The Groups page and the workbench do not use the row yet.
 
+On the Orientation tab the rows stand in the **Find photos** panel, and stay mounted while it is closed.
+Each row tells the panel what runs, its figures, its failures, and its notes (`scanPanel.ts`).
+The closed line shows those, and a screen reader is told only the names of what runs.
+A scan that a row starts or ends makes the other rows read at once, so none waits for its idle poll.
+
 A row holds its name, one button, a spinner, the state, the progress, the counts, and its own messages.
 The spinner is the one `Busy.tsx` draws, a still icon under reduced motion.
 A progress bar shows while the run has a total.
@@ -4295,6 +4300,24 @@ Bulk accept does not take its turns.
 ### Review
 
 The tab is `#/orientation`, a top-level page beside the workbench.
+From top to bottom it holds the **Find photos** panel, the review row, the photos, and the apply bar.
+The panel opens by itself while no pending suspect waits under any filter, and a press on it holds for the visit.
+A press inside it holds it open.
+The address `#/orientation?find` opens it, and the Pipeline page links there while no source has queued a photo.
+The review row holds the view, the layout, the status, **Filters**, the card size in the grid, the count, and Refresh.
+**Filters** is a dialog with the source, the face count, the `compared` filter, and "Select visible".
+A choice with no photo is disabled, unless it is the one in force.
+The route counts only the chosen face count, so the dialog reads the other totals while it is open.
+Turning `compared` on sets the status to pending, and choosing another status turns it off.
+Under it the pending progress counts an accepted turn only where the listing or the card's opinions show it compared.
+The grid's card size is small, medium, or large, kept in local storage, and a change keeps the focused card in view.
+The apply bar lies over the bottom of the grid, whose end is padded by its height, so no card moves.
+It shows once a card is selected or a turn is accepted.
+In the one-at-a-time view the accepted turns stand in the answer bar, whose room is kept while there are none.
+Beside the question "Which way up should the photo be?" a **Keys** button opens the help, which holds the rules.
+An answer that was not stored is listed as a message until it is saved or closed.
+An accepted turn that a read drops, or that a bulk accept could not store, is listed until closed or accepted again.
+The one-at-a-time view offers a dropped photo it has seen again.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
 Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too.
@@ -4364,7 +4387,7 @@ A dialog that closes hands the focus to the view rather than back to its button.
 An accept that queues a turn, a dismiss, and Can't tell go on without waiting for the read.
 Under the pending filter they go to the next photo with no answer, and under another to the next listed one.
 A save that fails leaves the view where it is, names the failed photo, and offers it first after the next answer.
-A failure that lands while the one-at-a-time view does not show that photo's walk is said in the page's note, with its photo's name.
+A failure that lands while the one-at-a-time view does not show that photo's walk is listed as a message, with its photo's name.
 That is so after a filter change, in the grid, and while another tab is open.
 A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
 Otherwise the page says which answer is stored, and that the photo is restored first.
@@ -4382,7 +4405,8 @@ A live apply or undo drops the other photos it changed from those.
 No new photo is taken after it until a read of the queue succeeds.
 Under the pending filter the progress counts accepted turns, and dismissals made in this visit, against those left.
 Under another filter it shows the photo's place in the listing.
-The layout leaves out the selection controls, and folds the scans away to leave room for the photo.
+The layout leaves out the selection controls.
+Once a later try saves a failed answer, Right goes to the first photo still unanswered.
 Its answers stand under the photo, and the D key has an **Already upright** button there.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
@@ -4401,14 +4425,15 @@ A live apply drops the cards it spent from it.
 The bar counts selected cards the filter hides apart from the shown ones, once the filtered listing is fully read.
 
 **Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
-Its control reads "Accept all proposed turns at or above...", sits beside the apply controls, and its confirm button names the typed threshold, for example "Accept all proposed turns at or above 85%".
+Its control reads "Accept all proposed turns at or above...", sits beside that question.
+Its confirm button names the typed threshold, for example "Accept all proposed turns at or above 85%".
 
 - **The CLIP source only.**
   Sources score confidence on different scales, so one threshold never spans two, and `clip` is the one source whose turns can be taken in bulk.
   A duplicate's turn depends on its partner, and nothing says which copy is wrong.
   No imported row has a record of the edits it was proposed against.
   The rotation model is on trial, and the other sources propose no turn.
-  The action shows while the source filter is `clip`.
+  The action shows while the source filter is `clip` and the `compared` filter is off.
   It follows the face count filter too, and always takes `pending` suspects, whatever the status filter.
 - **No default threshold.**
   The threshold is compared with the confidence as the card shows it, rounded to two decimals.
