@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from immich_merge import state
+from immich_merge.background_scan import timestamp
 from immich_merge.clip_detector import normalize_rows
 from immich_merge.clip_scan import (
     FAILED,
@@ -333,6 +334,8 @@ class _Progress:
     queued: int = 0
     skipped: dict[str, int] = field(default_factory=dict[str, int])
     error: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
 
 
 class Duplicates:
@@ -364,12 +367,12 @@ class Duplicates:
         self._closed = False
 
     def document(self) -> dict[str, Any]:
-        """`{run, state, done, total, queued, skipped, error, same, different, skip, revised, exportable, waiting}`.
+        """The search's progress and the counts of the answers (ARCHITECTURE.md section 15, State and Routes).
 
         `total` counts the pairs the search chose to compare.
         `done` counts those it has finished with, failed ones included, and not one that the run's end cut short.
         `queued` counts the pairs it added to the queue.
-        A search also ends once it has queued `RUN_PAIRS`, so a finished one can have `done` under `total`.
+        A search also ends once it has queued `limit` pairs, so a finished one can have `done` under `total`.
         `exportable` counts the answers the export would hold, which the other counts cannot give.
         """
         with self._guard:
@@ -382,6 +385,9 @@ class Duplicates:
                 "queued": progress.queued,
                 "skipped": dict(progress.skipped),
                 "error": progress.error,
+                "started_at": progress.started_at,
+                "ended_at": progress.ended_at,
+                "limit": RUN_PAIRS,
             }
         answered = state.duplicate_answers(self._user)
         answers = [held.answer for held in answered]
@@ -404,10 +410,11 @@ class Duplicates:
             with self._guard:
                 if self._closed:
                     raise SuspectError(503, "The app is shutting down, so no duplicate search starts")
-                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING)
+                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING, started_at=timestamp())
                 if self._environment is None:
                     self._progress.state = FAILED
                     self._progress.error = self._unconfigured
+                    self._progress.ended_at = self._progress.started_at
                 else:
                     self._stop = threading.Event()
                     self._thread = threading.Thread(
@@ -517,6 +524,7 @@ class Duplicates:
             with self._guard:
                 self._progress.state = outcome
                 self._progress.error = message
+                self._progress.ended_at = timestamp()
             self._lock.release()
 
     def _search(self, environment: DuplicateEnvironment, user: UserState, checkpoint: Checkpoint) -> None:

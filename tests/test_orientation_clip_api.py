@@ -101,6 +101,10 @@ def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
         "kept",
         "unscored",
         "error",
+        "note",
+        "started_at",
+        "ended_at",
+        "started_by",
         "classifier",
         "model_check",
     }

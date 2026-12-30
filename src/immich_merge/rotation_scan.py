@@ -96,7 +96,7 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
         self._waiting = 0
 
     def document(self) -> dict[str, Any]:
-        """`{run, state, phase, done, total, added, updated, kept, unscored, error, waiting, limit, unavailable}`.
+        """The progress as `api_models.RotationAnswer` describes it.
 
         `waiting` counts its proposals that wait for an answer, None where Immich's database cannot be read.
         `unavailable` says why no scan can start for lack of the model file, None where the file is there.
@@ -228,7 +228,8 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
         if self._waiting >= LIMIT:
             raise EndedError(
                 FINISHED,
-                f"{self._waiting} of its proposals wait for an answer. Run the CLIP scan before you answer them, "
+                f"Paused: {self._waiting} of its proposals wait for an answer. "
+                "Run the CLIP scan before you answer them, "
                 "so that both opinions are stored. Then answer some, and start this scan again to continue.",
             )
 

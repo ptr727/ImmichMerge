@@ -661,6 +661,17 @@
                         "title": "Done",
                         "type": "integer"
                     },
+                    "ended_at": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Ended At"
+                    },
                     "error": {
                         "anyOf": [
                             {
@@ -685,6 +696,17 @@
                                 "type": "null"
                             }
                         ]
+                    },
+                    "note": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Note"
                     },
                     "phase": {
                         "anyOf": [
@@ -714,6 +736,32 @@
                         ],
                         "title": "Run"
                     },
+                    "started_at": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Started At"
+                    },
+                    "started_by": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "schedule",
+                                    "person"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Started By"
+                    },
                     "state": {
                         "$ref": "#/components/schemas/ClipState"
                     },
@@ -741,6 +789,10 @@
                     "kept",
                     "unscored",
                     "error",
+                    "note",
+                    "started_at",
+                    "ended_at",
+                    "started_by",
                     "classifier",
                     "model_check"
                 ],
@@ -4826,6 +4878,17 @@
                         "title": "Done",
                         "type": "integer"
                     },
+                    "ended_at": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Ended At"
+                    },
                     "error": {
                         "anyOf": [
                             {
@@ -4844,6 +4907,17 @@
                     "limit": {
                         "title": "Limit",
                         "type": "integer"
+                    },
+                    "note": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Note"
                     },
                     "phase": {
                         "anyOf": [
@@ -4870,6 +4944,17 @@
                             }
                         ],
                         "title": "Run"
+                    },
+                    "started_at": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Started At"
                     },
                     "state": {
                         "$ref": "#/components/schemas/ClipState"
@@ -4920,6 +5005,9 @@
                     "kept",
                     "unscored",
                     "error",
+                    "note",
+                    "started_at",
+                    "ended_at",
                     "waiting",
                     "limit",
                     "unavailable"
@@ -6416,7 +6504,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "17"
+        "version": "18"
     },
     "openapi": "3.1.0",
     "paths": {

@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 import numpy as np
 import psycopg
@@ -319,6 +319,7 @@ class _Progress(ProposalProgress):
 
     classifier: dict[str, Any] | None = None
     model_check: dict[str, Any] | None = None
+    started_by: Literal["schedule", "person"] | None = None
 
 
 def pack_weights(classifier: TurnClassifier) -> bytes:
@@ -370,7 +371,7 @@ class ClipScan(BackgroundScan[_Plan, _Progress]):
         self._fixed: set[str] = set()
 
     def document(self) -> dict[str, Any]:
-        """`{run, state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+        """The progress as `api_models.ClipAnswer` describes it.
 
         `run` is a random mark each scan gets as it starts, so a reader can tell one scan from the next.
         """
@@ -384,7 +385,7 @@ class ClipScan(BackgroundScan[_Plan, _Progress]):
         return self._queue is not None and self._environment is not None
 
     def _started(self, run: str) -> _Progress:
-        return _Progress(run=run, state=RUNNING, phase="checking")
+        return _Progress(run=run, state=RUNNING, phase="checking", started_by="person")
 
     def _prepare(self) -> _Plan:
         environment = self._environment

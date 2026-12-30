@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, make_env, user_state, wait_for
+from support import KEY, assert_timed, make_env, user_state, wait_for
 from test_clip_scan import FakeImages, asset_id, png
 from test_duplicate_engines import graded, textured_scene
 
@@ -184,6 +184,8 @@ def test_a_search_queues_group_pairs_and_clip_neighbors_once(tmp_path: Path) -> 
     library = Library(tmp_path, twins([0.87, 0.91, 0.5]), {asset_id(5): "g", asset_id(6): "g"})
     document = library.run()
     assert (document["state"], document["done"], document["total"], document["error"]) == ("finished", 3, 3, None)
+    assert_timed(document)
+    assert document["limit"] == duplicates.RUN_PAIRS
     found = {(pair.first, pair.second): pair for pair in library.pairs()}
     assert set(found) == {key(1, 2), key(3, 4), key(5, 6)}
     assert found[key(5, 6)].source == "immich"
@@ -409,6 +411,7 @@ def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
     library.search.join(10)
     document = library.search.document()
     assert (document["state"], document["done"], document["total"]) == ("stopped", 1, 3)
+    assert_timed(document)
     assert (document["queued"], document["waiting"]) == (1, 1)
     with pytest.raises(SuspectError):
         library.search.stop()
@@ -435,6 +438,7 @@ def test_ten_failed_pairs_in_a_row_end_the_search(tmp_path: Path) -> None:
     document = library.run()
     assert document["state"] == "failed"
     assert "in a row" in document["error"]
+    assert_timed(document)
     assert document["skipped"] == {"immich refused the preview": 10}
     assert document["done"] == 10
 
@@ -507,6 +511,7 @@ def test_a_search_with_no_database_says_what_is_missing(tmp_path: Path) -> None:
     search = Duplicates(user_state(tmp_path), None, NO_DATABASE_URL, photos=lambda _ids: {})
     document = search.find()
     assert (document["state"], document["error"]) == ("failed", NO_DATABASE_URL)
+    assert_timed(document)
     assert search.find()["state"] == "failed"
     assert search.queue(5) == []
 

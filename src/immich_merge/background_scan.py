@@ -9,17 +9,23 @@ import dataclasses
 import threading
 import uuid
 from dataclasses import dataclass
+from datetime import UTC
 from typing import Any, Protocol
 
 import psycopg
 
-from immich_merge.orientation import ReadFailedError, SuspectError
+from immich_merge.orientation import ReadFailedError, SuspectError, utc_now
 
 IDLE = "idle"
 RUNNING = "running"
 FINISHED = "finished"
 STOPPED = "stopped"
 FAILED = "failed"
+
+
+def timestamp() -> str:
+    """Now, as a run's document holds its start and its end."""
+    return utc_now().astimezone(UTC).isoformat(timespec="seconds")
 
 
 class ScanEndedError(Exception):
@@ -69,6 +75,14 @@ class Progress:
     done: int = 0
     total: int = 0
     error: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+
+    def end(self, outcome: str, message: str | None) -> None:
+        """Record how the run ended, and why."""
+        self.state = outcome
+        self.error = message
+        self.ended_at = timestamp()
 
 
 @dataclass
@@ -80,6 +94,13 @@ class ProposalProgress(Progress):
     updated: int = 0
     kept: int = 0
     unscored: int = 0
+    note: str | None = None
+
+    def end(self, outcome: str, message: str | None) -> None:
+        """A run that ended as planned says why in `note`, so `error` holds only a failure."""
+        failed = outcome == FAILED
+        super().end(outcome, message if failed else None)
+        self.note = None if failed else message
 
 
 class BackgroundScan[P: Plan, S: Progress]:
@@ -141,9 +162,10 @@ class BackgroundScan[P: Plan, S: Progress]:
         self.begin()
         return self.document()
 
-    def begin(self) -> ScanHandle:
+    def begin(self, **started: Any) -> ScanHandle:
         """Check what the scan needs and start it in the background, handing back the scan it started.
 
+        `started` sets the fields of the new run's document that only the caller knows.
         It raises `SuspectError` with 409 while a scan runs, 503 naming what is missing, and 502 for a failed read.
         """
         if not self._configured():
@@ -157,7 +179,8 @@ class BackgroundScan[P: Plan, S: Progress]:
             previous_thread = self._thread
             closed = self._closed
             if not closed:
-                self._progress = self._started(uuid.uuid4().hex)
+                run = self._started(uuid.uuid4().hex)
+                self._progress = dataclasses.replace(run, started_at=timestamp(), **started)
                 self._current = handle
         if closed:
             self._lock.release()
@@ -231,8 +254,7 @@ class BackgroundScan[P: Plan, S: Progress]:
             with contextlib.suppress(Exception):
                 self._close(plan)
             with self._guard:
-                self._progress.state = outcome or FAILED
-                self._progress.error = message
+                self._progress.end(outcome or FAILED, message)
                 handle.ended = True
             try:
                 handle.final = self._final()

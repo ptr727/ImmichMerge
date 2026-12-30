@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich, queue_row
-from support import KEY, make_env, user_state, wait_for
+from support import KEY, assert_timed, make_env, user_state, wait_for
 from synthetic_images import textured_scene
 
 from immich_merge import photo_analysis, state
@@ -207,11 +207,15 @@ def test_stop_keeps_what_was_done_and_the_next_run_does_the_rest(library: Librar
     """The stop comes while the third preview is fetched, so it lands after that one request."""
     third = library.ids[2]
     library.images.hook = lambda asset: library.analysis.stop() if asset == third else None
-    assert counts(library.run()) == ("stopped", 3, 5, 0, 0)
+    stopped = library.run()
+    assert counts(stopped) == ("stopped", 3, 5, 0, 0)
+    assert_timed(stopped)
     assert library.images.fetched == library.ids[:3]
     assert sorted(library.rows()) == library.ids[:3]
     library.images.hook = lambda _asset: None
-    assert counts(library.run()) == ("finished", 2, 2, 3, 0)
+    finished = library.run()
+    assert counts(finished) == ("finished", 2, 2, 3, 0)
+    assert_timed(finished)
     assert library.images.fetched == library.ids[3:]
 
 
@@ -227,6 +231,7 @@ def test_a_crash_keeps_what_the_batch_had_done(library: Library) -> None:
     library.images.answers[library.ids[2]] = RuntimeError("boom")
     document = library.run()
     assert (document["state"], document["error"]) == ("failed", "The photo analysis crashed: RuntimeError")
+    assert_timed(document)
     assert sorted(library.rows()) == library.ids[:2]
 
 
@@ -435,6 +440,8 @@ def test_the_routes_start_read_and_stop_a_run_while_the_store_is_not_loaded(tmp_
             "skipped": 0,
             "waiting_for": [],
             "error": None,
+            "started_at": None,
+            "ended_at": None,
         }
         assert client.post("/api/analysis/stop", json={}).status_code == 409
         started = client.post("/api/analysis", json={})
