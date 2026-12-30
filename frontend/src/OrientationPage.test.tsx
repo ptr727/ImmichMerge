@@ -3241,6 +3241,17 @@ describe("what a read or a late reply may change", () => {
     await waitFor(() => expect(shown()).toBe(id(1)));
   });
 
+  it("ends a turn's failed save once the photo's answer is saved another way", async () => {
+    const server = await grid(many(2));
+    server.turns.refuse = "away";
+    press(1, "2");
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("turns-failed")).toBeTruthy());
+    press(1, "d");
+    await waitFor(() => expect(card(1).dataset.status).toBe("dismissed"));
+    expect(screen.queryByTestId("turns-failed")).toBeNull();
+  });
+
   it("takes back no answer on D pressed twice where the view stays on the photo", async () => {
     const server = await single([suspect(1)]);
     status(/^All/);

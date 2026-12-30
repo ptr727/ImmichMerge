@@ -242,7 +242,12 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   const forget = useCallback(
     (assetIds: readonly string[]) => {
       mark(assetIds, 0);
-      for (const id of assetIds) stored.current.delete(id);
+      for (const id of assetIds) {
+        stored.current.delete(id);
+        unsaved.current.delete(id);
+      }
+      // Its photo's answer is stored, so a turn that could not be saved is no longer wanted.
+      setFailed((previous) => without(previous, assetIds));
       commit(drop(reviewRef.current, assetIds));
       closeDrops(assetIds);
       onDropped(assetIds);

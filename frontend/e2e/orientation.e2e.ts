@@ -915,4 +915,99 @@ test.describe("Orientation tab", () => {
     await expect(page.getByTestId("orientation-note")).toBeVisible();
     expect(await suspectCard(page, 1).boundingBox()).toEqual(before);
   });
+
+  test("takes a press on the grid's note itself, and lets the last card be scrolled clear of it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") sent.push(request.url());
+    });
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    const note = page.getByTestId("grid-note");
+    await expect(note).toContainText("Pick the upright option first");
+    // Whatever button the note lies over, a press on the note reaches none.
+    const box = (await note.boundingBox())!;
+    expect(box.x + box.width / 2).toBeGreaterThan(640);
+    await page.mouse.click(box.x + 20, box.y + box.height / 2);
+    await page.getByTestId("suspect-grid").evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    const last = (await suspectCards(page).last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual((await note.boundingBox())!.y);
+    await note.getByRole("button", { name: "Close the note" }).click();
+    await expect(note).toBeHidden();
+    expect(sent).toEqual([]);
+  });
+
+  test("does not scroll the grid when the apply bar or the note goes while the focused card is out of sight", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const grid = page.getByTestId("suspect-grid");
+    const top = () => grid.evaluate((element) => element.scrollTop);
+    const away = async () => {
+      await grid.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+      // The card with the focus is out of the window, and its row may still be drawn.
+      await expect.poll(top).toBeGreaterThan(300);
+      return top();
+    };
+    for (const leave of [() => page.keyboard.press("Escape"), () => page.getByRole("button", { name: "Clear selection" }).click()]) {
+      await grid.evaluate((element) => element.scrollTo(0, 0));
+      await suspectCard(page, 1).focus();
+      await page.keyboard.press("Space");
+      await expect(page.getByTestId("accepted-bar")).toBeVisible();
+      const before = await away();
+      await leave();
+      await expect(page.getByTestId("accepted-bar")).toBeHidden();
+      await page.waitForTimeout(300);
+      expect(await top()).toBe(before);
+    }
+    await grid.evaluate((element) => element.scrollTo(0, 0));
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    const before = await away();
+    await page.getByRole("button", { name: "Close the note" }).click();
+    await page.waitForTimeout(300);
+    expect(await top()).toBe(before);
+  });
+
+  test("keeps a scan's failure readable on the closed line at every width, whatever else runs", async ({ page }) => {
+    const run = { run: "1", state: "running", done: 4200, total: 100000, added: 0, updated: 0, kept: 0, unscored: 0, error: null, note: null, started_at: "2026-01-01T00:00:00+00:00", ended_at: null };
+    await page.route("**/api/orientation/clip", (route) => route.fulfill({ json: { ...run, phase: "scoring", started_by: "person", classifier: null, model_check: null } }));
+    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ json: { ...run, state: "error", error: "Starting the machine learning service failed", phase: "library", waiting: 0, limit: 300, unavailable: null } }));
+    await page.route("**/api/orientation/schedule", (route) => route.fulfill({ json: { interval_hours: 6, next_run_at: null, running: true, last: null } }));
+    await openOrientation(page, SMALL);
+    const failure = page.getByTestId("find-failure");
+    for (const width of [640, 700, 768, 900, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(failure).toBeInViewport();
+      // The width in sight, since the line clips what runs past its own end.
+      const sight = await failure.evaluate((element) => {
+        const own = element.getBoundingClientRect();
+        const line = element.closest('[data-testid="find-scans"]')!.getBoundingClientRect();
+        return Math.min(own.right, line.right) - Math.max(own.left, line.left);
+      });
+      expect(sight, `at ${width}`).toBeGreaterThanOrEqual(150);
+    }
+  });
+
+  test("keeps the Filters menu in the window where its button wraps to the row's start", async ({ page }) => {
+    await page.route("**/api/orientation/suspects?**", async (route) => {
+      const answer = await route.fetch();
+      const page_ = await answer.json();
+      await route.fulfill({ json: { ...page_, counts: { ...page_.counts, compared: 1 } } });
+    });
+    await openOrientation(page, SMALL);
+    for (const width of [640, 660, 700, 768]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      const dialog = page.getByRole("dialog", { name: "Filters" });
+      const compared = dialog.getByRole("switch", { name: /Both detectors judged it/ });
+      if ((await compared.getAttribute("aria-checked")) !== "true") await compared.click();
+      await expect(compared).toHaveAttribute("aria-checked", "true");
+      const box = (await dialog.boundingBox())!;
+      expect(box.x, `at ${width}`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `at ${width}`).toBeLessThanOrEqual(width);
+      await dialog.getByRole("button", { name: "Close" }).click();
+    }
+  });
 });

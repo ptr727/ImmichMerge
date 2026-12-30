@@ -373,7 +373,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const nothingAhead =
     walk.seek !== null
       ? !walk.ended || ahead === null || ahead.kind === "none"
-      : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none" && !(retried && mode === "open" && walk.trail.some((item) => open(item.suspect))));
+      : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none" && !(retried && mode === "open" && walk.trail.some((item) => isOpen(item.suspect))));
   // Stepping off a photo says its error was seen, so an answer no longer comes back to it.
   const leave = (previous: Walk) => (id === null ? previous : { ...closeReopen(clearError(previous, id), id), again: null });
   const back = () => {

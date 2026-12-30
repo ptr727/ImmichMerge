@@ -135,9 +135,10 @@ function withoutSaved(held: ReadonlyMap<string, Unsaved>, assetId: string, saved
   return next;
 }
 
-function withRetrying(held: ReadonlyMap<string, Unsaved>, assetId: string, retrying: boolean): ReadonlyMap<string, Unsaved> {
+// A message says it is being tried again only while what it is about is what was sent.
+function withRetrying(held: ReadonlyMap<string, Unsaved>, assetId: string, retrying: boolean, asked: Asked | null): ReadonlyMap<string, Unsaved> {
   const own = held.get(assetId);
-  if (own === undefined || (own.retrying === true) === retrying) return held;
+  if (own === undefined || (own.retrying === true) === retrying || (retrying && own.asked !== asked)) return held;
   return new Map(held).set(assetId, { ...own, retrying });
 }
 
@@ -158,7 +159,7 @@ export interface OrientationSession {
   setNote: (note: string | null) => void;
   // Ends what a saved answer of this photo ends, on the page and in the walk.
   saved: (assetId: string, asked: Asked) => void;
-  setRetrying: (assetId: string, retrying: boolean) => void;
+  setRetrying: (assetId: string, retrying: boolean, asked?: Asked) => void;
   query: SuspectQuery;
   setQuery: (patch: Partial<SuspectQuery>) => void;
   turns: AcceptedTurns;
@@ -198,10 +199,10 @@ export function useOrientationSession(): OrientationSession {
   const [walk, setWalk] = useState<Walk>(() => emptyWalk(queryKey(DEFAULT_SUSPECT_QUERY)));
   const saved = useCallback((assetId: string, asked: Asked) => {
     setUnsaved((previous) => withoutSaved(previous, assetId, asked));
-    if (asked === "answer") setWalk((previous) => clearError(previous, assetId));
+    setWalk((previous) => clearError(previous, assetId));
   }, []);
-  const setRetrying = useCallback((assetId: string, retrying: boolean) => {
-    setUnsaved((previous) => withRetrying(previous, assetId, retrying));
+  const setRetrying = useCallback((assetId: string, retrying: boolean, asked: Asked | null = null) => {
+    setUnsaved((previous) => withRetrying(previous, assetId, retrying, asked));
     setWalk((previous) => retryAnswer(previous, assetId, retrying));
   }, []);
   const onSaved = useCallback(
@@ -1038,7 +1039,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const from = statusFrom;
       const asked: Asked = action === "Dismiss" ? "answer" : action === "Restore" ? "restore" : "unpair";
       // A retry's message stays where it is, and says so.
-      setRetrying(id, true);
+      setRetrying(id, true, asked);
       // The card's own accept may still be on its way, and reaches the server first.
       settled()
         .then(() => postJson<T>(url, { asset_ids: [id], ...extra }))
@@ -1154,7 +1155,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (entry.turn === 0) return onDismiss(suspect);
       setNote(null);
       // A failure's message stays until this turn is stored.
-      if (!entry.accepted) setRetrying(suspect.asset_id, true);
+      if (!entry.accepted) setRetrying(suspect.asset_id, true, "answer");
       edit([suspect.asset_id], (previous) => toggleAccept(previous, suspect));
       onWalk((previous) => noteQueued(previous, suspect.asset_id, !entry.accepted));
       return !entry.accepted;
