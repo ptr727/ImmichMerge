@@ -102,7 +102,8 @@ const NO_SELECTION: ReadonlySet<string> = new Set();
 
 interface AcceptedNote {
   id: string;
-  turn: 0 | Turn;
+  // Null where the note says the turn was removed.
+  turn: 0 | Turn | null;
 }
 
 // The accepted turns on the selected cards, in the order they were accepted.
@@ -255,7 +256,7 @@ export function useOrientationSession(): OrientationSession {
   const [said, setSaid] = useState<{ text: string; accepted?: AcceptedNote } | null>(null);
   const setNote = useCallback((text: string | null, accepted?: AcceptedNote) => setSaid(text === null ? null : { text, accepted }), []);
   const claimed = said?.accepted === undefined ? undefined : turns.review.get(said.accepted.id);
-  const untrue = said?.accepted !== undefined && !(claimed?.accepted === true && claimed.turn === said.accepted.turn);
+  const untrue = said?.accepted !== undefined && (said.accepted.turn === null ? claimed?.accepted === true : !(claimed?.accepted === true && claimed.turn === said.accepted.turn));
   const note = said === null || untrue ? null : said.text;
   return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, followAddress, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
 }
@@ -1095,7 +1096,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           },
           (error: unknown) => {
             if (own !== undefined) return own.failed(error);
-            const text = `${action} failed: ${messageOf(error)}`;
+            const text = `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`;
             sayFailed(id, text, from, asked);
             onWalk((previous) => failAnswer(previous, id, { text, from, save: false }), sentUnder);
           },
@@ -1106,7 +1107,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           if (!holds.current.has(id)) release(id);
         });
     },
-    [refresh, release, scrollEl, settled, sendTurnWrite, onWalk, sayFailed, setNote, setRetrying],
+    [single, refresh, release, scrollEl, settled, sendTurnWrite, onWalk, sayFailed, setNote, setRetrying],
   );
 
   // What the server said to a dismiss or a restore of one photo.
@@ -1261,7 +1262,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       edit([suspect.asset_id], (previous) => toggleAccept(previous, suspect));
       onWalk((previous) => noteQueued(previous, suspect.asset_id, !entry.accepted));
       // The view goes on at once, so it says what it recorded. A card in the grid shows that itself.
-      if (single && entry.accepted) say(suspect, UNANSWERED);
+      if (single && entry.accepted) say(suspect, UNANSWERED, { id: suspect.asset_id, turn: null });
       else if (single) say(suspect, `Turn ${entry.turn}° accepted.`, { id: suspect.asset_id, turn: entry.turn });
       return !entry.accepted;
     },

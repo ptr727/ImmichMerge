@@ -334,7 +334,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   }, []);
 
   // When the reply to a photo answered again landed.
-  // Its answer keys would restore it, so they wait a moment.
+  // A press meant for the save may still be on its way, so the answer keys wait a moment.
   const savedAt = walk.again !== null && walk.again.id === id && (suspect?.status === "dismissed" || entry?.accepted === true) ? walk.again.saved : null;
   const [settledAt, setSettledAt] = useState<number | null>(null);
   useEffect(() => {
@@ -361,6 +361,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const unturnedHidden = alone && ran === null && (suspect?.status === "pending" || correctable) && shownAlone !== 0;
   const queued = ran === null && suspect?.status === "pending" && entry?.accepted === true;
   const answered = correctable || queued;
+  // A queued turn here has no button that undoes it, so the hint names what does.
+  const turnHint = (held: NonNullable<ReturnType<typeof heldTurn>>) => (held.accepted ? `Turn ${held.turn}° is accepted. Pick another picture, or use Remove answer.` : heldTurnHint(held));
   const turned = suspect === null || ran !== null || busy ? null : correction !== undefined && correction !== 0 ? { turn: correction, accepted: false } : heldTurn(suspect, entry);
   // A pick not yet accepted, which going on records. One whose save failed is passed as it is while its error shows, unless picked again.
   const stale = id !== null && walk.errors.has(id) && walk.errors.get(id)?.repicked !== true;
@@ -440,6 +442,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
     else if (correction !== undefined || queued) keep();
     else if (!correctable) goOn(() => props.onAccept(suspect), keeps);
     else if (settling) setHinted(shownKey);
+    else if (props.refusedWhileBusy(suspect)) setTold(null);
     else setTold({ key: answerKey, text: "Already answered. Pick a picture to change it." });
   };
   const upright = () => {
@@ -499,6 +502,9 @@ export default function OneAtATime(props: OneAtATimeProps) {
     } else pick(angle);
   };
 
+  // Hands the focus back to the view, so Enter or Space cannot press a button the focus was left on.
+  const home = () => root.current?.focus({ preventScroll: true });
+
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   useLayoutEffect(() => {
     keys.current = (event) => {
@@ -507,15 +513,19 @@ export default function OneAtATime(props: OneAtATimeProps) {
       if (target.closest("input, textarea, select, [contenteditable=true]")) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       if (event.key === "Enter" && target.closest("button, a") !== null) return;
+      const take = () => {
+        event.preventDefault();
+        if (root.current?.contains(target)) home();
+      };
       const arrow = ARROWS[event.key];
       if (arrow !== undefined) {
         if (view.scale > 1 && suspect !== null) {
-          event.preventDefault();
+          take();
           setView((previous) => fromTurned(panStep(toTurned(previous, lead), ...arrow), lead));
           return;
         }
         if (arrow[0] === 0) return;
-        event.preventDefault();
+        take();
         if (event.repeat) return;
         if (arrow[0] < 0) back();
         else if (unsent !== undefined && (target === document.body ? outside.current : !root.current?.contains(target))) setStranded(shownKey);
@@ -530,7 +540,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
       const angle = angleForKey(event.key);
       if (letter === "b") {
         back();
-        event.preventDefault();
+        take();
         return;
       }
       if (suspect === null) return;
@@ -544,7 +554,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
       else if (letter === "f") setAlone((previous) => !previous);
       else if (letter === "z") zoom();
       else return;
-      event.preventDefault();
+      take();
     };
   });
   useEffect(() => {
@@ -555,9 +565,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
 
   // A pointer's press hands the focus back to the view, so its keys work. A keyboard's press leaves it on the button.
   const pressed = (run: () => void) => (event: ReactMouseEvent) => {
-    const view = event.currentTarget.closest<HTMLElement>('[data-testid="single-view"]');
     run();
-    if (event.detail > 0) view?.focus({ preventScroll: true });
+    if (event.detail > 0) home();
   };
   // A second click of a double click would answer the next photo, which the user has not seen.
   const once = (run: () => void) => (event: ReactMouseEvent) =>
@@ -600,7 +609,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             : settling
               ? SAVED_WAIT
               : turned !== null
-                ? heldTurnHint(turned)
+                ? turnHint(turned)
                 : unturnedHidden
                   ? "Press 1 to see the photo as it is first"
                   : null;
@@ -739,10 +748,14 @@ export default function OneAtATime(props: OneAtATimeProps) {
               )}
               {answered && !busy && !settling && (
                 <button
+                  // One button for each photo, so the focus never carries over to the next one.
+                  key={shownKey}
                   type="button"
                   className="relative -my-0.5 shrink-0 rounded py-0.5 text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none focus-visible:ring-inset"
                   title="Take back this photo's answer, so it is unanswered again"
                   onKeyDown={refuseRepeat}
+                  // A press released off the button makes no click, so it must take no focus.
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={once(() => props.onAccept(suspect))}
                 >
                   Remove answer
@@ -788,7 +801,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             className={`${answerButton} ${slot(suspect === null || suspect.status === "pending" || ran !== null || correctable)}`}
             aria-disabled={suspect === null || ran !== null || busy || waiting !== null || turned !== null || unturnedHidden}
             aria-keyshortcuts="D"
-            title={waiting ?? (turned !== null ? heldTurnHint(turned) : unturnedHidden ? "Press 1 to see the photo as it is first" : busy ? SETTLING_TITLE : "Picture 1 is already upright, so keep it as is (D)")}
+            title={waiting ?? (turned !== null ? turnHint(turned) : unturnedHidden ? "Press 1 to see the photo as it is first" : busy ? SETTLING_TITLE : "Picture 1 is already upright, so keep it as is (D)")}
             onPointerEnter={() => setOver(true)}
             onPointerLeave={() => setOver(false)}
             onFocus={() => setOnButton(true)}

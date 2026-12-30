@@ -848,6 +848,73 @@ test.describe("Orientation tab", () => {
     }
   });
 
+  test("withdraws no answer by a key or a lost press after Remove answer had the focus, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const bar = page.getByTestId("answer-bar");
+    const view = page.getByTestId("single-view");
+    const upright = bar.getByRole("button", { name: /^1 is already upright/ });
+    const remove = bar.getByRole("button", { name: "Remove answer" });
+    const previous = page.getByRole("button", { name: "Previous photo" });
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") sent.push(new URL(request.url()).pathname.replace("/api/orientation/", ""));
+    });
+    try {
+      for (const n of [1, 2]) {
+        await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(n));
+        await expect(upright).toHaveAttribute("aria-disabled", "false");
+        await page.keyboard.press("d");
+      }
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+      await previous.click();
+      await expect(remove).toBeVisible();
+      sent.length = 0;
+
+      await remove.hover();
+      await page.mouse.down();
+      await page.mouse.move(5, 5);
+      await page.mouse.up();
+      await expect(remove).not.toBeFocused();
+
+      for (const [arrow, n] of [["ArrowLeft", 1], ["ArrowRight", 2]] as const) {
+        await remove.focus();
+        await page.keyboard.press(arrow);
+        await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(n));
+        await expect(view).toBeFocused();
+        await expect(remove).toBeVisible();
+        await expect(upright).toHaveAttribute("aria-disabled", "false");
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Space");
+      }
+      expect(sent).toEqual([]);
+
+      await remove.focus();
+      await page.keyboard.press("3");
+      await expect(view).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(2)]);
+      expect(sent).toEqual(["correct"]);
+
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+      await previous.click();
+      await previous.click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(remove).toBeVisible();
+      await previous.focus();
+      for (let press = 0; press < 20 && !(await remove.evaluate((button) => button === document.activeElement)); press++) await page.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(shown).toHaveAttribute("data-status", "pending");
+      expect(sent).toEqual(["correct", "restore"]);
+    } finally {
+      const left = await storedTurns(page, SMALL);
+      if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+      for (const n of [1, 2]) await page.request.post(`${SMALL}/api/orientation/restore`, { data: { asset_ids: [orientationAsset(n)] } });
+    }
+  });
+
   test("corrects a dismissed photo's answer by mouse, one at a time", async ({ page }) => {
     await openOrientation(page, SMALL);
     await chooseLayout(page, "One at a time");
