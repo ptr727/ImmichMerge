@@ -1044,15 +1044,21 @@ Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
 2. Run the CLIP scan once when the rotation scan pauses or ends, and do it before you answer.
-3. Answer the compared cards, which `GET /api/orientation/suspects?compared=true&status=pending` lists.
-   The page has no control for this filter yet.
-   Start the rotation scan again for more, and repeat from step 2.
+3. Answer the compared cards, which the page has no control to show yet.
+   `GET /api/orientation/suspects?compared=true&status=pending&limit=500&offset=0` lists them, and a higher `offset` reads the rest.
+   Read every page before you answer, since a dismissed card leaves the list.
+   To accept a turn, send `{asset_id, turn, edits_fingerprint}` to `POST /api/orientation/turns`.
+   To say a photo is upright, send `{"asset_ids": [...]}` to `POST /api/orientation/dismiss`.
+   An accepted card stays listed until its turn is applied.
+   Then start the rotation scan again for more, and repeat from step 2.
+   All its proposals count toward its limit of 300 waiting, compared or not.
+   When a new scan adds nothing, answer some cards that are not compared.
 4. [Export your answers][export-answers].
 5. Run the script on that file.
 
 A card is compared where the rotation model and CLIP both judged the unedited photo.
 The model must also have judged it at or below the point its scan has reached.
-A pending card whose photo has edits now is left out, since its answer would not count.
+Only a pending card is listed, and one whose photo has edits now is left out.
 A photo CLIP has not reached yet has no CLIP opinion, so it is not compared.
 One CLIP scan takes at most 500 candidates, so CLIP's later finds and false alarms can be missing from the totals.
 

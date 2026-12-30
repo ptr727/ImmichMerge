@@ -746,7 +746,9 @@ def test_a_pending_suspect_edited_since_both_judged_it_is_not_compared(tmp_path:
     queue = make_queue(tmp_path, listing_stub())
     assert compared(queue) == ([A], 1, 1)
     queue.dismiss([B])
-    assert compared(queue) == ([A, B], 2, 2)
+    assert compared(queue) == ([A], 1, 1)
+    queue.dismiss([A])
+    assert compared(queue) == ([], 0, 0)
 
 
 def test_the_compared_filter_combines_with_the_others_and_pages(tmp_path: Path) -> None:
@@ -758,11 +760,12 @@ def test_the_compared_filter_combines_with_the_others_and_pages(tmp_path: Path) 
     state.advance_rotation_mark(user, "r1", 0.5)
     queue = make_queue(tmp_path, listing_stub())
     queue.dismiss([D])
-    assert compared(queue) == ([A, C, D], 3, 3)
-    assert compared(queue, None, None, "any", 1, 1) == ([C], 3, 3)
-    assert compared(queue, "rotation", None, "any", 10, 0) == ([C, D], 2, 2)
-    assert compared(queue, None, "dismissed", "any", 10, 0) == ([D], 1, 1)
-    assert compared(queue, None, None, "none", 10, 0) == ([A, D], 2, 2)
+    assert compared(queue) == ([A, C], 2, 2)
+    assert compared(queue, None, None, "any", 1, 1) == ([C], 2, 2)
+    assert compared(queue, "rotation", None, "any", 10, 0) == ([C], 1, 1)
+    assert compared(queue, None, "pending", "any", 10, 0) == ([A, C], 2, 2)
+    assert compared(queue, None, "dismissed", "any", 10, 0) == ([], 0, 0)
+    assert compared(queue, None, None, "none", 10, 0) == ([A], 1, 1)
     unfiltered = queue.page("rotation", "pending", "any", 10, 0)
     assert (unfiltered["total"], unfiltered["counts"]["compared"]) == (2, 1)
 

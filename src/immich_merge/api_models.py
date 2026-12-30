@@ -804,7 +804,7 @@ class SuspectsPage(TypedDict):
     """One page of the suspects a query matches, how many it matches in all, and counts.
 
     `source` and `status` count the whole queue.
-    `compared` counts the matches of the other filters that the rotation comparison takes.
+    `compared` counts the pending cards, among the matches of the other filters, that the rotation comparison takes.
     """
 
     total: int

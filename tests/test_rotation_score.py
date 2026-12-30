@@ -390,6 +390,7 @@ def test_the_compared_filter_lists_what_the_side_by_side_block_counts_once_answe
     mark = state.ChangeMark(0, frozenset())
     cases: dict[str, dict[str, Any]] = {
         "both": {},
+        "accepted": {},
         "at the mark": {"place": 0.5},
         "above the mark": {"place": 0.6},
         "another revision": {"revision": "older"},
@@ -413,8 +414,12 @@ def test_the_compared_filter_lists_what_the_side_by_side_block_counts_once_answe
 
     params: dict[str, str | int] = {"compared": "true", "limit": 500}
     listed = library.client.get("/api/orientation/suspects", params=params).json()
-    answered = library.client.post("/api/orientation/dismiss", json={"asset_ids": list(ids.values())})
+    turn = {"asset_id": ids["accepted"], "turn": 90, "edits_fingerprint": UNEDITED}
+    assert library.client.post("/api/orientation/turns", json=turn).status_code == 200
+    upright = [each for name, each in ids.items() if name != "accepted"]
+    answered = library.client.post("/api/orientation/dismiss", json={"asset_ids": upright})
     assert answered.json()["skipped"] == []
+    left = library.client.get("/api/orientation/suspects", params=params).json()
     export = library.export()
 
     def counted(asset: str) -> int:
@@ -428,6 +433,8 @@ def test_the_compared_filter_lists_what_the_side_by_side_block_counts_once_answe
         return counts["sideways"].total() + counts["upright"].total()
 
     found = {name for name, each in ids.items() if counted(each)}
-    assert found == {"both", "at the mark"}
+    assert found == {"both", "accepted", "at the mark"}
     assert {each["asset_id"] for each in listed["suspects"]} == {ids[name] for name in found}
     assert listed["total"] == listed["counts"]["compared"] == len(found)
+    assert [each["asset_id"] for each in left["suspects"]] == [ids["accepted"]]
+    assert left["total"] == left["counts"]["compared"] == 1

@@ -671,14 +671,13 @@ class Orientation:
         }
 
     def _compared(self, session: SuspectSession, rows: Sequence[Suspect], shown: Mapping[str, Status]) -> list[Suspect]:
-        """The rows the rotation comparison takes, less each pending one whose photo has edits now.
+        """The pending rows the rotation comparison takes, less each whose photo has edits now.
 
-        An answer given while a photo is edited has no truth in `scripts/rotation_score.py`, so it would count nothing.
+        It lists what to answer: an answer given while a photo is edited counts nothing in `scripts/rotation_score.py`.
         """
         judged = state.compared_suspects(self._user) if rows else set[str]()
-        rows = [row for row in rows if row.asset_id in judged]
-        pending = [row.asset_id for row in rows if shown[row.asset_id] == "pending"]
-        edited = session.edits(pending) if pending else {}
+        rows = [row for row in rows if row.asset_id in judged and shown[row.asset_id] == "pending"]
+        edited = session.edits([row.asset_id for row in rows]) if rows else {}
         return [row for row in rows if row.asset_id not in edited]
 
     def turns(self) -> dict[str, Any]:
