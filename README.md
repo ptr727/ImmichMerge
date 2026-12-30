@@ -42,6 +42,8 @@ A release is published weekly on Monday, or on demand.
 - Keeps your `settings.json` and the history in `state.db`. The first start updates the layout of `state.db` by itself.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
 - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
+- Adds a second detector of sideways photos to the Orientation tab, on trial. It needs no admin key, smart search, or machine learning.
+- Adds a view that ranks one person's faces by how unlike the rest each is. It moves the wrong ones to another person or to unassigned, with undo.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
 - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
@@ -53,31 +55,7 @@ A release is published weekly on Monday, or on demand.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
 
-**Version 0.2**:
-
-**Summary**:
-
-- Supports Immich 4.0.0 only, and drops support for Immich 3.x.
-- Tested against Immich 4.0.0, on the PostgreSQL 19 and 14 images.
-- A later Immich version is refused for live changes until it is tested, or until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
-
-**Version 0.1**:
-
-**Summary**:
-
-- First release.
-- Finds every person and loose face within a chosen distance of one person, using Immich's face embeddings.
-- Lets you check the candidates visually and merge them into the person in bulk, with dry run on by default.
-- Keeps a journal of every merge run.
-- Explains Immich's face recognition settings, and changes them only once you allow it.
-- Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, the CLIP detector, and the workbench.
-  It runs the first three on a schedule.
-- Turns them with a rotate edit through Immich's edit API, with dry run on by default, and can undo a fix.
-- Asks Immich to detect faces again on the photos it fixed, and only those.
-- Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab.
-- Tested against Immich 3.4.2, 3.4.3, and the release candidate 4.0.0-rc.3.
-
-See [Release History][history] for complete release notes and older versions.
+See [Release History][history] for more detail and older versions.
 
 ## Table of Contents <!-- omit from toc -->
 
