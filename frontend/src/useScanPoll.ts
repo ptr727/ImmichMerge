@@ -17,14 +17,18 @@ type Call<T> = (signal?: AbortSignal) => Promise<T>;
 
 function bounded<T>(call: Call<T>, limitMs: number, cancel?: AbortSignal): Promise<T> {
   const controller = new AbortController();
-  cancel?.addEventListener("abort", () => controller.abort());
+  const abort = () => controller.abort();
+  cancel?.addEventListener("abort", abort);
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error("the server did not answer"));
       controller.abort();
     }, limitMs);
     void call(controller.signal)
-      .finally(() => clearTimeout(timer))
+      .finally(() => {
+        clearTimeout(timer);
+        cancel?.removeEventListener("abort", abort);
+      })
       .then(resolve, reject);
   });
 }
