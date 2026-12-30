@@ -888,7 +888,8 @@ test.describe("Orientation tab", () => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await openOrientation(page, SMALL);
     const size = page.getByRole("radiogroup", { name: "Card size" });
-    const width = async () => (await suspectCard(page, 1).boundingBox())!.width;
+    // The focused card, since the others may leave the window with larger cards.
+    const width = async () => (await suspectCard(page, 6).boundingBox())!.width;
     const medium = await width();
     await suspectCard(page, 6).focus();
     await size.getByRole("radio", { name: "Large cards" }).click();
