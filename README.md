@@ -1049,10 +1049,11 @@ Do these steps in order.
    Read every page before you answer, since a dismissed card leaves the list.
    To accept a turn, send `{asset_id, turn, edits_fingerprint}` to `POST /api/orientation/turns`.
    To say a photo is upright, send `{"asset_ids": [...]}` to `POST /api/orientation/dismiss`.
+   For a photo with no clear way up, add `"answer": "unclear"` to that body, since the route records upright without it.
    An accepted card stays listed until its turn is applied.
    Then start the rotation scan again for more, and repeat from step 2.
-   All its proposals count toward its limit of 300 waiting, compared or not.
-   When a new scan adds nothing, answer some cards that are not compared.
+   Its unanswered proposals count toward its limit of 300 waiting, compared or not.
+   When a new scan adds nothing, answer some cards under the **Rotation model** filter, `source=rotation` in the API.
 4. [Export your answers][export-answers].
 5. Run the script on that file.
 
