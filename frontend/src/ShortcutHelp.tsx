@@ -52,7 +52,7 @@ const orientationKeys: [string, string][] = [
 const orientationSingleKeys: [string, string][] = [
   ["2, 3, 4", "Pick a turn of 90°, 180°, or 270° clockwise"],
   ["1", "Pick the current picture, which says the photo is upright, dropping any acceptance"],
-  ["Enter", "Accept the pick and go on: keep the photo as is, or queue the picked turn. Un-accept a queued one. On a dismissed suspect, record a new pick, or with none restore it"],
+  ["Enter", "Accept the pick and go on: keep the photo as is, or queue the picked turn. On a queued one, just go on. On a dismissed suspect, record a new pick, and with none change nothing"],
   ["D", "1 is already upright: keep as is, dismissing the suspect. With a turn picked or accepted, D records nothing. In one turn alone, only while it shows 1"],
   ["X", "Can't tell, dismissing a photo with no clear way up. D and X also replace a dismissed photo's answer"],
   ["F", "Switch between the four turns and one turn alone"],

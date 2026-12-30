@@ -29,6 +29,7 @@ import {
   sourceLabel,
   statusLabel,
   suspectActions,
+  type SuspectActions,
   type AcceptedEntry,
   type Review,
   type SuspectHandlers,
@@ -310,7 +311,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const lead: 0 | Turn = alone ? shownAlone : (correction ?? entry?.turn ?? suspect?.proposed_turn ?? 0);
   const loaded = held.key === shownKey && held.loaded;
   const failed = held.key === shownKey && held.failed;
-  // An answer is ground truth, so none is taken on a photo nobody has seen. A restore judges nothing, so it does not wait.
+  // An answer is ground truth, so none is taken on a photo nobody has seen. Removing one judges nothing, so it does not wait.
   const answerable = suspect !== null && (correctable || (suspect.status === "pending" && ran === null));
   const waiting = !answerable || loaded ? null : failed ? "This picture could not be loaded, so it cannot be answered here" : "Wait for the picture to load";
   const view = held.key === shownKey ? held.view : FIT;
@@ -333,7 +334,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   }, []);
 
   // When the reply to a photo answered again landed.
-  // Its answer keys would restore it, so they wait a moment.
+  // A press meant for the save may still be on its way, so the answer keys wait a moment.
   const savedAt = walk.again !== null && walk.again.id === id && (suspect?.status === "dismissed" || entry?.accepted === true) ? walk.again.saved : null;
   const [settledAt, setSettledAt] = useState<number | null>(null);
   useEffect(() => {
@@ -344,11 +345,6 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const settling = savedAt !== null && settledAt !== savedAt;
   // The photo an answer key was refused on, for as long as the reason holds.
   const [hinted, setHinted] = useState<string | null>(null);
-
-  // The photo Enter last answered, until another is shown.
-  const [entered, setEntered] = useState<string | null>(null);
-  // No photo shows while the next one is looked for, which may turn out to be the same.
-  if (entered !== null && id !== null && entered !== id) setEntered(null);
 
   // A photo answered again after a failure may hold another answer, so the view stays on it.
   const goOn = (send: () => boolean, dismisses: boolean) => {
@@ -363,15 +359,10 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const keeps = entry === undefined || entry.turn === 0;
   // Upright says so of the unturned picture, so it is taken only while that one is on screen.
   const unturnedHidden = alone && ran === null && (suspect?.status === "pending" || correctable) && shownAlone !== 0;
-  // What an answer key says of an answered photo.
-  const answered =
-    ran !== null || suspect === null
-      ? null
-      : suspect.status === "dismissed"
-        ? "This photo is already answered. The Restore button takes it back."
-        : suspect.status === "pending" && entry?.accepted === true
-          ? "This photo's turn is already accepted. Its button takes it back."
-          : null;
+  const queued = ran === null && suspect?.status === "pending" && entry?.accepted === true;
+  const answered = correctable || queued;
+  // A queued turn here has no button that undoes it, so the hint names what does.
+  const turnHint = (held: NonNullable<ReturnType<typeof heldTurn>>) => (held.accepted ? `Turn ${held.turn}° is accepted. Pick another picture, or use Remove answer.` : heldTurnHint(held));
   const turned = suspect === null || ran !== null || busy ? null : correction !== undefined && correction !== 0 ? { turn: correction, accepted: false } : heldTurn(suspect, entry);
   // A pick not yet accepted, which going on records. One whose save failed is passed as it is while its error shows, unless picked again.
   const stale = id !== null && walk.errors.has(id) && walk.errors.get(id)?.repicked !== true;
@@ -383,7 +374,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   if (hinted !== null && !(hinted === shownKey && (turned !== null || unturnedHidden || ran !== null || waiting !== null || settling))) setHinted(null);
   const [told, setTold] = useState<{ key: string; text: string } | null>(null);
   // What was said of a stored answer goes with that answer.
-  if (told !== null && !(told.key === answerKey && answered !== null)) setTold(null);
+  if (told !== null && !(told.key === answerKey && correctable)) setTold(null);
   const refused = () => {
     if (ran === null && waiting === null) return false;
     setHinted(shownKey);
@@ -412,29 +403,21 @@ export default function OneAtATime(props: OneAtATimeProps) {
           onUndo: props.onUndo,
           onUnpair: props.onUnpair,
         });
-  // With a pick on an answered photo, the main button and Enter go by it in place of Restore.
-  const actions =
-    listedActions === null || correction === undefined
-      ? listedActions
-      : {
-          ...listedActions,
-          primary: {
-            kind: "accept" as const,
-            label: correction === 0 ? "Keep as is" : `Turn ${correction}°`,
-            title: differs ? "Enter: replace the stored answer with this pick" : "Enter: keep the stored answer and go on",
-            disabled: false,
-            pressed: undefined,
-            run: () => accept(),
-          },
-        };
-  // Restore judges nothing, so it takes the main button and Enter before the picture has loaded.
-  const restoring = correctable && correction === undefined;
+  // The main button and Enter save an answer or go on, and never withdraw one.
+  const mainButton = (listed: SuspectActions["primary"]): SuspectActions["primary"] => {
+    const run = () => accept();
+    if (correction !== undefined) {
+      const title = differs ? "Enter: replace the stored answer with this pick" : "Enter: keep the stored answer and go on";
+      return { kind: "accept", label: correction === 0 ? "Keep as is" : `Turn ${correction}°`, title, disabled: false, run };
+    }
+    if (correctable) return { kind: "accept", label: "Accept", title: "Pick a picture to change the answer", disabled: true, pressed: false, run };
+    return queued ? { ...listed, title: "Enter: go on, and the turn stays queued", run } : listed;
+  };
+  const actions = listedActions === null ? null : { ...listedActions, primary: mainButton(listedActions.primary) };
   // Says whether the picture took the pick.
   const pick = (angle: 0 | Turn): boolean => {
     if (suspect === null || refused()) return false;
     if (correctable && !busy) {
-      // Picking again after Enter is a new answer, which Enter then records.
-      setEntered(null);
       setTold(null);
       setRepick({ key: answerKey, angle });
       setWalk((previous) => noteRepicked(previous, suspect.asset_id));
@@ -454,10 +437,13 @@ export default function OneAtATime(props: OneAtATimeProps) {
     else setWalk((previous) => advance(leave(previous), isOpen, mode));
   };
   const accept = () => {
-    if (suspect === null || (!restoring && refused())) return;
-    if (correction === undefined) goOn(() => props.onAccept(suspect), keeps);
-    else if (differs) correct(correction);
-    else keep();
+    if (suspect === null || refused()) return;
+    if (differs) correct(correction);
+    else if (correction !== undefined || queued) keep();
+    else if (!correctable) goOn(() => props.onAccept(suspect), keeps);
+    else if (settling) setHinted(shownKey);
+    else if (props.refusedWhileBusy(suspect)) setTold(null);
+    else setTold({ key: answerKey, text: "Already answered. Pick a picture to change it." });
   };
   const upright = () => {
     if (suspect === null || refused()) return;
@@ -484,15 +470,12 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const leave = (previous: Walk) => (id === null ? previous : { ...closeReopen(clearError(previous, id), id), again: null });
   const back = () => {
     if (earliest) return;
-    // The photo gone back to may be the one Enter last answered, and Enter may then restore it.
-    setEntered(null);
     setWalk((previous) => stepBack(leave(previous)));
   };
   // `record` is false where the press may not answer, and the view then stays with its pick.
   const forward = (record: boolean) => {
     if (unsent !== undefined) {
       if (!record || suspect === null || refused()) return;
-      setEntered(id);
       accept();
       return;
     }
@@ -519,6 +502,9 @@ export default function OneAtATime(props: OneAtATimeProps) {
     } else pick(angle);
   };
 
+  // Hands the focus back to the view, so Enter or Space cannot press a button the focus was left on.
+  const home = () => root.current?.focus({ preventScroll: true });
+
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   useLayoutEffect(() => {
     keys.current = (event) => {
@@ -527,15 +513,19 @@ export default function OneAtATime(props: OneAtATimeProps) {
       if (target.closest("input, textarea, select, [contenteditable=true]")) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       if (event.key === "Enter" && target.closest("button, a") !== null) return;
+      const take = () => {
+        event.preventDefault();
+        if (root.current?.contains(target)) home();
+      };
       const arrow = ARROWS[event.key];
       if (arrow !== undefined) {
         if (view.scale > 1 && suspect !== null) {
-          event.preventDefault();
+          take();
           setView((previous) => fromTurned(panStep(toTurned(previous, lead), ...arrow), lead));
           return;
         }
         if (arrow[0] === 0) return;
-        event.preventDefault();
+        take();
         if (event.repeat) return;
         if (arrow[0] < 0) back();
         else if (unsent !== undefined && (target === document.body ? outside.current : !root.current?.contains(target))) setStranded(shownKey);
@@ -550,26 +540,21 @@ export default function OneAtATime(props: OneAtATimeProps) {
       const angle = angleForKey(event.key);
       if (letter === "b") {
         back();
-        event.preventDefault();
+        take();
         return;
       }
       if (suspect === null) return;
       // A key pressed in the panel, a menu, or any other control outside the view answers nothing.
       const away = target === document.body ? outside.current : !root.current?.contains(target);
       if (away && (angle !== null || event.key === "Enter" || letter === "d" || letter === "x")) return;
-      // An answer key never takes an answer back, so Enter pressed again before another photo does nothing.
-      if (event.key === "Enter" && entered === id && answered !== null && correction === undefined && !settling) setTold({ key: answerKey, text: answered });
-      else if (angle !== null) pick(angle);
-      else if (event.key === "Enter") {
-        if (!settling && waiting === null) setEntered(id);
-        accept();
-      }
+      if (angle !== null) pick(angle);
+      else if (event.key === "Enter") accept();
       else if (letter === "d") upright();
       else if (letter === "x") cannotTell();
       else if (letter === "f") setAlone((previous) => !previous);
       else if (letter === "z") zoom();
       else return;
-      event.preventDefault();
+      take();
     };
   });
   useEffect(() => {
@@ -580,9 +565,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
 
   // A pointer's press hands the focus back to the view, so its keys work. A keyboard's press leaves it on the button.
   const pressed = (run: () => void) => (event: ReactMouseEvent) => {
-    const view = event.currentTarget.closest<HTMLElement>('[data-testid="single-view"]');
     run();
-    if (event.detail > 0) view?.focus({ preventScroll: true });
+    if (event.detail > 0) home();
   };
   // A second click of a double click would answer the next photo, which the user has not seen.
   const once = (run: () => void) => (event: ReactMouseEvent) =>
@@ -625,7 +609,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             : settling
               ? SAVED_WAIT
               : turned !== null
-                ? heldTurnHint(turned)
+                ? turnHint(turned)
                 : unturnedHidden
                   ? "Press 1 to see the photo as it is first"
                   : null;
@@ -732,18 +716,18 @@ export default function OneAtATime(props: OneAtATimeProps) {
             {failure?.retrying === true && <span data-testid="retrying"> Trying again...</span>}
           </p>
         )}
-        <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:col-start-1 sm:h-5 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">
+        <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:col-start-1 sm:-my-0.5 sm:h-6 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">
           {suspect !== null && (
             <>
-              <span className="font-semibold">{photoLabel(suspect)}</span>
-              <span>
+              <span className="truncate font-semibold">{photoLabel(suspect)}</span>
+              <span className="shrink-[999] truncate">
                 {sourceLabel(suspect.source)}
                 {confidence !== null && <span className="text-muted tabular-nums"> {confidence}</span>}
                 {suspect.paired && <span className="text-muted"> pair</span>}
               </span>
-              <span className="text-muted tabular-nums">{plural(suspect.face_count, "face", "faces")}</span>
+              <span className="shrink-[999] truncate text-muted tabular-nums">{plural(suspect.face_count, "face", "faces")}</span>
               {suspect.status !== "pending" && (
-                <span data-testid="suspect-status" className="rounded bg-warn-bg px-1.5 font-medium text-warn-fg">
+                <span data-testid="suspect-status" className="shrink-[999] truncate rounded bg-warn-bg px-1.5 font-medium text-warn-fg">
                   {statusLabel(suspect.status)}
                 </span>
               )}
@@ -758,11 +742,26 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )}
               {ran === null && suspect.undo === null && (suspect.status === "pending" || suspect.status === "dismissed") && plan !== null && (
-                <span data-testid="accept-status" className={correctable ? "shrink-0" : "truncate"}>
+                <span data-testid="accept-status" className="truncate">
                   {facts}
                 </span>
               )}
-              <span className="truncate text-muted">{suspect.edits.length > 0 ? `Edits: ${describeEdits(suspect.edits)}` : "No edits"}</span>
+              {answered && !busy && !settling && (
+                <button
+                  // One button for each photo, so the focus never carries over to the next one.
+                  key={shownKey}
+                  type="button"
+                  className="relative -my-0.5 shrink-0 rounded py-0.5 text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none focus-visible:ring-inset"
+                  title="Take back this photo's answer, so it is unanswered again"
+                  onKeyDown={refuseRepeat}
+                  // A press released off the button makes no click, so it must take no focus.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={once(() => props.onAccept(suspect))}
+                >
+                  Remove answer
+                </button>
+              )}
+              <span className="truncate text-muted sm:max-w-max sm:grow sm:basis-0">{suspect.edits.length > 0 ? `Edits: ${describeEdits(suspect.edits)}` : "No edits"}</span>
             </>
           )}
           {droppedTurn !== undefined && (
@@ -771,26 +770,26 @@ export default function OneAtATime(props: OneAtATimeProps) {
             </span>
           )}
           {said !== null && (
-            <p role="status" data-testid="orientation-note" className="truncate text-muted sm:ml-auto" title={said}>
+            <p role="status" data-testid="orientation-note" className="truncate text-muted sm:ml-auto sm:max-w-max sm:grow-[999999] sm:basis-0" title={said}>
               {said}
             </p>
           )}
           {/* In this line's fixed height, so a filter moves no button and no picture. */}
-          {!narrow && <div className={`flex shrink-0 ${said === null ? "ml-auto" : ""}`}>{chips}</div>}
+          {!narrow && <div className={`flex shrink-0 empty:hidden ${said === null ? "ml-auto" : ""}`}>{chips}</div>}
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-[var(--answers)]">
           <button
             type="button"
             className={`${answerButton} min-w-48 justify-center`}
-            aria-disabled={actions === null || actions.primary.disabled || settling || (actions.primary.kind === "accept" && !restoring && waiting !== null)}
+            aria-disabled={actions === null || actions.primary.disabled || settling || (actions.primary.kind === "accept" && waiting !== null)}
             aria-pressed={actions?.primary.pressed}
             aria-keyshortcuts={actions !== null && actions.primary.kind !== "accept" ? undefined : "Enter"}
             aria-label={actions?.primary.pressed === true ? actions.primary.label : undefined}
-            title={actions?.primary.kind === "accept" && !restoring && waiting !== null ? waiting : settling ? SAVED_WAIT : actions?.primary.title}
+            title={actions?.primary.kind === "accept" && waiting !== null ? waiting : settling ? SAVED_WAIT : actions?.primary.title}
             onKeyDown={refuseRepeat}
             onClick={once(() => {
               if (actions === null || actions.primary.disabled) return;
-              if (actions.primary.kind !== "accept" || restoring || waiting === null) actions.primary.run();
+              if (actions.primary.kind !== "accept" || waiting === null) actions.primary.run();
             })}
           >
             {actions?.primary.pressed === true && <CheckIcon />}
@@ -802,7 +801,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             className={`${answerButton} ${slot(suspect === null || suspect.status === "pending" || ran !== null || correctable)}`}
             aria-disabled={suspect === null || ran !== null || busy || waiting !== null || turned !== null || unturnedHidden}
             aria-keyshortcuts="D"
-            title={waiting ?? (turned !== null ? heldTurnHint(turned) : unturnedHidden ? "Press 1 to see the photo as it is first" : busy ? SETTLING_TITLE : "Picture 1 is already upright, so keep it as is (D)")}
+            title={waiting ?? (turned !== null ? turnHint(turned) : unturnedHidden ? "Press 1 to see the photo as it is first" : busy ? SETTLING_TITLE : "Picture 1 is already upright, so keep it as is (D)")}
             onPointerEnter={() => setOver(true)}
             onPointerLeave={() => setOver(false)}
             onFocus={() => setOnButton(true)}

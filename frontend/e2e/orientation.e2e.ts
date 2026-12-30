@@ -770,7 +770,8 @@ test.describe("Orientation tab", () => {
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(720);
   });
 
-  test("answers one at a time, reaches the dismissed photo with Previous, restores it, and keeps the photo in the grid", async ({ page }) => {
+  test("answers one at a time, reaches the dismissed photo with Previous, removes its answer, and keeps the photo in the grid", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
     await openOrientation(page, SMALL);
     await chooseLayout(page, "One at a time");
     const shown = singlePhoto(page);
@@ -788,15 +789,27 @@ test.describe("Orientation tab", () => {
     await page.keyboard.press("d");
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
     await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    const zoom = page.getByTestId("answer-bar").getByRole("button", { name: /^Zoom/ });
+    const picture = page.getByTestId("turn-tile").first();
+    const unanswered = { zoom: await zoom.boundingBox(), picture: (await picture.boundingBox())?.height };
     await page.getByRole("button", { name: "Previous photo" }).click();
     await expect(shown).toHaveAttribute("data-status", "dismissed");
-    await page.getByTestId("answer-bar").getByRole("button", { name: /^Restore/ }).click();
+    const remove = page.getByTestId("answer-bar").getByRole("button", { name: "Remove answer" });
+    await expect(remove).toBeVisible();
+    expect({ zoom: await zoom.boundingBox(), picture: (await picture.boundingBox())?.height }).toEqual(unanswered);
+    await remove.click();
     await expect(shown).toHaveAttribute("data-status", "pending");
     await expect(answerable).toHaveAttribute("aria-disabled", "false");
     await page.keyboard.press("3");
     await page.keyboard.press("Enter");
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
     await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
+    await page.keyboard.press("ArrowLeft");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    await expect(remove).toBeVisible();
+    expect((await picture.boundingBox())?.height).toBe(unanswered.picture);
+    await page.keyboard.press("ArrowRight");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
     await page.keyboard.press("z");
     await expect(page.getByTestId("turn-tile").first()).toHaveAttribute("data-scale", "3.00");
     await chooseLayout(page, "Grid");
@@ -832,6 +845,73 @@ test.describe("Orientation tab", () => {
     } finally {
       const left = await storedTurns(page, SMALL);
       if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+    }
+  });
+
+  test("withdraws no answer by a key or a lost press after Remove answer had the focus, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const bar = page.getByTestId("answer-bar");
+    const view = page.getByTestId("single-view");
+    const upright = bar.getByRole("button", { name: /^1 is already upright/ });
+    const remove = bar.getByRole("button", { name: "Remove answer" });
+    const previous = page.getByRole("button", { name: "Previous photo" });
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") sent.push(new URL(request.url()).pathname.replace("/api/orientation/", ""));
+    });
+    try {
+      for (const n of [1, 2]) {
+        await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(n));
+        await expect(upright).toHaveAttribute("aria-disabled", "false");
+        await page.keyboard.press("d");
+      }
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+      await previous.click();
+      await expect(remove).toBeVisible();
+      sent.length = 0;
+
+      await remove.hover();
+      await page.mouse.down();
+      await page.mouse.move(5, 5);
+      await page.mouse.up();
+      await expect(remove).not.toBeFocused();
+
+      for (const [arrow, n] of [["ArrowLeft", 1], ["ArrowRight", 2]] as const) {
+        await remove.focus();
+        await page.keyboard.press(arrow);
+        await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(n));
+        await expect(view).toBeFocused();
+        await expect(remove).toBeVisible();
+        await expect(upright).toHaveAttribute("aria-disabled", "false");
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Space");
+      }
+      expect(sent).toEqual([]);
+
+      await remove.focus();
+      await page.keyboard.press("3");
+      await expect(view).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(2)]);
+      expect(sent).toEqual(["correct"]);
+
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+      await previous.click();
+      await previous.click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(remove).toBeVisible();
+      await previous.focus();
+      for (let press = 0; press < 20 && !(await remove.evaluate((button) => button === document.activeElement)); press++) await page.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(shown).toHaveAttribute("data-status", "pending");
+      expect(sent).toEqual(["correct", "restore"]);
+    } finally {
+      const left = await storedTurns(page, SMALL);
+      if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+      for (const n of [1, 2]) await page.request.post(`${SMALL}/api/orientation/restore`, { data: { asset_ids: [orientationAsset(n)] } });
     }
   });
 

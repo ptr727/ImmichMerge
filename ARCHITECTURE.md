@@ -4376,13 +4376,19 @@ One at a time, D and X restore nothing, and a dismissed photo takes a new answer
 A picture pick, D, or X that differs from the stored answer replaces it through the correct route.
 One that equals it sends nothing, and D and X then say so.
 A pick is recorded on going on or by Enter, and the stored answer stays on screen until then.
-Going on with a pick that equals the stored answer sends nothing, and Restore is offered only with no pick.
+Going on with a pick that equals the stored answer sends nothing.
+One at a time, the main button and Enter only save an answer or go on.
+On a dismissed photo with no pick the button is off, and Enter says to pick a picture.
+**Remove answer** withdraws a dismissal or an accepted turn, and it has no key.
+It is hidden while a request for the photo runs, and for a moment after a save that stays on the photo.
+It stands on the facts line, after the stored answer or queued turn, so it moves no button.
+On a wide screen it shrinks no picture, since the edits and the note give way to it.
 A pick on a dismissed photo lasts only while that photo is on screen, and goes once an answer is sent.
 A correction on its way counts for the prompt that asks before the page is left, as a turn write does.
 After a failed correction the page reads the queue again, and claims no stored answer until it has.
 It takes over the photo as read, its edits included, so a pick is made again on the picture now shown.
 The message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
-A dismissed card offers Restore in place of Accept, and Enter restores it too.
+In the grid, a dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
 A queued card reads, for example, "Turn 180° queued".
 A dismissed one reads "Kept as is" or "Can't tell", from its newest dismissal record.
@@ -4394,9 +4400,9 @@ A picked turn is held in the browser, in the tab's state, which the app keeps wh
 A reload of the page drops it.
 An accepted turn is stored in `state.db`, so it survives a reload, and every browser sees it (Accepted Turns below).
 Each holds the asset, the turn, and the edit fingerprint its card showed.
-Enter on an accepted card un-accepts it.
+In the grid, Enter on an accepted card un-accepts it.
 A turn taken back counts as no pick, until the user picks one again.
-One at a time, Enter pressed again before another photo shows takes nothing back, and says so.
+One at a time, Enter on a queued photo goes on and keeps the turn.
 Picking another angle, the current picture included, drops the card's acceptance, so an accepted turn is always the one its card shows.
 Dismissing a card drops its pick and its accepted turn.
 So does a fresh read of the queue that shows the suspect no longer pending, or with another edit fingerprint.
@@ -4442,7 +4448,8 @@ A dismissal refused because the photo is dismissed already counts as stored only
 Otherwise the page says which answer is stored.
 A photo answered again after a failure stays on screen, since it may hold another answer.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
-Enter would restore it by then, so for a moment after the reply each answer key is refused with the reason.
+A press meant for the save may still be on its way.
+So for a moment after the reply each answer key is refused with the reason.
 A double click on a picture picks it and goes on, as Next does.
 A single click picks with no wait.
 The event's click count tells them apart, so both clicks land on one picture of one photo.
@@ -4454,7 +4461,7 @@ One turn alone shows the answer given on an answered photo, and the pick or the 
 A save's error goes once a later save of that card lands, or a read shows the turn stored.
 A page read that failed is tried again only at the user's press.
 No pick or answer is taken until the photo has loaded, since the answers serve as ground truth.
-A restore judges nothing, so it does not wait.
+Removing an answer judges nothing, so it does not wait.
 Previous walks the photos seen, which the view keeps as last read where the filter no longer lists them.
 A live apply or undo drops the other photos it changed from those.
 No new photo is taken after it until a read of the queue succeeds.
