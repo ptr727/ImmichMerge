@@ -4371,9 +4371,10 @@ A picture pick, D, or X that differs from the stored answer replaces it through 
 One that equals it sends nothing, and D and X then say so.
 A pick is recorded on going on or by Enter, and the stored answer stays on screen until then.
 Going on with a pick that equals the stored answer sends nothing, and Restore is offered only with no pick.
-A pick on a dismissed photo lasts only while that photo is on screen.
+A pick on a dismissed photo lasts only while that photo is on screen, and goes once an answer is sent.
 A correction on its way counts for the prompt that asks before the page is left, as a turn write does.
 After a failed correction the page reads the queue again, and claims no stored answer until it has.
+It takes over the photo as read, its edits included, so a pick is made again on the picture now shown.
 The message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
 A dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.

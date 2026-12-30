@@ -720,7 +720,7 @@ def test_a_correction_of_a_pending_photo_is_refused_with_409(tmp_path: Path, tur
         accept(client, A, turn)
     newest, before = decisions(client)["newest"], held(client)
     status, body = correct(client, new)
-    assert (status, "was not changed" in body["detail"]) == (409, True)
+    assert (status, body["detail"]) == (409, "The photo's answer was not changed, since the photo moved on.")
     assert (decisions(client)["newest"], held(client)) == (newest, before)
 
 

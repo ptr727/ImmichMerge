@@ -759,9 +759,7 @@ class Orientation:
         if refused or not state.correct_answer(
             self._user, canonical, answer, fingerprint, partners, mark, client, seen
         ):
-            raise SuspectError(
-                409, "The photo's answer was not changed, since the photo moved on. Refresh to see it as it is."
-            )
+            raise SuspectError(409, "The photo's answer was not changed, since the photo moved on.")
         return {"asset_id": canonical, "answer": answer}
 
     def accept_bulk(self, items: Sequence[tuple[str, int, str]], client: Client = "script") -> dict[str, Any]:

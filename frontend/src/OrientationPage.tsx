@@ -1201,8 +1201,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         say(suspect, `Turn ${answer}° accepted in place of the earlier answer.`, { id, turn: answer });
       };
       const failed = async (error: unknown) => {
+        const why = messageOf(error);
         const tell = (end: string, change: Partial<Suspect>) => {
-          const text = `Correction failed: ${messageOf(error)}. ${end}`;
+          const text = `Correction failed: ${why}${/[.!?]$/.test(why) ? "" : "."} ${end}`;
           const from = change.status ?? "dismissed";
           sayFailed(id, text, from, "answer");
           onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false }), sentUnder);
@@ -1214,14 +1215,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           // Where the turns cannot be read, nothing tells whether this one is stored.
           const held = await readTurns().catch(() => null);
           if (held === null) return;
-          if (held.turns.some((each) => each.suspect.asset_id === id && each.turn === answer)) return taken();
+          if (held.turns.some((each) => each.suspect.asset_id === id && each.turn === answer && !each.bulk)) return taken();
         }
         const dismissed = await storedSuspect(suspect, "dismissed");
         if (dismissed !== null) {
           if (dismissed.dismiss_answer === answer) return taken();
-          return tell("The new answer was not saved, and the old one stands.", { dismiss_answer: dismissed.dismiss_answer });
+          return tell("The new answer was not saved, and the old one stands.", dismissed);
         }
-        if ((await storedSuspect(suspect, "pending")) !== null) tell("The new answer was not saved.", { status: "pending", dismiss_answer: null });
+        const pending = await storedSuspect(suspect, "pending");
+        if (pending !== null) tell("The new answer was not saved.", pending);
       };
       onWalk((previous) => noteSending(previous, id, true), sentUnder);
       sendForCard<unknown>(id, suspect.status, "/api/orientation/correct", "Correction", taken, undefined, {

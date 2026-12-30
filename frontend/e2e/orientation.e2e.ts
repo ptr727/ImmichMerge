@@ -835,6 +835,40 @@ test.describe("Orientation tab", () => {
     }
   });
 
+  test("corrects a dismissed photo's answer by mouse, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const bar = page.getByTestId("answer-bar");
+    const upright = bar.getByRole("button", { name: /^1 is already upright/ });
+    const previous = page.getByRole("button", { name: "Previous photo" });
+    const facts = page.getByTestId("accept-status");
+    try {
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(upright).toHaveAttribute("aria-disabled", "false");
+      await upright.click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await previous.click();
+      await expect(facts).toHaveText("Answered: 1 is upright");
+      await bar.getByRole("button", { name: /^Can't tell/ }).click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await previous.click();
+      await expect(facts).toHaveText("Answered: Can't tell");
+      await page.getByRole("button", { name: "Turn 180° clockwise (key 3)" }).click();
+      await expect(facts).toHaveText("Answered: Can't tell. New: turn 180°");
+      await page.getByRole("button", { name: "Next photo" }).click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1)]);
+      await previous.click();
+      await expect(shown).toHaveAttribute("data-status", "pending");
+      await expect(facts).toContainText("Turn 180° clockwise: queued for apply");
+    } finally {
+      const left = await storedTurns(page, SMALL);
+      if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+      await restoreSuspect(page, 1);
+    }
+  });
+
   test("picks and goes on with a double click or a double tap, and does no more with a third click", async ({ page, browser }) => {
     await openOrientation(page, SMALL);
     await chooseLayout(page, "One at a time");
