@@ -268,7 +268,74 @@ const acceptTitle = (plan: AcceptPlan): string => acceptTitles[plan.kind];
 
 const PENDING_ONLY_TITLE = "Only a pending suspect can be turned";
 
-const SETTLING_TITLE = "A dismiss, restore, or unpair is still settling on this card";
+export const SETTLING_TITLE = "A dismiss, restore, or unpair is still settling on this card";
+
+export interface SuspectAction {
+  label: string;
+  title: string;
+  disabled: boolean;
+  run: () => void;
+}
+
+export interface SuspectActions {
+  // Undo a fix, unpair a partner-fixed copy, or else accept the pick or restore.
+  primary: SuspectAction & { kind: "undo" | "unpair" | "accept"; pressed?: boolean };
+  // Apply an accepted turn on this photo alone.
+  apply: SuspectAction | null;
+  // Offered on a pending suspect, where a card with an accepted turn leaves it out for room.
+  cannotTell: SuspectAction | null;
+}
+
+export interface SuspectHandlers {
+  onAccept: (suspect: Suspect) => void;
+  onApplyCard: (suspect: Suspect) => void;
+  onCannotTell: (suspect: Suspect) => void;
+  onUndo: (suspect: Suspect) => void;
+  onUnpair: (suspect: Suspect) => void;
+}
+
+// What the buttons of a suspect are and when each works, for its card and for the one-at-a-time view alike.
+export function suspectActions(suspect: Suspect, entry: ReviewEntry | undefined, queued: number, busy: boolean, runBlock: string | null, on: SuspectHandlers): SuspectActions {
+  const plan = acceptPlan(suspect, entry, queued);
+  const accepted = entry?.accepted === true;
+  const turnable = canTurn(suspect) && !busy;
+  const undo = suspect.undo;
+  const primary: SuspectActions["primary"] =
+    undo !== null
+      ? {
+          kind: "undo",
+          label: "Undo fix",
+          title: busy ? SETTLING_TITLE : runBlock ?? "Undo this fix in Immich, writing back the edits the photo had before it. The confirmation says whether dry run applies.",
+          disabled: busy || runBlock !== null,
+          run: () => on.onUndo(suspect),
+        }
+      : suspect.status === "partner fixed"
+        ? { kind: "unpair", label: "Unpair", title: busy ? SETTLING_TITLE : "Clear the pair link, so this copy can be turned too", disabled: busy, run: () => on.onUnpair(suspect) }
+        : {
+            kind: "accept",
+            label: plan.label,
+            title: busy ? SETTLING_TITLE : plan.kind !== "restore" && !turnable ? PENDING_ONLY_TITLE : acceptTitle(plan),
+            disabled: plan.kind === "restore" ? busy : !turnable || entry === undefined,
+            pressed: plan.kind === "restore" ? undefined : accepted,
+            run: () => on.onAccept(suspect),
+          };
+  return {
+    primary,
+    apply:
+      accepted && undo === null
+        ? {
+            label: "Apply",
+            title: busy ? SETTLING_TITLE : runBlock ?? `Apply this ${entry?.turn}° turn to this photo alone in Immich, after a short confirmation. The confirmation says whether dry run applies.`,
+            disabled: busy || runBlock !== null,
+            run: () => on.onApplyCard(suspect),
+          }
+        : null,
+    cannotTell:
+      undo === null && suspect.status === "pending"
+        ? { label: "Can't tell", title: busy ? SETTLING_TITLE : "X: the photo has no clear way up, such as a floor or the sky.", disabled: busy, run: () => on.onCannotTell(suspect) }
+        : null,
+  };
+}
 
 // Moves focus back to the card after a click on one of its controls, so its keys keep working.
 function refocus(event: React.MouseEvent<HTMLElement>): void {
@@ -287,6 +354,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
   const image = suspectImageUrl(suspect);
   const plan = acceptPlan(suspect, entry, props.queued);
   const undo = suspect.undo;
+  const { primary, apply, cannotTell } = suspectActions(suspect, entry, props.queued, busy, props.runBlock, props);
   const others = otherTurns(suspect);
   // A control past the card itself, so the Tab key reaches it from the focused card.
   const reachable = focused ? 0 : -1;
@@ -400,77 +468,52 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
           </div>
         )}
         <div data-testid="card-actions" className="mt-auto flex items-center gap-1">
-          {undo !== null ? (
+          <button
+            type="button"
+            tabIndex={primary.kind === "accept" ? -1 : reachable}
+            aria-pressed={primary.pressed}
+            disabled={primary.disabled}
+            title={primary.title}
+            onClick={(event) => {
+              // An undo opens a confirmation, which takes the focus itself.
+              if (primary.kind === "unpair") refocus(event);
+              primary.run();
+              if (primary.kind === "accept") refocus(event);
+            }}
+            className={`${small} inline-flex items-center gap-1 ${primary.kind === "accept" && accepted ? "bg-accent text-on-accent" : "bg-raised text-fg hover:bg-line"}`}
+          >
+            {primary.kind === "accept" && accepted && <CheckIcon />}
+            {primary.label}
+          </button>
+          {apply !== null && (
             <button
               type="button"
               tabIndex={reachable}
-              disabled={busy || props.runBlock !== null}
-              title={busy ? SETTLING_TITLE : props.runBlock ?? "Undo this fix in Immich, writing back the edits the photo had before it. The confirmation says whether dry run applies."}
-              onClick={() => props.onUndo(suspect)}
-              className={`${small} bg-raised text-fg hover:bg-line`}
-            >
-              Undo fix
-            </button>
-          ) : suspect.status === "partner fixed" ? (
-            <button
-              type="button"
-              tabIndex={reachable}
-              disabled={busy}
-              title={busy ? SETTLING_TITLE : "Clear the pair link, so this copy can be turned too"}
-              onClick={(event) => {
-                refocus(event);
-                props.onUnpair(suspect);
-              }}
-              className={`${small} bg-raised text-fg hover:bg-line`}
-            >
-              Unpair
-            </button>
-          ) : (
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-pressed={plan.kind === "restore" ? undefined : accepted}
-              disabled={plan.kind === "restore" ? busy : !turnable || entry === undefined}
-              title={busy ? SETTLING_TITLE : plan.kind !== "restore" && !turnable ? PENDING_ONLY_TITLE : acceptTitle(plan)}
-              onClick={(event) => {
-                props.onAccept(suspect);
-                refocus(event);
-              }}
-              className={`${small} inline-flex items-center gap-1 ${accepted ? "bg-accent text-on-accent" : "bg-raised text-fg hover:bg-line"}`}
-            >
-              {accepted && <CheckIcon />}
-              {plan.label}
-            </button>
-          )}
-          {accepted && undo === null && (
-            <button
-              type="button"
-              tabIndex={reachable}
-              disabled={busy || props.runBlock !== null}
+              disabled={apply.disabled}
               aria-label="Apply this turn"
-              title={busy ? SETTLING_TITLE : props.runBlock ?? `Apply this ${entry?.turn}° turn to this photo alone in Immich, after a short confirmation. The confirmation says whether dry run applies.`}
+              title={apply.title}
               onClick={(event) => {
-                props.onApplyCard(suspect);
+                apply.run();
                 refocus(event);
               }}
               className={`${small} bg-raised text-fg hover:bg-line`}
             >
-              Apply
+              {apply.label}
             </button>
           )}
-          {undo === null && suspect.status === "pending" && !accepted && (
+          {cannotTell !== null && !accepted && (
             <button
               type="button"
               tabIndex={reachable}
-              disabled={busy}
-              title={busy ? SETTLING_TITLE : "X: the photo has no clear way up, such as a floor or the sky."}
+              disabled={cannotTell.disabled}
+              title={cannotTell.title}
               onClick={(event) => {
-                props.onCannotTell(suspect);
+                cannotTell.run();
                 refocus(event);
               }}
               className={`${small} text-muted hover:bg-raised hover:text-fg`}
             >
-              Can&apos;t tell
+              {cannotTell.label}
             </button>
           )}
           {link !== null && (

@@ -4259,7 +4259,7 @@ With the current picture picked it keeps the photo as is.
 That dismisses the suspect at once through the dismiss route, drops the pick, and adds no queue entry.
 With a turn picked it queues that turn for an apply.
 With nothing picked, the button is disabled, and Enter says to pick the upright option first.
-There is no separate Dismiss button.
+A card has no separate Dismiss button.
 D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
 Both say that the photo is already the right way up, and the dismissal is recorded as `upright`.
 **Can't tell**, or X, dismisses a photo with no clear way up, and is recorded as `unclear`.
@@ -4298,6 +4298,23 @@ It gives the same warnings the full one gives for that asset.
 Enter confirms it and Esc cancels it, and a cancel sends nothing and keeps the turn accepted.
 Confirming starts an apply run of that one item through the same route and run machinery, so every refusal and the journaling are unchanged.
 Bulk accept only queues, and opens no confirmation.
+
+The **Layout** switch shows the suspects as the grid or one at a time, and the browser keeps the choice in its local storage.
+The grid is the default.
+One at a time shows one suspect in its four turns, two by two, or with F one turn alone.
+Each turn is the preview turned with CSS, its box's sides swapped for a quarter turn, so no picture is cut.
+The four turns share one zoom, held in the photo's own frame, so each shows the same place.
+A zoomed turn loads the full-size picture of the same edits as its preview.
+The view holds its photo by asset id, never by its place in the listing, since a read moves the cards.
+An accept that queues a turn, a dismiss, and Can't tell go on to the next photo with no answer.
+They do not wait for the read.
+A save that fails brings the view back to its photo with the error.
+Previous walks the photos seen, which the view keeps as last read where the filter no longer lists them.
+A live apply or undo drops the photos it changed from those.
+Under the pending filter the progress counts accepted turns, and dismissals made in this visit, against those left.
+Under another filter it shows the photo's place in the listing.
+The layout leaves out the selection controls, and folds the scans away to leave room for the photo.
+Its answers stand under the photo, and the D key has an **Upright** button there.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
 The selection follows the workbench's.

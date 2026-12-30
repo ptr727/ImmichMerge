@@ -1,5 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { LayoutSwitch, useStoredLayout, type Layout } from "./answerParts";
 import { getJson, isAbort, messageOf, postJson, suspectsUrl } from "./api";
 import BulkAccept, { BULK_SOURCE, skipNote } from "./BulkAccept";
 import Busy from "./Busy";
@@ -15,6 +16,7 @@ import ClipScan from "./ClipScan";
 import RotationScan from "./RotationScan";
 import { RUNNING_REFRESH_MS, type ScanRefresh } from "./useScanPoll";
 import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
+import OneAtATime from "./OneAtATime";
 import OtherRunNote from "./OtherRunNote";
 import { readNow, useRunWatch } from "./runWatch";
 import ShortcutHelp from "./ShortcutHelp";
@@ -59,6 +61,7 @@ import type {
   Turn,
   UnpairResult,
 } from "./types";
+import { clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, patchSeen, removeSeen, visitListed, walkFor, type Walk } from "./walk";
 
 const AHEAD = 40;
 export const SEARCH_PRESETS = ["a photo rotated sideways", "an upside-down photo"] as const;
@@ -94,6 +97,12 @@ export interface OrientationSession {
   // The cards selected for "Apply N selected", by asset, kept like the review so a visit to another tab does not lose them.
   selected: ReadonlySet<string>;
   setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  // Cards in a grid, or one photo at a time, which the browser keeps.
+  layout: Layout;
+  setLayout: (layout: Layout) => void;
+  // The photos the one-at-a-time view has seen.
+  walk: Walk;
+  setWalk: Dispatch<SetStateAction<Walk>>;
 }
 
 export function useOrientationSession(): OrientationSession {
@@ -108,6 +117,8 @@ export function useOrientationSession(): OrientationSession {
   const turns = useAcceptedTurns(deselect);
   const scroll = useRef(0);
   const queryRef = useRef(query);
+  const [layout, setLayout] = useStoredLayout("immichmerge.orientationLayout", "grid");
+  const [walk, setWalk] = useState<Walk>(() => emptyWalk(""));
   const setQuery = useCallback((patch: Partial<SuspectQuery>) => {
     const next = { ...queryRef.current, ...patch };
     // A click on the option already checked changes nothing, so the place in the grid is kept.
@@ -118,7 +129,7 @@ export function useOrientationSession(): OrientationSession {
     setFocusIndex(0);
     setQueryState(next);
   }, []);
-  return { query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected };
+  return { query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
 }
 
 interface Listing {
@@ -451,7 +462,9 @@ interface Props {
 }
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
-  const { query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected } = session;
+  const { query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
+  const single = layout === "single";
+  const filterKey = queryKey(query);
   const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, failed, bulkFailed, dismissFailed } = turns;
   const runActive = runningRun(run);
   // The run the panel follows is this page's own, whichever tab started it, and any other holds the actions off too.
@@ -478,6 +491,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const { total, counts, pages, ensure, patch, readVersion } = listing;
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [help, setHelp] = useState(false);
+  // The one-at-a-time view folds the scans away, and on a narrow screen the filters too, to leave room for the photo.
+  const [unfolded, setUnfolded] = useState(false);
+  const folded = single && !unfolded;
   const [bulk, setBulk] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
@@ -544,9 +560,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     if (ended !== null) {
       const spent = spentTurns(ended);
       if (spent.length > 0) forget(spent);
+      // The one-at-a-time view holds photos the filter may never list again, so it drops those the run changed.
+      const changed = ended.kind === "undo" && ended.mode === "live" ? ended.items.map((item) => item.asset_id) : spent;
+      setWalk((previous) => removeSeen(previous, changed, versionRef.current + 1));
     }
     refresh();
-  }, [runState, refresh, forget]);
+  }, [runState, refresh, forget, setWalk]);
 
   const { width } = useSize(scrollEl);
   const columns = width > 0 ? columnsFor(width - PAD * 2, CARD_WIDTH, GAP) : 4;
@@ -569,7 +588,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     seenRunId.current = runId;
     if (document.activeElement !== document.body) return;
     const card = scrollEl?.querySelector<HTMLElement>(`[data-index="${focusIndex}"]`);
-    (card ?? scrollEl)?.focus({ preventScroll: true });
+    (card ?? scrollEl ?? document.querySelector<HTMLElement>('[data-testid="single-view"]'))?.focus({ preventScroll: true });
   }, [runId, confirming, scrollEl, focusIndex]);
 
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -586,14 +605,23 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   }, [virtualizer, cardWidth]);
 
   useEffect(() => {
-    if (view === "fixed") restored.current = false;
-  }, [view]);
+    if (view === "fixed" || single) restored.current = false;
+  }, [view, single]);
 
   useLayoutEffect(() => {
     if (restored.current || scrollEl === null || total === null) return;
     restored.current = true;
     scrollEl.scrollTop = scroll.current;
   }, [scrollEl, total, scroll]);
+
+  // The card to bring into view once the grid is back from the one-at-a-time view.
+  const reveal = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (reveal.current === null || scrollEl === null || total === null || width <= 0) return;
+    pendingFocus.current = reveal.current;
+    virtualizer.scrollToIndex(Math.max(0, rowIndexOf(rows, reveal.current)), { align: "auto" });
+    reveal.current = null;
+  }, [scrollEl, total, width, rows, virtualizer]);
 
   const items = virtualizer.getVirtualItems();
   const firstShown = items.length > 0 && rows[items[0].index] ? rows[items[0].index].first : 0;
@@ -670,7 +698,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (event.key === "?" && view === "suspects") {
         event.preventDefault();
         setHelp(true);
-      } else if (event.key === "Escape" && view === "suspects" && selectedRef.current.size > 0) {
+      } else if (event.key === "Escape" && view === "suspects" && !single && selectedRef.current.size > 0) {
         // A dialog or the help closes first, since each takes its own Esc before this listener sees it.
         event.preventDefault();
         range.current = null;
@@ -680,7 +708,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [help, view, setSelected]);
+  }, [help, view, single, setSelected]);
 
   // A card whose dismiss, restore, or unpair is still settling takes no turn, accept, or dismiss key, and the note says why.
   const refusedWhileBusy = useCallback((suspect: Suspect) => {
@@ -704,6 +732,19 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     [edit, refusedWhileBusy],
   );
 
+  // The one-at-a-time view's record of one of its photos, under the filter it was seen with.
+  const keyRef = useRef(filterKey);
+  useLayoutEffect(() => {
+    keyRef.current = filterKey;
+  });
+  // An answer that lands under another filter than it was sent under says nothing about that one's walk.
+  const onWalk = useCallback(
+    (change: (previous: Walk) => Walk, sentUnder: string = keyRef.current) => {
+      if (sentUnder === keyRef.current) setWalk((previous) => change(walkFor(previous, sentUnder)));
+    },
+    [setWalk],
+  );
+
   // Sends one card's dismiss, restore, or unpair. The card stays busy until the read that shows the answer lands, and
   // a focused card the answer takes out of the grid hands the focus to the card that takes its place.
   const sendForCard = useCallback(
@@ -711,6 +752,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       busyRef.current = new Set(busyRef.current).add(id);
       setBusyIds((previous) => new Set(previous).add(id));
       setNote(null);
+      const sentUnder = keyRef.current;
+      onWalk((previous) => clearError(previous, id));
       // The card's own accept may still be on its way, and reaches the server first.
       settled()
         .then(() => postJson<T>(url, { asset_ids: [id], ...extra }))
@@ -730,86 +773,115 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             holds.current.set(id, until);
             refresh();
           },
-          (error: unknown) => setNote(`${action} failed: ${messageOf(error)}`),
+          (error: unknown) => {
+            const text = `${action} failed: ${messageOf(error)}`;
+            setNote(text);
+            onWalk((previous) => failAnswer(previous, id, text), sentUnder);
+          },
         )
         .finally(() => {
           if (!holds.current.has(id)) release(id);
         });
     },
-    [refresh, release, scrollEl, settled],
+    [refresh, release, scrollEl, settled, onWalk],
   );
 
   // Dismisses a pending card with what the user says of the photo, or restores a dismissed one.
   const onDismiss = useCallback(
     (suspect: Suspect, answer: DismissAnswer = "upright") => {
-      if (refusedWhileBusy(suspect)) return;
+      if (refusedWhileBusy(suspect)) return false;
       const restoring = suspect.status === "dismissed";
       if (!restoring && suspect.status !== "pending") {
         setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be dismissed.`);
-        return;
+        return false;
       }
       const id = suspect.asset_id;
+      const sentUnder = keyRef.current;
       sendForCard<StatusChange>(id, `/api/orientation/${restoring ? "restore" : "dismiss"}`, restoring ? "Restore" : "Dismiss", (result) => {
         if (result.changed.includes(id)) {
           patch(id, restoring ? "pending" : "dismissed", restoring ? null : answer);
+          onWalk((previous) => noteDismissed(patchSeen(previous, id, { status: restoring ? "pending" : "dismissed", dismiss_answer: restoring ? null : answer }), id, !restoring), sentUnder);
           forget([id]);
           setNote(restoring ? "Restored to pending." : "Dismissed. The dismissed filter can restore it.");
           return;
         }
         const shown = result.skipped.find((item) => item.asset_id === id)?.status ?? null;
-        setNote(
+        const text =
           shown === null
             ? "Not changed: the photo is no longer in the queue."
             : shown === suspect.status
               ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
-              : `Not changed: it shows ${statusLabel(shown).toLowerCase()} now.`,
-        );
+              : `Not changed: it shows ${statusLabel(shown).toLowerCase()} now.`;
+        setNote(text);
+        onWalk((previous) => failAnswer(shown === null ? previous : patchSeen(previous, id, { status: shown }), id, text), sentUnder);
       }, !restoring && answer === "unclear" ? { answer } : undefined);
+      // A restore leaves the photo to be answered.
+      return !restoring;
     },
-    [forget, patch, refusedWhileBusy, sendForCard],
+    [forget, patch, refusedWhileBusy, sendForCard, onWalk],
   );
 
   // Accept does what the card's pick calls for.
   // The current picture keeps the photo as is, which dismisses the suspect at once.
   // A picked turn is queued, or taken out of the queue when it is already queued.
   // A dismissed suspect is restored.
+  // The photos whose turn this page queued, to tell which failed save to show.
+  const queuing = useRef(new Set<string>());
   const onAccept = useCallback(
     (suspect: Suspect) => {
-      if (refusedWhileBusy(suspect)) return;
-      if (suspect.status === "dismissed") {
-        onDismiss(suspect);
-        return;
-      }
+      if (refusedWhileBusy(suspect)) return false;
+      if (suspect.status === "dismissed") return onDismiss(suspect);
       if (!canTurn(suspect)) {
         setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
-        return;
+        return false;
       }
       const entry = currentReview().get(suspect.asset_id);
       if (entry === undefined) {
         setNote("Pick the upright option first, with 1, 2, 3, or 4.");
-        return;
+        return false;
       }
-      if (entry.turn === 0) {
-        onDismiss(suspect);
-        return;
-      }
+      if (entry.turn === 0) return onDismiss(suspect);
       setNote(null);
       edit([suspect.asset_id], (previous) => toggleAccept(previous, suspect));
+      // Taking a turn back out of the queue answers nothing.
+      if (entry.accepted) {
+        queuing.current.delete(suspect.asset_id);
+        return false;
+      }
+      queuing.current.add(suspect.asset_id);
+      onWalk((previous) => clearError(previous, suspect.asset_id));
+      return true;
     },
-    [edit, currentReview, refusedWhileBusy, onDismiss],
+    [edit, currentReview, refusedWhileBusy, onDismiss, onWalk],
   );
 
+  useEffect(() => {
+    for (const id of queuing.current) {
+      const why = failed.get(id);
+      if (why === undefined || review.get(id)?.accepted === true) continue;
+      queuing.current.delete(id);
+      onWalk((previous) => failAnswer(previous, id, `Saving the turn failed: ${why}`));
+    }
+  }, [failed, review, onWalk]);
+
   const onCannotTell = useCallback((suspect: Suspect) => onDismiss(suspect, "unclear"), [onDismiss]);
+
+  const onUpright = useCallback((suspect: Suspect) => onDismiss(suspect), [onDismiss]);
+  const isOpen = useCallback(
+    (suspect: Suspect) => suspect.status === "pending" && !busyRef.current.has(suspect.asset_id) && currentReview().get(suspect.asset_id)?.accepted !== true,
+    [currentReview],
+  );
 
   const onUnpair = useCallback(
     (suspect: Suspect) => {
       if (refusedWhileBusy(suspect)) return;
       const id = suspect.asset_id;
-      sendForCard<UnpairResult>(id, "/api/orientation/unpair", "Unpair", (result) =>
-        setNote(result.changed.includes(id) ? "Unpaired. Both copies show pending unless one has a fix, so this one can be turned." : "Not changed: it has no pair link now."),
-      );
+      sendForCard<UnpairResult>(id, "/api/orientation/unpair", "Unpair", (result) => {
+        if (result.changed.includes(id)) onWalk((previous) => patchSeen(previous, id, { status: "pending", paired: false, pair_asset_id: null }));
+        setNote(result.changed.includes(id) ? "Unpaired. Both copies show pending unless one has a fix, so this one can be turned." : "Not changed: it has no pair link now.");
+      });
     },
-    [refusedWhileBusy, sendForCard],
+    [refusedWhileBusy, sendForCard, onWalk],
   );
 
   const moveTo = useCallback(
@@ -829,11 +901,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const range = useRef<{ id: string; key: string; base: ReadonlySet<string> | null } | null>(null);
   const selectedRef = useRef(selected);
   const pagesRef = useRef(pages);
-  const keyRef = useRef(queryKey(query));
   useLayoutEffect(() => {
     selectedRef.current = selected;
     pagesRef.current = pages;
-    keyRef.current = queryKey(query);
   });
   const anchorAt = useCallback((index: number, base: ReadonlySet<string> | null) => {
     const suspect = suspectAt(pagesRef.current, index);
@@ -980,6 +1050,25 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       ]}
     />
   );
+  // Changing the layout keeps the photo in focus.
+  const changeLayout = (next: Layout) => {
+    if (next === layout) return;
+    const here = walkFor(walk, filterKey);
+    if (next === "single") {
+      const focused = suspectAt(pages, focusIndex);
+      if (focused !== null && focused.asset_id !== here.parked) onWalk((previous) => ({ ...visitListed(previous, pages, focused, focusIndex), parked: null }));
+    } else {
+      const seen = currentSeen(here);
+      if (seen !== null && count > 0) {
+        const index = listedIndex(pages, seen.suspect.asset_id) ?? Math.min(seen.index, count - 1);
+        setFocusIndex(index);
+        reveal.current = index;
+        const parked = suspectAt(pages, index)?.asset_id ?? null;
+        onWalk((previous) => ({ ...previous, parked }));
+      }
+    }
+    setLayout(next);
+  };
   const runPanel = run !== null && <RunPanel key={run.run_id} run={run} externalUrl={externalUrl} onState={setRun} onClose={() => setRun(null)} />;
 
   const otherText = otherRun === null ? null : `${activeRunName(otherRun)} is active, so ${view === "fixed" ? "face detection cannot be requested" : "no photo can be turned"} until it ends.`;
@@ -1001,56 +1090,71 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       <div className="space-y-2 border-b border-line bg-panel px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {viewSwitch}
-          <Segmented<SuspectSource | "all">
-            label="Source"
-            value={query.source ?? "all"}
-            onChange={(value) => setQuery({ source: value === "all" ? null : value })}
-            options={[
-              { value: "all", label: withCount("All", sourceTotal ?? undefined), title: "Show the suspects of every source. This filters the view only." },
-              ...SOURCES.filter((source) => source !== "import" || (counts?.source.import ?? 0) > 0 || query.source === "import").map((source) => ({
-                value: source,
-                label: withCount(sourceLabel(source), counts?.source[source]),
-                title: sourceTitle(source),
-              })),
-            ]}
-          />
-          <Segmented<SuspectStatus | "all">
-            label="Status"
-            value={query.status ?? "all"}
-            onChange={(value) => setQuery({ status: value === "all" ? null : value })}
-            options={[
-              ...STATUSES.map((status) => ({ value: status, label: withCount(statusLabel(status), counts?.status[status]), title: statusTitle(status) })),
-              { value: "all", label: withCount("All", sourceTotal ?? undefined), title: "Show the suspects of every status. This filters the view only." },
-            ]}
-          />
-          <span className="flex items-center gap-2 text-sm">
-            <span className="text-muted">Faces</span>
-            <Segmented<FaceFilter> label="Faces" value={query.faces} onChange={(faces) => setQuery({ faces })} options={FACE_FILTERS} />
-          </span>
-          <button type="button" className={buttonClass} title="Read the suspects again, to show what the scans and other sources added. Nothing is changed in Immich." onClick={refresh}>
-            Refresh
-          </button>
-          <p className="ml-auto text-sm tabular-nums" aria-live="polite">
-            <span data-testid="suspect-count" className="font-semibold">
-              {total !== null ? plural(total, "suspect", "suspects") : listing.error !== null ? "Suspects unavailable" : "Loading suspects"}
+          <LayoutSwitch value={layout} onChange={changeLayout} />
+          <div className={folded ? "hidden sm:contents" : "contents"}>
+            <Segmented<SuspectSource | "all">
+              label="Source"
+              value={query.source ?? "all"}
+              onChange={(value) => setQuery({ source: value === "all" ? null : value })}
+              options={[
+                { value: "all", label: withCount("All", sourceTotal ?? undefined), title: "Show the suspects of every source. This filters the view only." },
+                ...SOURCES.filter((source) => source !== "import" || (counts?.source.import ?? 0) > 0 || query.source === "import").map((source) => ({
+                  value: source,
+                  label: withCount(sourceLabel(source), counts?.source[source]),
+                  title: sourceTitle(source),
+                })),
+              ]}
+            />
+            <Segmented<SuspectStatus | "all">
+              label="Status"
+              value={query.status ?? "all"}
+              onChange={(value) => setQuery({ status: value === "all" ? null : value })}
+              options={[
+                ...STATUSES.map((status) => ({ value: status, label: withCount(statusLabel(status), counts?.status[status]), title: statusTitle(status) })),
+                { value: "all", label: withCount("All", sourceTotal ?? undefined), title: "Show the suspects of every status. This filters the view only." },
+              ]}
+            />
+            <span className="flex items-center gap-2 text-sm">
+              <span className="text-muted">Faces</span>
+              <Segmented<FaceFilter> label="Faces" value={query.faces} onChange={(faces) => setQuery({ faces })} options={FACE_FILTERS} />
             </span>
-          </p>
+            <button type="button" className={buttonClass} title="Read the suspects again, to show what the scans and other sources added. Nothing is changed in Immich." onClick={refresh}>
+              Refresh
+            </button>
+            <p className="ml-auto text-sm tabular-nums" aria-live="polite">
+              <span data-testid="suspect-count" className="font-semibold">
+                {total !== null ? plural(total, "suspect", "suspects") : listing.error !== null ? "Suspects unavailable" : "Loading suspects"}
+              </span>
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <OrientationSources onChanged={refresh} />
-          <ClipScan onChanged={refreshForScan} />
-          <RotationScan onChanged={refreshForScan} />
-          <AutomaticScans onChanged={refreshForScan} />
+          {/* Hidden rather than left out, since each follows its scan and reads the queue again for it. */}
+          <div className={folded ? "hidden" : "contents"}>
+            <OrientationSources onChanged={refresh} />
+            <ClipScan onChanged={refreshForScan} />
+            <RotationScan onChanged={refreshForScan} />
+            <AutomaticScans onChanged={refreshForScan} />
+          </div>
+          {single && (
+            <button type="button" className={buttonClass} aria-expanded={unfolded} title="Show or hide the scans and, on a narrow screen, the filters" onClick={() => setUnfolded((previous) => !previous)}>
+              Scans and filters
+            </button>
+          )}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-sm" data-testid="accepted-bar">
-            <button type="button" className={buttonClass} disabled={count === 0} title={total === null ? "The suspects have not been read" : count === 0 ? "The current filter shows no suspect" : "Select every suspect the current filter shows, to apply the accepted turns on them"} onClick={selectVisible}>
-              Select visible
-            </button>
-            <span data-testid="selected-count" className="tabular-nums text-muted">
-              {selected.size} selected{hiddenSelected > 0 ? `, ${hiddenSelected} hidden by the filter` : ""}
-            </span>
-            <button type="button" className={buttonClass} disabled={selected.size === 0} title={selected.size === 0 ? "No card is selected" : "Clear the selection (Esc)"} onClick={clearSelection}>
-              Clear selection
-            </button>
+            {!single && (
+              <>
+                <button type="button" className={buttonClass} disabled={count === 0} title={total === null ? "The suspects have not been read" : count === 0 ? "The current filter shows no suspect" : "Select every suspect the current filter shows, to apply the accepted turns on them"} onClick={selectVisible}>
+                  Select visible
+                </button>
+                <span data-testid="selected-count" className="tabular-nums text-muted">
+                  {selected.size} selected{hiddenSelected > 0 ? `, ${hiddenSelected} hidden by the filter` : ""}
+                </span>
+                <button type="button" className={buttonClass} disabled={selected.size === 0} title={selected.size === 0 ? "No card is selected" : "Clear the selection (Esc)"} onClick={clearSelection}>
+                  Clear selection
+                </button>
+              </>
+            )}
             {query.source === BULK_SOURCE && (
               // A card still settling a dismiss or restore could be read as pending, so the action waits for it.
               <button
@@ -1075,21 +1179,23 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             >
               Clear
             </button>
-            <button
-              type="button"
-              className={buttonClass}
-              disabled={selectedAccepted.length === 0 || runBlock !== null}
-              aria-describedby={runBlock !== null ? "apply-unavailable" : undefined}
-              title={
-                runBlock ??
-                (selectedAccepted.length === 0
-                  ? "No selected card has an accepted turn"
-                  : "Apply the accepted turns on the selected cards in Immich, after a confirmation that says whether dry run applies. Selected cards with no accepted turn are left alone.")
-              }
-              onClick={() => onApply(selectedAccepted)}
-            >
-              Apply {selectedAccepted.length} selected
-            </button>
+            {!single && (
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={selectedAccepted.length === 0 || runBlock !== null}
+                aria-describedby={runBlock !== null ? "apply-unavailable" : undefined}
+                title={
+                  runBlock ??
+                  (selectedAccepted.length === 0
+                    ? "No selected card has an accepted turn"
+                    : "Apply the accepted turns on the selected cards in Immich, after a confirmation that says whether dry run applies. Selected cards with no accepted turn are left alone.")
+                }
+                onClick={() => onApply(selectedAccepted)}
+              >
+                Apply {selectedAccepted.length} selected
+              </button>
+            )}
             <button
               type="button"
               className={primaryClass}
@@ -1112,7 +1218,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             )}
           </div>
         </div>
-        {note !== null && (
+        {note !== null && !single && (
           <p role="status" data-testid="orientation-note" className="text-sm text-muted">
             {note}
           </p>
@@ -1144,6 +1250,38 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       </div>
       {runNote}
       {runPanel}
+      {single && (
+        <>
+          {listing.error !== null && total === null && (
+            <div role="alert" className="m-6 max-w-xl rounded-lg border border-bad-fg bg-bad-bg p-4 text-sm text-bad-fg" data-testid="suspects-error">
+              The suspects could not be loaded: {listing.error}
+            </div>
+          )}
+          <OneAtATime
+            walk={walk}
+            setWalk={setWalk}
+            listing={listing}
+            query={query}
+            filterKey={filterKey}
+            start={focusIndex}
+            review={review}
+            accepted={accepted}
+            isOpen={isOpen}
+            busyIds={busyIds}
+            runBlock={runBlock}
+            externalUrl={externalUrl}
+            note={note}
+            onPick={onPick}
+            onAccept={onAccept}
+            onDismiss={onUpright}
+            onCannotTell={onCannotTell}
+            onApplyCard={onApplyCard}
+            onUndo={onUndo}
+            onUnpair={onUnpair}
+          />
+        </>
+      )}
+      {!single && (
       <div className="relative min-h-0 flex-1">
         {listing.error !== null && total === null && (
           <div role="alert" className="m-6 max-w-xl rounded-lg border border-bad-fg bg-bad-bg p-4 text-sm text-bad-fg" data-testid="suspects-error">
@@ -1235,6 +1373,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           </div>
         </div>
       </div>
+      )}
       {bulk && (
         <BulkAccept
           faces={query.faces}
@@ -1245,7 +1384,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           onClose={() => setBulk(false)}
         />
       )}
-      {help && <ShortcutHelp orientation onClose={() => setHelp(false)} />}
+      {help && <ShortcutHelp orientation single={single} onClose={() => setHelp(false)} />}
     </div>
   );
 }

@@ -249,3 +249,9 @@ export const orientationRun = (page: Page) => page.getByTestId("orientation-run"
 
 // One photo's row in the run's results.
 export const runItem = (page: Page, n: number) => orientationRun(page).locator(`[data-testid="run-item"][data-run-asset="${orientationAsset(n)}"]`);
+
+export const singlePhoto = (page: Page) => page.getByTestId("single-photo");
+
+export async function chooseLayout(page: Page, layout: "One at a time" | "Grid"): Promise<void> {
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: layout }).click();
+}

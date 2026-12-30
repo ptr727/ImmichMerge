@@ -6,6 +6,7 @@ import {
   cards,
   clearDismissals,
   openBrowser,
+  chooseLayout,
   openOrientation,
   orientationAsset,
   orientationFilter,
@@ -17,6 +18,7 @@ import {
   setSlider,
   suspectCard,
   suspectCards,
+  singlePhoto,
   useTheme,
 } from "./helpers";
 
@@ -388,6 +390,16 @@ for (const size of sizes) {
       await suspectCard(page, 3).focus();
       await settle(page, problems);
       await take("27-orientation-grid");
+
+      await chooseLayout(page, "One at a time");
+      await singlePhoto(page).waitFor();
+      await settle(page, problems);
+      await take("40-orientation-one-at-a-time");
+      await page.keyboard.press("f");
+      await settle(page, problems);
+      await take("41-orientation-one-turn");
+      await page.keyboard.press("f");
+      await chooseLayout(page, "Grid");
 
       await orientationFilter(page, "Status", /^All/);
       await suspectCard(page, 8).waitFor();
