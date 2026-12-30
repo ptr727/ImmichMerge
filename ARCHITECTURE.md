@@ -4411,7 +4411,7 @@ It leaves the view at the next press of Next or Previous.
 A pointer's press on the page's controls above the view hands the focus back to it, unless the control opens a dialog.
 The rows of **Find photos** are the exception, and keep the focus.
 While the focus is outside the view and its answer bar, or a control there has gone, no key answers the photo.
-Right then stays on a photo with a pick not yet accepted, and says to click the photo first.
+Right then stays on a photo with a pick not yet accepted, and says to click the picked picture first.
 A dialog that closes hands the focus to the view rather than back to its button.
 An accept that queues a turn, a dismiss, and Can't tell go on without waiting for the read.
 Under the pending filter they go to the next photo with no answer, and under another to the next listed one.
@@ -4441,7 +4441,7 @@ Its answers stand under the photo, and the D key has a **1 is already upright** 
 The pointer or the focus on that button outlines picture 1.
 Next, or Right, first records a pick that is not accepted, as Enter does.
 A turn that was taken back is no such pick.
-Neither is a pick whose save failed, until the user picks on that photo again.
+While the photo shows the error, Right passes a pick whose save failed, unless the user picks on it again.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
 The selection follows the workbench's.

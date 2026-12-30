@@ -215,7 +215,9 @@ test.describe("Orientation tab", () => {
     await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
 
     // A new pick drops the acceptance, so an accepted turn is always the one the card shows.
+    await page.keyboard.press("3");
     await page.keyboard.press("Enter");
+    await expect(card).toHaveAttribute("data-accepted", "true");
     await page.keyboard.press("4");
     await expect(card).toHaveAttribute("data-shown-turn", "270");
     await expect(card).toHaveAttribute("data-accepted", "false");
@@ -831,6 +833,33 @@ test.describe("Orientation tab", () => {
       const left = await storedTurns(page, SMALL);
       if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
     }
+  });
+
+  test("keeps the answer row and the photo where they are with ten accepted turns, one at a time", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    let ten = false;
+    await page.route("**/api/orientation/turns", async (route) => {
+      if (!ten || route.request().method() !== "GET") return route.continue();
+      const listed = await (await page.request.get(`${SMALL}/api/orientation/suspects?status=pending&offset=0&limit=100`)).json();
+      const turns = Array.from({ length: 10 }, (_, n) => ({ turn: 90, bulk: false, suspect: { ...listed.suspects[1], asset_id: `not-listed-${n}` } }));
+      await route.fulfill({ json: { turns } });
+    });
+    const places = () =>
+      page.locator('[data-testid="turn-tile"], [data-testid="answer-bar"] button[aria-keyshortcuts]').evaluateAll((elements) =>
+        elements.map((element) => {
+          const box = element.getBoundingClientRect();
+          return [box.x, box.y, box.width, box.height].map(Math.round).join(",");
+        }),
+      );
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    await expect(page.getByTestId("turn-tile")).toHaveCount(4);
+    await expect(page.getByTestId("accepted-count")).toBeHidden();
+    const before = await places();
+    ten = true;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByTestId("accepted-count")).toHaveText("10 turns accepted");
+    expect(await places()).toEqual(before);
   });
 
   test("the source actions queue what the scan and the smart search find", async ({ page }) => {

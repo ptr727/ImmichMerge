@@ -499,13 +499,13 @@ An answer waits for the photo to load, and one that fails to load is passed with
 - Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
 - Right or **Next photo** records a pick you have not accepted yet, as Enter does, and goes on.
 - With no such pick, Right goes on and records nothing.
-- A pick that failed to save is passed the same way. A pick you make after the failure is recorded.
+- While a photo shows that a pick failed to save, Right passes it the same way. A pick you make then is recorded.
 - Left or B goes to the photo before, and records nothing.
 
 A photo you dismissed is still reached with Previous, and Enter or the **Restore** button restores it.
 D and X restore nothing here, and Enter pressed twice on the same photo takes no answer back.
 With the focus in **Find photos** or in a menu, no key answers the photo.
-Right then stays on a photo with a pick you have not accepted, and says to click the photo first.
+Right then stays on a photo with a pick you have not accepted, and says to click the picked picture first.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
 A later try that saves it stays on screen instead of going on, and Right then goes to the first photo still unanswered.

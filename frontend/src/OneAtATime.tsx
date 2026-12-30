@@ -343,7 +343,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
           ? "This photo's turn is already accepted. Its button takes it back."
           : null;
   const turned = suspect === null || ran !== null || busy ? null : heldTurn(suspect, entry);
-  // A pick not yet accepted, which going on records. One whose save failed is passed as it is, until picked again.
+  // A pick not yet accepted, which going on records. One whose save failed is passed as it is while its error shows, unless picked again.
   const stale = id !== null && walk.errors.has(id) && walk.errors.get(id)?.repicked !== true;
   const unsent = suspect !== null && suspect.status === "pending" && ran === null && !busy && !failed && !stale && entry?.accepted !== true ? entry : undefined;
   // The photo Right was refused on, since the focus was outside the view.
@@ -513,7 +513,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const droppedTurn = id !== null && entry?.accepted !== true && suspect?.status === "pending" ? walk.dropped.get(id) : undefined;
   const hint =
     stranded === shownKey
-      ? "Click the photo first, so Right can record the pick."
+      ? "Click the picked picture first, then press Right."
       : told === shownKey
       ? answered
       : hinted !== shownKey
@@ -534,12 +534,14 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const plan = suspect === null ? null : acceptPlan(suspect, entry, accepted.length);
   const confidence = suspect === null ? null : formatConfidence(suspect.confidence);
   const angles: readonly (0 | Turn)[] = alone ? [shownAlone] : ANGLES;
+  // A photo dismissed again after a failure is stayed on, to show what was stored.
+  const stays = unsent?.turn === 0 && id !== null && walk.errors.has(id);
   const nextTitle =
     unsent === undefined
       ? nothingAhead
         ? "No other photo is waiting"
         : "Go to the next photo, recording nothing (Right)"
-      : (waiting ?? `${unsent.turn === 0 ? "Keep the photo as is" : `Accept the ${unsent.turn}° turn`}${nothingAhead ? "" : " and go to the next photo"} (Right)`);
+      : (waiting ?? `${unsent.turn === 0 ? "Keep the photo as is" : `Accept the ${unsent.turn}° turn`}${nothingAhead || stays ? "" : " and go to the next photo"} (Right)`);
   // A slot with no button for this status keeps its place, so no button moves under the pointer.
   const slot = (shown: boolean) => (shown ? "" : "invisible");
 
@@ -672,10 +674,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
         <div className="flex flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-[var(--answers)]">
           <button
             type="button"
-            className={`${answerButton} min-w-56 justify-center`}
+            className={`${answerButton} min-w-48 justify-center`}
             aria-disabled={actions === null || actions.primary.disabled || settling || (actions.primary.kind === "accept" && waiting !== null)}
             aria-pressed={actions?.primary.pressed}
             aria-keyshortcuts={actions !== null && actions.primary.kind !== "accept" ? undefined : "Enter"}
+            aria-label={actions?.primary.pressed === true ? actions.primary.label : undefined}
             title={actions?.primary.kind === "accept" && waiting !== null ? waiting : settling ? SAVED_WAIT : actions?.primary.title}
             onKeyDown={refuseRepeat}
             onClick={once(() => {
@@ -684,7 +687,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             })}
           >
             {actions?.primary.pressed === true && <CheckIcon />}
-            {actions?.primary.label ?? "Accept"}
+            {actions?.primary.pressed === true ? actions.primary.label.replace("Turn ", "") : (actions?.primary.label ?? "Accept")}
             {(actions === null || actions.primary.kind === "accept") && <Kbd>Enter</Kbd>}
           </button>
           <button

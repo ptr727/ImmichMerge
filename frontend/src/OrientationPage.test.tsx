@@ -414,7 +414,9 @@ describe("OrientationPage", () => {
     expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
     press(1, "Enter");
     expect(card(1).dataset.accepted).toBe("false");
+    press(1, "3");
     press(1, "Enter");
+    expect(card(1).dataset.accepted).toBe("true");
     press(1, "4");
     expect(card(1).dataset.shownTurn).toBe("270");
     expect(card(1).dataset.accepted).toBe("false");
@@ -1821,7 +1823,7 @@ describe("one photo at a time", () => {
     expect(shown()).toBe(id(2));
     key("b");
     expect(shown()).toBe(id(1));
-    expect(button(/queued/).textContent).toContain("Turn 90° queued");
+    expect(button(/queued/).getAttribute("aria-label")).toBe("Turn 90° queued");
     key("Enter");
     expect(shown()).toBe(id(1));
     expect(button(/^Accept/).getAttribute("aria-disabled")).toBe("true");
@@ -2852,7 +2854,7 @@ describe("one photo at a time", () => {
     fireEvent.keyDown(refresh, { key: "ArrowRight" });
     expect(shown()).toBe(id(1));
     expect(server.turns.writes).toEqual([]);
-    expect(note()).toBe("Click the photo first, so Right can record the pick.");
+    expect(note()).toBe("Click the picked picture first, then press Right.");
     act(() => screen.getByTestId("single-view").focus());
     expect(note()).toBeUndefined();
   });
@@ -2945,6 +2947,16 @@ describe("one photo at a time", () => {
     key("ArrowRight");
     await waitFor(() => expect(held(server)).toEqual([[id(1), 270]]));
     expect(shown()).toBe(id(2));
+  });
+
+  it("promises no next photo where a dismissal tried again keeps the view", async () => {
+    const server = await open(queue(2));
+    server.refuse = true;
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    key("1");
+    expect(next().title).toBe("Keep the photo as is (Right)");
   });
 
   it("says a failed pick was not saved once Right passes it", async () => {
