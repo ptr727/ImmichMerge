@@ -2914,3 +2914,329 @@ describe("the apply bar, card size, and messages", () => {
     await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
   });
 });
+
+describe("what a read or a late reply may change", () => {
+  const id = (n: number) => suspect(n).asset_id;
+  const shown = () => screen.queryByTestId("single-photo")?.dataset.assetId ?? null;
+  const load = () => act(() => screen.queryAllByTestId("turn-tile").forEach((tile) => void fireEvent.load(tile.querySelector("img")!)));
+  const key = (name: string, target: Element = document.body) => {
+    load();
+    fireEvent.keyDown(target, { key: name });
+  };
+  const refreshNow = () => fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  const count = (text: string) => waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe(text));
+  const status = (name: RegExp) => fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name }));
+  const failures = () => screen.queryAllByTestId("answer-failure");
+  const judged = [{ source: "clip" }, { source: "rotation" }] as unknown as Suspect["opinions"];
+  const many = (n: number, patch: Partial<Suspect> = {}) => Array.from({ length: n }, (_, at) => suspect(at + 1, patch));
+
+  async function grid(queue: Suspect[]) {
+    const server = serve(queue);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    return server;
+  }
+
+  async function single(queue: Suspect[]) {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve(queue);
+    render(<Harness />);
+    await waitFor(() => expect(shown()).toBe(queue[0].asset_id));
+    return server;
+  }
+
+  it.each([/^All/, /^Pending/, /^Dismissed/, /^Fixed/, /^Partner fixed/])("keeps a failed answer under the %s status, whatever a read then lists", async (name) => {
+    const server = await grid([suspect(1), suspect(2)]);
+    status(/^All/);
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    server.refuse = true;
+    server.queue = [suspect(1, { status: "fixed" }), suspect(2)];
+    press(1, "d");
+    await waitFor(() => expect(failureText()).toBe("Photo 000001: Not changed: it shows fixed now."));
+    await waitFor(() => expect(card(1).dataset.status).toBe("fixed"));
+    status(name);
+    refreshNow();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(failures()).toHaveLength(1);
+    expect(failureText()).toBe("Photo 000001: Not changed: it shows fixed now.");
+  });
+
+  it("adds what a failed photo shows now to its message", async () => {
+    const server = await grid([suspect(1), suspect(2)]);
+    status(/^All/);
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/dismiss") ? Promise.reject(new Error("Lost")) : real(url, init)));
+    press(1, "d");
+    await waitFor(() => expect(failures()).toHaveLength(1));
+    server.queue = [suspect(1, { status: "partner fixed" }), suspect(2)];
+    refreshNow();
+    await waitFor(() => expect(failureText()).toBe("Photo 000001: Dismiss failed: Lost. It shows partner fixed now."));
+  });
+
+  it("keeps a failed answer in place while it is tried again, and says so without a second alert", async () => {
+    const server = await grid([suspect(1), suspect(2)]);
+    server.refuse = true;
+    press(1, "d");
+    await waitFor(() => expect(failures()).toHaveLength(1));
+    await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
+    server.refuse = false;
+    let answer = () => {};
+    server.postGate = new Promise<void>((resolve) => (answer = resolve));
+    await waitFor(() => {
+      press(1, "d");
+      expect(screen.getByTestId("retrying").textContent).toContain("Trying again");
+    });
+    expect(failures()).toHaveLength(1);
+    expect(within(failures()[0]).getAllByRole("alert")).toHaveLength(1);
+    answer();
+    await waitFor(() => expect(failures()).toHaveLength(0));
+  });
+
+  it("keeps the alert of a photo retried one at a time in the answer bar, and raises none above", async () => {
+    const server = await single(many(2));
+    server.refuse = true;
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    server.refuse = false;
+    let answer = () => {};
+    server.postGate = new Promise<void>((resolve) => (answer = resolve));
+    const alert = screen.getByTestId("answer-error");
+    await waitFor(() => {
+      key("d");
+      expect(screen.getByTestId("retrying")).toBeTruthy();
+    });
+    expect(screen.getByTestId("answer-error")).toBe(alert);
+    expect(failures()).toHaveLength(0);
+    answer();
+    await waitFor(() => expect(screen.queryByTestId("answer-error")).toBeNull());
+  });
+
+  it.each([/^Pending/, /^All/])("does not offer a dropped photo again once a whole listing under %s settles it", async (name) => {
+    const server = await single(many(3));
+    status(name);
+    await waitFor(() => expect(shown()).toBe(id(1)));
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    server.queue = [suspect(1, { status: "fixed" }), suspect(2), suspect(3)];
+    refreshNow();
+    await waitFor(() => expect(screen.getByTestId("turn-dropped")).toBeTruthy());
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(3)));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(shown()).toBe(id(3));
+  });
+
+  it.each([
+    ["does not offer", "fixed" as const, 2],
+    ["offers", "pending" as const, 1],
+  ])("%s a dropped photo no loaded page holds, where a read of the pending queue shows it %s", async (_, now, next) => {
+    const server = await single(many(150));
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    await waitFor(() => expect(server.turns.held).toHaveLength(1));
+    // Taken back elsewhere, and moved to the last page or fixed.
+    server.turns.held = [];
+    server.queue = [...server.queue.slice(1), suspect(1, { status: now })];
+    refreshNow();
+    await waitFor(() => expect(screen.getByTestId("turn-dropped")).toBeTruthy());
+    await waitFor(() => expect(server.gets.some((url) => url.searchParams.get("limit") === "500")).toBe(true));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(next === 1 ? 1 : 3)));
+  });
+
+  it("counts a selected card the loaded pages do not hold", async () => {
+    await grid([suspect(1, { source: "search" }), ...Array.from({ length: 149 }, (_, n) => suspect(n + 2, { source: "clip" }))]);
+    press(1, " ");
+    filterBy(/^CLIP/);
+    await count("149 suspects");
+    expect(screen.getByTestId("selected-count").textContent).toBe("1 selected, 1 not in the loaded list");
+  });
+
+  it("gives several dropped turns one message with a count, the names, and one Close", async () => {
+    const server = await grid(many(5));
+    for (const n of [1, 2, 3, 4]) {
+      press(n, "2");
+      press(n, "Enter");
+    }
+    await waitFor(() => expect(server.turns.held).toHaveLength(4));
+    server.queue = many(5).map((item) => ({ ...item, edits_fingerprint: "changed" }));
+    refreshNow();
+    await waitFor(() => expect(screen.getByTestId("turn-dropped").textContent).toContain("4 accepted turns were dropped, of Photo 000001, Photo 000002, Photo 000003 and 1 more"));
+    expect(screen.getAllByTestId("turn-dropped")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Close the message about the dropped turns" }));
+    expect(screen.queryByTestId("turn-dropped")).toBeNull();
+  });
+
+  it("takes a dropped turn's message back once a read brings the turn back", async () => {
+    const server = await grid(many(2));
+    press(1, "2");
+    press(1, "Enter");
+    await waitFor(() => expect(server.turns.held).toHaveLength(1));
+    const held = server.turns.held;
+    server.turns.held = [];
+    refreshNow();
+    await waitFor(() => expect(screen.getByTestId("turn-dropped")).toBeTruthy());
+    server.turns.held = held;
+    refreshNow();
+    await waitFor(() => expect(screen.queryByTestId("turn-dropped")).toBeNull());
+    expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
+  });
+
+  it("holds back the dropped message of a photo the run that is going applies", async () => {
+    const server = await grid(many(2));
+    for (const n of [1, 2]) {
+      press(n, "2");
+      press(n, "Enter");
+    }
+    await waitFor(() => expect(server.turns.held).toHaveLength(2));
+    cleanup();
+    const items = [{ asset_id: id(1), turn: 90, outcome: "pending", detail: null }];
+    const run = { run_id: "run-1", journal_id: 1, kind: "apply", state: "running", mode: "live", started_at: "2026-01-01T00:00:00+00:00", finished_at: null, totals: { assets: 1 }, items };
+    function Running() {
+      const session = useOrientationSession();
+      return (
+        <>
+          <button type="button" onClick={() => session.setRun(run as unknown as OrientationRun)}>
+            start run
+          </button>
+          <OrientationPage session={session} externalUrl={null} status={null} onApply={() => {}} onUndo={() => {}} confirming={false} />
+        </>
+      );
+    }
+    render(<Running />);
+    await waitFor(() => expect(card(1)?.dataset.accepted).toBe("true"));
+    fireEvent.click(screen.getByRole("button", { name: "start run" }));
+    server.queue = many(2).map((item) => ({ ...item, edits_fingerprint: "changed" }));
+    refreshNow();
+    await waitFor(() => expect(screen.getByTestId("turn-dropped").textContent).toContain("Photo 000002"));
+    expect(screen.getByTestId("turn-dropped").textContent).not.toContain("Photo 000001");
+    expect(screen.getByTestId("turn-dropped").textContent).not.toContain("2 accepted turns");
+  });
+
+  it("chooses whether the panel is open once, on arrival, so no later read moves the cards", async () => {
+    const server = await grid([suspect(1)]);
+    const expanded = () => screen.getByRole("button", { name: "Find photos" }).getAttribute("aria-expanded");
+    status(/^All/);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    press(1, "d");
+    await waitFor(() => expect(card(1).dataset.status).toBe("dismissed"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(expanded()).toBe("false");
+    cleanup();
+    server.queue = [suspect(1, { status: "dismissed" })];
+    render(<Harness />);
+    await waitFor(() => expect(expanded()).toBe("true"));
+    server.queue = [suspect(1, { status: "dismissed" }), suspect(2)];
+    refreshNow();
+    await count("1 suspect");
+    expect(expanded()).toBe("true");
+  });
+
+  it("answers nothing by key while the focus is in the panel, or where a control there left it", async () => {
+    const server = await single(many(2));
+    openPanel();
+    const scan = await screen.findByRole("button", { name: "Scan duplicates" });
+    act(() => scan.focus());
+    for (const name of ["d", "x", "2", "Enter"]) key(name, scan);
+    act(() => scan.blur());
+    for (const name of ["d", "x"]) key(name);
+    expect(server.posts).toEqual([]);
+    expect(shown()).toBe(id(1));
+    act(() => screen.getByTestId("single-view").focus());
+    key("d");
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+  });
+
+  it("lets no key in the Filters menu answer or move the photo one at a time", async () => {
+    const server = await single(many(2));
+    const close = within(openFilters()).getByRole("button", { name: "Close" });
+    act(() => close.focus());
+    for (const name of ["ArrowRight", "d", "x"]) key(name, close);
+    expect(shown()).toBe(id(1));
+    expect(server.posts).toEqual([]);
+  });
+
+  it("asks for the cards both detectors judged from the Pending status it starts on", async () => {
+    const server = await grid([suspect(1, { opinions: judged }), suspect(2)]);
+    openFilters();
+    const toggle = screen.getByRole("switch", { name: /Both detectors judged it/ });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    closeFilters();
+    await count("1 suspect");
+    expect(server.gets[server.gets.length - 1].searchParams.get("compared")).toBe("true");
+    expect(card(2)).toBeNull();
+  });
+
+  it("offers no bulk accept while only the compared cards are listed", async () => {
+    await grid([suspect(1, { source: "clip", opinions: judged })]);
+    filterBy(/^CLIP/);
+    expect(await screen.findByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeTruthy();
+    fireEvent.click(within(openFilters()).getByRole("switch", { name: /Both detectors judged it/ }));
+    expect(screen.queryByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeNull();
+  });
+
+  it("keeps a bulk accept's unstored photos named, adds a second's, and ends each with its saved turn", async () => {
+    const server = await grid([suspect(1, { source: "clip" }), suspect(2, { source: "clip" })]);
+    const real = globalThis.fetch;
+    let drop = [id(1)];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/turns/bulk")) return real(url, init);
+      const items = (JSON.parse(String(init?.body)) as { items: { asset_id: string }[] }).items.filter((item) => !drop.includes(item.asset_id));
+      return real(url, { ...init, body: JSON.stringify({ items }) });
+    });
+    filterBy(/^CLIP/);
+    const bulk = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Accept all proposed turns at or above/ }));
+      const dialog = screen.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
+      fireEvent.change(within(dialog).getByRole("spinbutton"), { target: { value: "0.5" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Accept all proposed turns/ }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await bulk();
+    await waitFor(() => expect(failureText()).toContain("turn of Photo 000001,"));
+    server.queue = [...server.queue, suspect(3, { source: "clip" })];
+    refreshNow();
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    drop = [id(1), id(3)];
+    await bulk();
+    await waitFor(() => expect(failureText()).toContain("turn of Photo 000001, Photo 000003,"));
+    for (const n of [1, 3]) {
+      press(n, "2");
+      press(n, "Enter");
+    }
+    await waitFor(() => expect(failures()).toHaveLength(0));
+    expect(server.turns.held).toHaveLength(3);
+  });
+
+  it("takes back no answer on D pressed twice where the view stays on the photo", async () => {
+    const server = await single([suspect(1)]);
+    status(/^All/);
+    await waitFor(() => expect(shown()).toBe(id(1)));
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("suspect-status").textContent).toBe("Dismissed"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    for (const name of ["d", "x"]) key(name);
+    expect(screen.getByTestId("orientation-note").textContent).toBe("This photo is already answered. The Restore button takes it back.");
+    expect(server.posts).toHaveLength(1);
+  });
+
+  it("takes back no turn on Enter pressed twice where the view stays on the photo", async () => {
+    await single([suspect(1)]);
+    status(/^All/);
+    await waitFor(() => expect(shown()).toBe(id(1)));
+    key("2");
+    key("Enter");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(shown()).toBe(id(1));
+    key("Enter");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("This photo's turn is already accepted. Its button takes it back.");
+    expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
+  });
+});

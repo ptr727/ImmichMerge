@@ -302,7 +302,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
   // The photo Enter last answered, until another is shown.
   const entered = useRef<string | null>(null);
   useEffect(() => {
-    if (entered.current !== id) entered.current = null;
+    // No photo shows while the next one is looked for, which may turn out to be the same.
+    if (id !== null && entered.current !== id) entered.current = null;
   }, [id]);
 
   // A photo answered again after a failure may hold another answer, so the view stays on it.
