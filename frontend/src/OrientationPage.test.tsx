@@ -3773,3 +3773,101 @@ describe("what a read or a late reply may change", () => {
     await waitFor(() => expect(server.posts.at(-1)?.url).toBe("/api/orientation/restore"));
   });
 });
+
+describe("the filters in the address", () => {
+  const judged = [{ source: "clip" }, { source: "rotation" }] as unknown as Suspect["opinions"];
+  const queue = () => [suspect(1, { source: "rotation", opinions: judged, face_count: 0 }), suspect(2, { source: "search" }), suspect(3, { source: "rotation", status: "dismissed" })];
+  const chip = (name: string) => screen.queryByRole("button", { name: `Clear the filter: ${name}` });
+  const chips = () => screen.queryByTestId("filter-chips");
+  const lastRead = (server: Server) => server.gets[server.gets.length - 1].searchParams;
+  const visit = (hash: string) => {
+    window.history.replaceState(null, "", hash);
+    act(() => void window.dispatchEvent(new HashChangeEvent("hashchange")));
+  };
+
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  async function open(hash: string, layout: "grid" | "single" = "grid") {
+    window.localStorage.setItem("immichmerge.orientationLayout", layout);
+    window.history.replaceState(null, "", hash);
+    const server = serve(queue());
+    render(<Toggle />);
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toMatch(/\d/));
+    return server;
+  }
+
+  it.each<["grid" | "single"]>([["grid"], ["single"]])("shows nothing with no filter on, in the %s layout", async (layout) => {
+    await open("#/orientation", layout);
+    expect(chips()).toBeNull();
+    expect(window.location.hash).toBe("#/orientation");
+  });
+
+  it.each([
+    ["source=rotation", "source", "rotation", "Rotation model"],
+    ["faces=none", "faces", "none", "No face"],
+    ["compared=true", "compared", "true", "Both detectors judged it"],
+    ["status=dismissed", "status", "dismissed", null],
+  ])("opens with %s on after a reload, and names it", async (search, name, value, label) => {
+    const server = await open(`#/orientation?${search}`);
+    expect(lastRead(server).get(name)).toBe(value);
+    expect(server.gets.filter((url) => url.pathname === "/api/orientation/suspects").every((url) => url.searchParams.get(name) === value)).toBe(true);
+    if (label !== null) expect(chip(label)).toBeTruthy();
+    else expect(screen.getByRole("radio", { name: /^Dismissed/, checked: true })).toBeTruthy();
+    expect(window.location.hash).toBe(`#/orientation?${search}`);
+  });
+
+  it("opens with the default for an unknown value, and with pending where compared contradicts the status", async () => {
+    const server = await open("#/orientation?source=nothing");
+    expect(lastRead(server).get("source")).toBeNull();
+    expect(window.location.hash).toBe("#/orientation");
+    visit("#/orientation?compared=true&status=dismissed");
+    await waitFor(() => expect(lastRead(server).get("compared")).toBe("true"));
+    expect(lastRead(server).get("status")).toBe("pending");
+    expect(window.location.hash).toBe("#/orientation?compared=true");
+  });
+
+  it("writes a change into the address with no history entry, and follows an address changed while open", async () => {
+    const server = await open("#/orientation");
+    const entries = window.history.length;
+    filterBy(/^Rotation model/);
+    fireEvent.click(screen.getByRole("radio", { name: /^All/, checked: false }));
+    expect(window.location.hash).toBe("#/orientation?source=rotation&status=all");
+    expect(window.history.length).toBe(entries);
+    visit("#/orientation?source=search");
+    await waitFor(() => expect(chip("Search")).toBeTruthy());
+    expect(lastRead(server).get("source")).toBe("search");
+    expect(lastRead(server).get("status")).toBe("pending");
+    expect(chip("Rotation model")).toBeNull();
+  });
+
+  it("keeps the filters over a visit to another page and over the header's link", async () => {
+    const server = await open("#/orientation?compared=true");
+    window.history.replaceState(null, "", "#/status");
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    window.history.replaceState(null, "", "#/orientation");
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    await waitFor(() => expect(chip("Both detectors judged it")).toBeTruthy());
+    expect(window.location.hash).toBe("#/orientation?compared=true");
+    visit("#/orientation");
+    expect(window.location.hash).toBe("#/orientation?compared=true");
+    expect(chip("Both detectors judged it")).toBeTruthy();
+    expect(lastRead(server).get("compared")).toBe("true");
+  });
+
+  it.each<["grid" | "single"]>([["grid"], ["single"]])("clears one filter at a press and keeps the others, in the %s layout", async (layout) => {
+    const server = await open("#/orientation?compared=true&source=rotation", layout);
+    const home = layout === "single" ? () => screen.getByTestId("answer-bar") : () => screen.getByTestId("review-bar");
+    expect(home().contains(chip("Rotation model"))).toBe(true);
+    act(() => chip("Rotation model")!.focus());
+    fireEvent.click(chip("Rotation model")!, { detail: 1 });
+    await waitFor(() => expect(window.location.hash).toBe("#/orientation?compared=true"));
+    expect(chip("Rotation model")).toBeNull();
+    expect(chip("Both detectors judged it")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(layout === "single" ? screen.getByTestId("single-view") : card(1)));
+    expect(lastRead(server).get("source")).toBeNull();
+    fireEvent.click(chip("Both detectors judged it")!);
+    await waitFor(() => expect(chips()).toBeNull());
+    expect(window.location.hash).toBe("#/orientation");
+    expect(server.posts).toEqual([]);
+  });
+});

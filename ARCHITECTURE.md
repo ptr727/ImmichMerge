@@ -4340,6 +4340,11 @@ A whole listing without it settles it.
 When the bar or a message goes, the focus goes to the focused card where it is in sight, and otherwise to the grid.
 Neither scrolls.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
+The page's address holds those filters and `compared`, as `#/orientation?compared=true&source=rotation`, with a default left out.
+`status=all` stands for every status, and `compared=true` wins over another status.
+A change replaces the address and adds no history entry, and an address changed while the page is open is followed.
+An address naming no filter, as the header's link does, keeps the filters that are on.
+The source, the face count, and `compared` are named beside the count, each with a press that clears it.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
 Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too.
 The mark reads "CLIP says", or "Model says" for the rotation model.

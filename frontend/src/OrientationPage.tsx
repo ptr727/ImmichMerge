@@ -7,7 +7,8 @@ import BulkAccept, { BULK_SOURCE, skipNote } from "./BulkAccept";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
 import { field, Segmented } from "./controls";
-import FiltersMenu from "./FiltersMenu";
+import { filtersFromHash, writeFilters } from "./filterAddress";
+import FiltersMenu, { FilterChips } from "./FiltersMenu";
 import FindPhotos from "./FindPhotos";
 import { CardSizeControl, useStoredDensity } from "./gridControls";
 import { RefreshIcon } from "./icons";
@@ -16,7 +17,7 @@ import PageMessages, { type PageMessage } from "./PageMessages";
 import { ScanRow } from "./ScanControls";
 import { useScanRow } from "./scanPanel";
 import type { Density } from "./CandidateGrid";
-import { useSize } from "./hooks";
+import { useLocationChange, useSize } from "./hooks";
 import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, toggled, withIds, withoutIds, type MoveKey } from "./logic";
 import { activeRunName, plural, scanNote, searchNote } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
@@ -151,7 +152,7 @@ function withRetrying(held: ReadonlyMap<string, Unsaved>, assetId: string, retry
 }
 
 // What the tab keeps across a visit to another tab lives in the app: its filters, its place in the grid, and its turns.
-// A reload of the page drops all of it but the accepted turns, which the server stores.
+// A reload of the page drops all of it but the filters, which its address holds, and the accepted turns, which the server stores.
 export interface OrientationSession {
   // Kept until each is saved or closed, so a later message never takes its place.
   unsaved: ReadonlyMap<string, Unsaved>;
@@ -171,6 +172,8 @@ export interface OrientationSession {
   setRetrying: (assetId: string, retrying: boolean, asked?: Asked) => void;
   query: SuspectQuery;
   setQuery: (patch: Partial<SuspectQuery>) => void;
+  // Takes the filters the address names, and writes those on back to it.
+  followAddress: () => void;
   turns: AcceptedTurns;
   focusIndex: number;
   setFocusIndex: (index: number) => void;
@@ -194,7 +197,7 @@ export interface OrientationSession {
 }
 
 export function useOrientationSession(): OrientationSession {
-  const [query, setQueryState] = useState<SuspectQuery>(DEFAULT_SUSPECT_QUERY);
+  const [query, setQueryState] = useState<SuspectQuery>(() => filtersFromHash(window.location.hash) ?? DEFAULT_SUSPECT_QUERY);
   const [focusIndex, setFocusIndex] = useState(0);
   const [run, setRun] = useState<OrientationRun | null>(null);
   const [view, setView] = useState<OrientationView>("suspects");
@@ -205,7 +208,7 @@ export function useOrientationSession(): OrientationSession {
   const [density, setDensity] = useStoredDensity("immichmerge.orientationCardSize");
   // A card leaves the selection with its dropped turn.
   const deselect = useCallback((ids: readonly string[]) => setSelected((previous) => (ids.some((id) => previous.has(id)) ? withoutIds(previous, ids) : previous)), []);
-  const [walk, setWalk] = useState<Walk>(() => emptyWalk(queryKey(DEFAULT_SUSPECT_QUERY)));
+  const [walk, setWalk] = useState<Walk>(() => emptyWalk(queryKey(query)));
   const saved = useCallback((assetId: string, asked: Asked) => {
     setUnsaved((previous) => withoutSaved(previous, assetId, asked));
     setWalk((previous) => clearError(previous, assetId));
@@ -240,14 +243,20 @@ export function useOrientationSession(): OrientationSession {
     setFocusIndex(0);
     setWalk(emptyWalk(queryKey(next)));
     setQueryState(next);
+    writeFilters(next);
   }, []);
+  const followAddress = useCallback(() => {
+    const asked = filtersFromHash(window.location.hash);
+    if (asked !== null) setQuery(asked);
+    writeFilters(queryRef.current);
+  }, [setQuery]);
   // What the page last said of an answer, held here so a failure is still told after another tab was visited.
   const [said, setSaid] = useState<{ text: string; accepted?: AcceptedNote } | null>(null);
   const setNote = useCallback((text: string | null, accepted?: AcceptedNote) => setSaid(text === null ? null : { text, accepted }), []);
   const claimed = said?.accepted === undefined ? undefined : turns.review.get(said.accepted.id);
   const untrue = said?.accepted !== undefined && !(claimed?.accepted === true && claimed.turn === said.accepted.turn);
   const note = said === null || untrue ? null : said.text;
-  return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
+  return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, followAddress, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
 }
 
 interface Listing {
@@ -655,7 +664,7 @@ async function pendingAmong(assetIds: readonly string[], query: SuspectQuery, si
 const NONE_FOUND: { version: number; ids: ReadonlySet<string> } = { version: -1, ids: new Set() };
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
-  const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
+  const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
   const narrow = useNarrow();
   const filterKey = queryKey(query);
@@ -693,10 +702,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const [arrived, setArrived] = useState<boolean | null>(null);
   if (counts !== null && arrived === null) setArrived(counts.status.pending === 0);
   const panelOpen = panel ?? arrived === true;
-  // The Pipeline page's link asks for the panel, which counts as a press.
-  useEffect(() => {
+  // The Pipeline page's link asks for the panel, which counts as a press. It is read before the address is rewritten.
+  useLayoutEffect(() => {
     if (/[?&]find\b/.test(window.location.hash)) setPanel(true);
   }, [setPanel]);
+  useLayoutEffect(followAddress, [followAddress]);
+  useLocationChange(followAddress);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   // Read by the handlers, so a key pressed again before the answer is refused rather than sent twice.
   const busyRef = useRef(busyIds);
@@ -1355,6 +1366,19 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (active === pressed || active === document.body) document.querySelector<HTMLElement>('[data-testid="single-view"]')?.focus({ preventScroll: true });
     });
   };
+  // The pressed button leaves with its filter, so the view takes the focus, in the grid once the new listing is read.
+  const cleared = useRef(false);
+  useEffect(() => {
+    if (!cleared.current || total === null) return;
+    cleared.current = false;
+    if (document.activeElement === document.body) focusPage();
+  }, [total, filterKey, focusPage]);
+  const clearFilter = (patch: Partial<SuspectQuery>) => {
+    setQuery(patch);
+    if (single) focusPage();
+    else cleared.current = true;
+  };
+  const chips = <FilterChips query={query} onClear={clearFilter} />;
   const accepted = acceptedEntries(review);
   const selectedAccepted = selectedEntries(accepted, selected);
   // Selected cards the loaded list does not hold stay selected and are counted apart.
@@ -1596,7 +1620,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                 {!narrow && <Segmented<SuspectStatus | "all"> label="Status" value={query.status ?? "all"} onChange={(value) => setQuery({ status: value === "all" ? null : value })} options={statusOptions} />}
                 <FiltersMenu query={query} setQuery={setQuery} counts={counts} select={single ? null : select} />
                 {!single && <CardSizeControl value={density} onChange={setDensity} noun="suspect" />}
-                <p className="ml-auto text-sm tabular-nums" aria-live="polite">
+                <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                {!single && chips}
+                <p className="text-sm tabular-nums" aria-live="polite">
                   <span data-testid="suspect-count" className="font-semibold">
                     {total !== null ? (
                       <>
@@ -1611,6 +1637,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                     )}
                   </span>
                 </p>
+                </div>
                 <button type="button" className={`${buttonClass} inline-flex h-8 items-center px-2`} aria-label="Refresh" title="Read the suspects again, to show what the scans and other sources added. Nothing is changed in Immich." onClick={refresh}>
                   <RefreshIcon />
                 </button>
@@ -1665,6 +1692,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             runBlock={runBlock}
             externalUrl={externalUrl}
             note={note}
+            chips={chips}
+            narrow={narrow}
             onClearAccepted={clearTurns}
             onApplyAccepted={() => onApply(accepted)}
             onPick={onPick}

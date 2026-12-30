@@ -10,13 +10,43 @@ import type { FaceFilter, SuspectQuery, SuspectsPage } from "./types";
 const COMPARED = "Both detectors judged it";
 const facesSet: Record<Exclude<FaceFilter, "any">, string> = { "at-most-one": "At most one face", none: "No face" };
 
-export function filtersSet(query: SuspectQuery): string[] {
-  return [query.source === null ? null : sourceLabel(query.source), query.faces === "any" ? null : facesSet[query.faces], query.compared ? COMPARED : null].filter((name) => name !== null);
+// The filters that are on, each with what takes it off.
+function filtersOn(query: SuspectQuery): { name: string; off: Partial<SuspectQuery> }[] {
+  return [
+    query.source === null ? null : { name: sourceLabel(query.source), off: { source: null } },
+    query.faces === "any" ? null : { name: facesSet[query.faces], off: { faces: "any" as const } },
+    query.compared ? { name: COMPARED, off: { compared: false } } : null,
+  ].filter((filter) => filter !== null);
 }
+
+export const filtersSet = (query: SuspectQuery): string[] => filtersOn(query).map((filter) => filter.name);
 
 export function filtersLabel(query: SuspectQuery): string {
   const set = filtersSet(query);
   return set.length === 0 ? "Filters" : `Filters: ${set.length === 1 ? set[0] : `${set.length} set`}`;
+}
+
+export function FilterChips({ query, onClear }: { query: SuspectQuery; onClear: (patch: Partial<SuspectQuery>) => void }) {
+  const on = filtersOn(query);
+  if (on.length === 0) return null;
+  return (
+    <ul aria-label="Filters on" className="flex max-w-full min-w-0 gap-1 overflow-x-auto" data-testid="filter-chips">
+      {on.map(({ name, off }) => (
+        <li key={name} className="shrink-0">
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded bg-raised px-1.5 text-xs leading-3.5 font-medium whitespace-nowrap ring-1 ring-accent ring-inset hover:bg-line focus-visible:ring-2 focus-visible:outline-none sm:leading-4.5"
+            aria-label={`Clear the filter: ${name}`}
+            title={`Filtered by ${name}. Press to clear this filter.`}
+            onClick={() => onClear(off)}
+          >
+            {name}
+            <span aria-hidden="true">x</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 interface Props {

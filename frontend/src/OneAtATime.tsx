@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ARROWS, Arrow, Kbd, Progress, answerButton, refuseRepeat } from "./answerParts";
 import { fullAssetUrl, immichLink, suspectImageUrl } from "./api";
 import { panStep, toggleZoom } from "./duplicates";
@@ -208,6 +208,9 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
   runBlock: string | null;
   externalUrl: string | null;
   note: string | null;
+  // The filters that are on, which stand beside the progress count.
+  chips: ReactNode;
+  narrow: boolean;
   // Each says whether it answered the photo, which is when the view goes on.
   onPick: (suspect: Suspect, angle: 0 | Turn) => void;
   onAccept: (suspect: Suspect) => boolean;
@@ -221,7 +224,7 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
 const SAVED_WAIT = "The answer was only just saved, so it waits a moment";
 
 export default function OneAtATime(props: OneAtATimeProps) {
-  const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runBlock, externalUrl, note } = props;
+  const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runBlock, externalUrl, note, chips, narrow } = props;
   const { total, pages, readVersion, goodVersion, ensure } = listing;
   const mode: SeekMode = query.status === "pending" ? "open" : "any";
   const current = currentSeen(walk);
@@ -670,6 +673,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
               {said}
             </p>
           )}
+          {/* In this line's fixed height, so a filter moves no button and no picture. */}
+          {!narrow && <div className={`flex shrink-0 ${said === null ? "ml-auto" : ""}`}>{chips}</div>}
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-[var(--answers)]">
           <button
@@ -756,7 +761,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
         </div>
         {/* One line on a phone, so the accepted turns cost the photo no height. */}
         <div className="flex items-center justify-between gap-2 sm:contents">
-          <div className="ml-auto flex min-w-0 justify-end max-sm:text-xs max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0">
+          {/* On a phone the filters stand under the count, within the height of the buttons beside it. */}
+          <div className="ml-auto flex min-w-0 flex-col items-end justify-center max-sm:flex-1 max-sm:text-xs max-sm:leading-3.5 max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0">
             {progress !== null ? (
               <Progress noun="Photos" done={progress.answered} left={progress.left} />
             ) : (
@@ -766,6 +772,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )
             )}
+            {narrow && chips}
           </div>
           {/* Beside the buttons on a wider screen, and reserved while empty, so nothing moves when the first turn is accepted. */}
           <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible" : ""}`} data-testid="accepted-bar">

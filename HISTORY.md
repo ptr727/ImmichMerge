@@ -5,6 +5,7 @@ Find and merge similar people in Immich using face-embedding distance.
 ## Release History
 
 - Version 0.3:
+  - Keeps the Orientation filters in the page's address over a reload, and names each one that is on.
   - Renames ImmichPeopleMerge to ImmichMerge. The Docker image is now `ptr727/immichmerge`, and the old image has been removed from Docker Hub.
   - Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names no longer work.
   - Keeps your `settings.json` and the history in `state.db`. The first start updates the layout of `state.db` by itself.

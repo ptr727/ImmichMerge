@@ -478,6 +478,8 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
 
 **Filters** narrows the photos by source and by face count, and the status filter stands in the review row.
 **Both detectors judged it** keeps only the pending cards that compare the two detectors.
+The page's address holds the filters and the status, so a reload keeps them, and a link can open them.
+Each filter that is on is named by the count, and a press on its name clears it.
 A sideways photo often has no detected faces, so the face count filter helps find them.
 Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, and Restore brings it back.
 
@@ -1137,6 +1139,7 @@ Do these steps in order.
 1. Start the rotation scan on the Orientation tab.
 2. Run the CLIP scan once when the rotation scan pauses or ends, and do it before you answer.
 3. Turn on **Both detectors judged it** under **Filters**, and answer every card it shows.
+   Adding `#/orientation?compared=true` to the tool's address turns it on too.
    `compared=true` on `GET /api/orientation/suspects` lists the same cards.
    Then start the rotation scan again for more, and repeat from step 2.
    Its unanswered proposals count toward its limit of 300 waiting, compared or not.
