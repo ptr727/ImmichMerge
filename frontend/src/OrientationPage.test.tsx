@@ -2241,6 +2241,26 @@ describe("one photo at a time", () => {
 
     const endRun = () => fireEvent.click(screen.getByRole("button", { name: "end run" }));
 
+    it("says no removal after an apply spends a turn whose removal had failed", async () => {
+      const server = await start(1);
+      key("2");
+      key("Enter");
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      key("b");
+      const real = globalThis.fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+        url.endsWith("/turns/remove") ? Promise.resolve({ ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Remove answer" }));
+      await screen.findByTestId("turns-failed");
+      server.queue = server.queue.filter((item) => item.asset_id !== id(1));
+      server.turns.held.length = 0;
+      endRun();
+      await waitFor(() => expect(screen.getByTestId("ran-status")).toBeTruthy());
+      await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"));
+      expect(screen.queryByText(/Its answer is removed/)).toBeNull();
+    });
+
     it("keeps the photo on screen, fixed and taking no answer, until the user moves on", async () => {
       const server = await start(2);
       key("2");

@@ -257,6 +257,8 @@ export function useOrientationSession(): OrientationSession {
   const setNote = useCallback((text: string | null, accepted?: AcceptedNote) => setSaid(text === null ? null : { text, accepted }), []);
   const claimed = said?.accepted === undefined ? undefined : turns.review.get(said.accepted.id);
   const untrue = said?.accepted !== undefined && (said.accepted.turn === null ? claimed?.accepted === true : !(claimed?.accepted === true && claimed.turn === said.accepted.turn));
+  // A removal that failed leaves no note to come back once the turn leaves for another reason.
+  if (untrue && said?.accepted?.turn === null) setSaid(null);
   const note = said === null || untrue ? null : said.text;
   return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, followAddress, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
 }
