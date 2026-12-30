@@ -1273,6 +1273,16 @@ describe("two saves of one pair, answered in any order", () => {
     if (warning() === "changed") expect(exported, row).toBe(false);
   });
 
+  it("says beside a newer failure that the older answer may have been stored", async () => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await wait(15_500);
+    fireEvent.click(button("different"));
+    await requests[1].refuse();
+    expect(cardText(1)).toBe("Saving the answer failed: the disk is full. An earlier answer may have been stored.");
+    expect(screen.getByTestId("unsaved").textContent).toContain("An earlier answer may have been stored.");
+  });
+
   it("shows a late stored answer beside the newer save that failed", async () => {
     const { server, requests } = await model();
     fireEvent.click(button("same"));
@@ -1284,6 +1294,7 @@ describe("two saves of one pair, answered in any order", () => {
     expect(cardText(1)).toContain("Answer: Same");
     expect(cardText(1)).toContain("Saving the answer failed: the disk is full");
     expect(button("same").getAttribute("aria-pressed")).toBe("true");
+    expect(cardText(1)).not.toContain("may have been stored");
     expect(server.stored).toEqual({ answer: "same", revised: false });
     expect(requests).toHaveLength(2);
   });

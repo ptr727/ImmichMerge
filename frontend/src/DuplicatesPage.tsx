@@ -468,7 +468,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     setLoaded([]);
   }
   const held = failures.get(key);
-  const saveError = held !== undefined && !held.dismissed ? held.text : null;
+  const saveFailure = held !== undefined && !held.dismissed ? held : null;
   useEffect(() => {
     if (finished > 0) refresh();
   }, [finished, refresh]);
@@ -788,6 +788,8 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
   // Whether an answer given up on, and not yet replied to, differs from the one shown.
   const unsettled = (cardKey: string, choice: DuplicateChoice | undefined) => choice !== undefined && (unconfirmed.get(cardKey)?.some((other) => other !== choice) ?? false);
+  // A later save's failure says nothing of an older one, which the server may still have stored.
+  const told = (cardKey: string, failure: Unsaved) => (unconfirmed.has(cardKey) && failure.text !== NOT_KNOWN ? `${failure.text}. An earlier answer may have been stored.` : failure.text);
   const note = entry === null ? null : unsettled(key, entry.result?.answer) ? NOT_SETTLED : doubtful.has(key) && !entry.revised ? MAYBE_REVISED : revisitNote(entry, withheld.has(key));
   const advice = entry?.result == null || entry.result.answer === "skip" ? "Skip the pair." : "Press the same answer again to move on.";
   const nextTitle = saving
@@ -825,7 +827,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       {untold.map(([failedKey, failure]) => (
         <li key={failedKey} className="flex flex-wrap items-center gap-2">
           <span role="alert" className="text-bad-fg">
-            Photos {shortId(failure.pair.first)} and {shortId(failure.pair.second)}: {failure.text}
+            Photos {shortId(failure.pair.first)} and {shortId(failure.pair.second)}: {told(failedKey, failure)}
           </span>
           {!failure.gone && (
             <button
@@ -876,8 +878,8 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const gridLine =
     notice !== undefined ? (
       <div className="flex min-w-0 items-center gap-2" data-testid="unsaved">
-        <span role="alert" className="line-clamp-3 min-w-0 text-xs leading-4 text-bad-fg sm:line-clamp-2 sm:text-sm" title={`Photos ${shortId(notice[1].pair.first)} and ${shortId(notice[1].pair.second)}: ${notice[1].text}`}>
-          {untold.length > 1 && `${namedAt + 1} of ${untold.length} not saved. `}Photos {shortId(notice[1].pair.first)} and {shortId(notice[1].pair.second)}: {notice[1].text}
+        <span role="alert" className="line-clamp-3 min-w-0 text-xs leading-4 text-bad-fg sm:line-clamp-2 sm:text-sm" title={`Photos ${shortId(notice[1].pair.first)} and ${shortId(notice[1].pair.second)}: ${told(...notice)}`}>
+          {untold.length > 1 && `${namedAt + 1} of ${untold.length} not saved. `}Photos {shortId(notice[1].pair.first)} and {shortId(notice[1].pair.second)}: {told(...notice)}
         </span>
         <button type="button" className={`${buttonClass} shrink-0`} title="Go to this pair, and from it to the next one not saved" onClick={showNext}>
           Show that pair
@@ -1016,7 +1018,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
                       tabStop={cardKey === tabKey}
                       entry={entries.get(cardKey) ?? null}
                       pending={pending.find((press) => pairKey(press.pair) === cardKey)?.choice ?? null}
-                      failure={failure?.text ?? null}
+                      failure={failure === undefined ? null : told(cardKey, failure)}
                       gone={failure?.gone ?? false}
                       notice={notices.get(cardKey) ?? null}
                       doubtful={doubtful.has(cardKey)}
@@ -1089,9 +1091,9 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
             {note !== null && <p data-testid="revisit-note">{note}</p>}
             {unsaved}
             {pending.some((press) => !press.advance) && <p data-testid="grid-saving">Other answers are still being saved, so no press is taken here until they are.</p>}
-            {saveError !== null && (
+            {saveFailure !== null && (
               <p role="alert" className="text-bad-fg" data-testid="answer-error">
-                {saveError}
+                {told(key, saveFailure)}
               </p>
             )}
             <div className="flex flex-wrap items-center gap-2">
