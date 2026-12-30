@@ -485,6 +485,7 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, an
 
 The **Layout** switch shows the suspects as a **Grid** of cards, or **One at a time**, and the browser keeps the choice.
 The grid is for the easy cards, where many fit on a screen.
+**Card size** sets small, medium, or large cards, and the browser keeps the choice.
 One at a time shows one photo large, in its four turns, with its answers under it.
 
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
