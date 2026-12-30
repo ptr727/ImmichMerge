@@ -56,6 +56,7 @@ class FakeEngine:
         self.version = version
         self.calls = 0
         self.outcome: Any = "same"
+        self.measures: dict[str, float] = {"inliers": 0.0, "tiles": 0.0}
         self.release = threading.Event()
         self.release.set()
         self.reached = threading.Event()
@@ -65,7 +66,7 @@ class FakeEngine:
         self.calls += 1
         self.reached.set()
         assert self.release.wait(10)
-        return Verdict(self.outcome, 0.5, None, {"inliers": 0.0, "tiles": 0.0})
+        return Verdict(self.outcome, 0.5, None, dict(self.measures))
 
 
 PREVIEW = png(textured_scene(1, 64, 48))
@@ -141,10 +142,10 @@ def test_a_short_band_gives_its_share_to_the_others(available: list[int], total:
     assert duplicates.spread(available, total) == taken
 
 
-def test_each_band_is_filled_evenly_whatever_the_counts_are() -> None:
-    scored = {key(2 * n, 2 * n + 1): score for n, score in enumerate([0.86] * 30 + [0.91, 0.94] + [0.99] * 30)}
-    chosen = duplicates.band_pairs(scored, 12, 0)
-    assert sorted(scored[pair] for pair in chosen) == [0.86] * 5 + [0.91, 0.94] + [0.99] * 5
+def test_each_lower_band_gives_at_most_its_share() -> None:
+    scored = {key(2 * n, 2 * n + 1): score for n, score in enumerate([0.86] * 80 + [0.91, 0.94] + [0.99] * 300)}
+    chosen = duplicates.band_pairs(scored, 200, 0)
+    assert sorted(scored[pair] for pair in chosen) == [0.86] * 50 + [0.91, 0.94] + [0.99] * 148
 
 
 def test_a_group_gives_at_most_its_cap_of_unknown_pairs() -> None:
@@ -210,18 +211,188 @@ def test_the_next_search_takes_the_next_seed_and_proposes_no_pair_twice(tmp_path
     assert library.reads.seeds == [0, 1, 2]
 
 
-def test_a_search_judges_no_more_than_its_cap_and_half_from_groups(tmp_path: Path) -> None:
-    vectors = random_vectors(700)
-    groups = {asset: f"group {n // 2}" for n, asset in enumerate(vectors)}
-    base = random_vectors(800)
-    for n in range(1, 801, 2):
-        vectors[asset_id(1000 + n)] = base[asset_id(n)]
-        vectors[asset_id(1001 + n)] = base[asset_id(n)] + 0.01
+def measured(**changed: float) -> dict[str, float]:
+    """The alignment measures of two copies of one size with nothing changed between them."""
+    return {"inliers": 100.0, "tiles": 10.0, "cover": 1.0, "area": 1.0, "lab": 0.0, "turn": 0.0} | changed
+
+
+UNALIGNED = {"inliers": 0.0, "tiles": 0.0}
+EDITED = [measured(lab=1.0), measured(lab=9.0), measured(cover=0.5), measured(turn=90.0)]
+"""The measures of a resized, a graded, a cropped, and a rotated copy."""
+
+
+def verdicts(outcomes: Sequence[str], measures: Mapping[str, float]) -> dict[str, Any]:
+    return {
+        name: {"outcome": outcome, "measures": dict(measures)}
+        for name, outcome in zip(("alignment", "signature"), outcomes, strict=True)
+    }
+
+
+def shrink_budgets(monkeypatch: pytest.MonkeyPatch, compare: int, queue: int) -> None:
+    monkeypatch.setattr(duplicates, "COMPARE_PAIRS", compare)
+    monkeypatch.setattr(duplicates, "GROUP_PAIRS", compare // 2)
+    monkeypatch.setattr(duplicates, "RUN_PAIRS", queue)
+
+
+def grouped_and_neighbors(grouped: int, neighbors: int) -> tuple[dict[str, NDArray[np.float32]], dict[str, str]]:
+    """Pairs in duplicate groups that are no CLIP neighbors, then pairs of CLIP neighbors that are in no group."""
+    vectors = twins([0.5] * grouped + [0.97] * neighbors)
+    groups = {asset_id(n): f"group {(n - 1) // 2}" for n in range(1, 2 * grouped + 1)}
+    return vectors, groups
+
+
+def test_a_search_compares_no_more_than_its_cap_and_half_from_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shrink_budgets(monkeypatch, compare=12, queue=100)
+    vectors, groups = grouped_and_neighbors(10, 10)
     library = Library(tmp_path, vectors, groups)
-    assert library.run()["total"] == duplicates.RUN_PAIRS
+    document = library.run()
+    assert (document["done"], document["total"], document["queued"]) == (12, 12, 12)
     sources = [pair.source for pair in library.pairs()]
-    assert sources.count("immich") == duplicates.GROUP_PAIRS
-    assert sources.count("clip") == duplicates.RUN_PAIRS - duplicates.GROUP_PAIRS
+    assert (sources.count("immich"), sources.count("clip")) == (6, 6)
+
+
+def test_a_search_ends_once_it_has_queued_its_cap_with_both_sources_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shrink_budgets(monkeypatch, compare=100, queue=4)
+    vectors, groups = grouped_and_neighbors(8, 8)
+    engine = FakeEngine()
+    library = Library(tmp_path, vectors, groups, engines=[engine])
+    document = library.run()
+    assert [document[name] for name in ("state", "done", "total", "queued")] == ["finished", 4, 16, 4]
+    assert engine.calls == 4
+    sources = [pair.source for pair in library.pairs()]
+    assert (sources.count("immich"), sources.count("clip")) == (2, 2)
+
+
+def test_the_sources_are_compared_in_turn_and_the_longer_ends_the_list() -> None:
+    def candidates(*numbers: int) -> list[duplicates.Candidate]:
+        return [duplicates.Candidate(key(n, n + 1), "clip", 0.9, (1, 1), (1, 1)) for n in numbers]
+
+    mixed = duplicates.alternated(candidates(1, 3, 5), candidates(11))
+    assert mixed == candidates(1, 11, 3, 5)
+    assert duplicates.alternated([], candidates(11, 13)) == candidates(11, 13)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "measures", "kind"),
+    [
+        ("same", measured(), duplicates.CAPPED_IDENTICAL),
+        ("different", measured(), duplicates.CAPPED_DIFFERENT),
+        ("different", measured(cover=0.5), duplicates.CAPPED_DIFFERENT),
+        ("different", UNALIGNED, duplicates.CAPPED_UNALIGNED),
+    ],
+)
+def test_each_cap_holds_back_its_kind_past_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str, measures: dict[str, float], kind: str
+) -> None:
+    monkeypatch.setattr(duplicates, "QUEUE_CAPS", {**duplicates.QUEUE_CAPS, kind: 2})
+    engine = FakeEngine()
+    engine.outcome, engine.measures = outcome, measures
+    library = Library(tmp_path, twins([0.97] * 5), engines=[engine])
+    document = library.run()
+    assert [document[name] for name in ("state", "done", "total", "queued", "waiting")] == ["finished", 5, 5, 2, 2]
+    again = library.run()
+    assert (again["total"], again["queued"]) == (3, 2)
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "measures"),
+    [
+        (("unsure", "unsure"), measured()),
+        (("same", "unsure"), measured()),
+        (("different", "unsure"), UNALIGNED),
+        (("same", "different"), measured()),
+        (("different", "same"), UNALIGNED),
+        (("same", "same"), UNALIGNED),
+        *[(("same", "same"), edited) for edited in EDITED],
+    ],
+)
+def test_no_cap_holds_a_pair_that_may_be_an_edited_copy(outcomes: tuple[str, str], measures: dict[str, float]) -> None:
+    assert duplicates.capped_kind(verdicts(outcomes, measures), (64, 48), (64, 48)) is None
+
+
+def test_two_copies_of_different_recorded_sizes_are_not_capped_as_identical() -> None:
+    assert duplicates.capped_kind(verdicts(("same", "same"), measured()), (64, 48), (32, 24)) is None
+
+
+def test_the_capped_kinds_cannot_fill_the_queue_alone() -> None:
+    assert sum(duplicates.QUEUE_CAPS.values()) < duplicates.RUN_PAIRS
+
+
+def test_a_search_takes_few_likely_identical_group_pairs_and_leaves_the_rest_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 2)
+    vectors = twins([1.0] * 5 + [0.998, 1.0])
+    groups = {asset_id(n): f"group {(n - 1) // 2}" for n in range(1, 15)}
+    library = Library(tmp_path, vectors, groups)
+    library.stub.assets[asset_id(14)].size = (32, 24)
+    assert library.run()["total"] == 4
+    found = {(pair.first, pair.second): pair.source for pair in library.pairs()}
+    assert set(found.values()) == {"immich"}
+    assert {key(11, 12), key(13, 14)} <= set(found)
+
+
+def test_likely_identical_neighbors_are_limited_with_no_duplicate_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 2)
+    library = Library(tmp_path, twins([1.0] * 6 + [1.0, 0.998]))
+    library.stub.assets[asset_id(14)].size = (32, 24)
+    assert library.run()["total"] == 4
+    found = {(pair.first, pair.second) for pair in library.pairs()}
+    assert {key(13, 14), key(15, 16)} <= found
+
+
+@pytest.mark.parametrize("identical_groups", [1, 2])
+def test_the_likely_identical_limit_holds_across_both_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identical_groups: int
+) -> None:
+    """A group of three copies has a third pair that only the neighbors give."""
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 2 * identical_groups)
+    vectors = {asset_id(3 * group + n + 1): unit((group, 1.0)) for group in range(3) for n in range(3)}
+    groups = {asset_id(n): f"group {(n - 1) // 3}" for n in range(1, 10)}
+    library = Library(tmp_path, vectors, groups)
+    assert library.run()["total"] == 2 * identical_groups
+
+
+def test_group_pairs_left_unread_stay_within_the_likely_identical_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 3)
+    shrink_budgets(monkeypatch, compare=8, queue=100)
+    monkeypatch.setattr(duplicates, "GROUP_PAIRS", 2)
+    groups = {asset_id(n): f"group {(n - 1) // 2}" for n in range(1, 13)}
+    library = Library(tmp_path, twins([1.0] * 6), groups)
+    assert library.run()["total"] == 3
+    sources = [pair.source for pair in library.pairs()]
+    assert (sources.count("immich"), sources.count("clip")) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    ("available", "total", "taken"),
+    [
+        ([500, 500, 500, 5000], 1000, [50, 50, 50, 850]),
+        ([10, 500, 500, 5000], 1000, [10, 50, 50, 890]),
+        ([500, 500, 500, 100], 1000, [300, 300, 300, 100]),
+        ([20, 500, 500, 100], 1000, [20, 440, 440, 100]),
+        ([10, 10, 10, 10], 1000, [10, 10, 10, 10]),
+        ([500, 500, 500, 500], 90, [30, 30, 30, 0]),
+    ],
+)
+def test_the_top_band_takes_what_the_lower_ones_leave(available: list[int], total: int, taken: list[int]) -> None:
+    assert duplicates.band_counts(available, total) == taken
+
+
+def test_the_chosen_neighbors_are_mixed_across_the_bands() -> None:
+    low = {key(2 * n, 2 * n + 1): 0.86 for n in range(1, 2001)}
+    high = {key(2 * n, 2 * n + 1): 0.99 for n in range(2001, 2051)}
+    chosen = duplicates.band_pairs(low | high, 100, 0)
+    assert chosen == duplicates.band_pairs(low | high, 100, 0)
+    assert 10 < sum(pair in high for pair in chosen[:50]) < 40
 
 
 def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
@@ -237,7 +408,8 @@ def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
     engine.release.set()
     library.search.join(10)
     document = library.search.document()
-    assert (document["state"], document["done"], document["waiting"]) == ("stopped", 1, 1)
+    assert (document["state"], document["done"], document["total"]) == ("stopped", 1, 3)
+    assert (document["queued"], document["waiting"]) == (1, 1)
     with pytest.raises(SuspectError):
         library.search.stop()
 
@@ -264,14 +436,51 @@ def test_ten_failed_pairs_in_a_row_end_the_search(tmp_path: Path) -> None:
     assert document["state"] == "failed"
     assert "in a row" in document["error"]
     assert document["skipped"] == {"immich refused the preview": 10}
+    assert document["done"] == 10
 
 
 def test_a_failed_pair_is_counted_and_the_search_goes_on(tmp_path: Path) -> None:
     library = Library(tmp_path, twins([0.9, 0.95]))
     library.images.previews[asset_id(1)] = b"not a picture"
     document = library.run()
-    assert (document["state"], document["done"], document["waiting"]) == ("finished", 2, 1)
+    assert (document["state"], document["done"], document["queued"]) == ("finished", 2, 1)
+    assert document["waiting"] == 1
     assert document["skipped"] == {"undecodable preview": 1}
+
+
+class ReadingGuard:
+    """A guard that reads the document after each release, so no state between two updates goes unread."""
+
+    def __init__(self, search: Duplicates) -> None:
+        self.search = search
+        self.lock = threading.Lock()
+        self.reading = False
+        self.counts: list[tuple[int, int]] = []
+
+    def __enter__(self) -> None:
+        self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+        if not self.reading:
+            self.reading = True
+            document = self.search.document()
+            self.counts.append((document["done"], sum(document["skipped"].values())))
+            self.reading = False
+
+
+@pytest.mark.parametrize("failing", [(1, 5), tuple(range(1, 24, 2))])
+def test_no_document_counts_more_failed_pairs_than_done_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: tuple[int, ...]
+) -> None:
+    library = Library(tmp_path, twins([0.9] * 12))
+    library.images.failures = {asset_id(n): ImmichError("gone", 404) for n in failing}
+    guard = ReadingGuard(library.search)
+    monkeypatch.setattr(library.search, "_guard", guard)
+    document = library.run()
+    assert any(failed for _, failed in guard.counts)
+    assert all(done >= failed for done, failed in guard.counts)
+    assert document["done"] == (10 if len(failing) > 10 else 12)
 
 
 def test_immich_that_cannot_be_reached_ends_the_search(tmp_path: Path) -> None:
@@ -345,7 +554,7 @@ def test_a_pairs_place_in_its_round_does_not_tell_its_stratum() -> None:
 
 @pytest.mark.parametrize("seed", range(4))
 def test_the_search_that_chose_the_pairs_leaves_no_pattern_in_the_queue(seed: int) -> None:
-    low = {key(n, n + 50_000): 0.86 for n in range(8000)}
+    low = {key(n, n + 50_000): (0.86, 0.91, 0.94)[n % 3] for n in range(8000)}
     high = {key(n, n + 50_000): 0.97 for n in range(10_000, 10_150)}
     chosen = duplicates.band_pairs(low | high, 300, seed)
 

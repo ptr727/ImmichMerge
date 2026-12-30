@@ -822,6 +822,7 @@ export interface DuplicatesDocument {
   state: "idle" | "running" | "finished" | "stopped" | "failed";
   done: number;
   total: number;
+  queued: number;
   skipped: Record<string, number>;
   error: string | null;
   same: number;

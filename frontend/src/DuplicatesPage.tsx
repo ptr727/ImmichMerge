@@ -442,7 +442,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     doc === null
       ? "Reading the duplicate search..."
       : running
-        ? "Finding pairs. The first one appears here as soon as it is compared."
+        ? "Finding pairs. The first one appears here as soon as it is queued."
         : doc.waiting > 0 || queueRead?.wanted !== wanted
           ? "Reading the pairs..."
           : answeredSome

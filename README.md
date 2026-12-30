@@ -611,13 +611,17 @@ They label pairs for `scripts/duplicate_bench.py`, which [OPERATIONS.md][operati
 
 Press Find pairs to start a search.
 It takes pairs from Immich's duplicate groups and from photos whose CLIP embeddings are close.
+A search compares up to 2000 new pairs and queues up to 300 of them, and ends at whichever comes first.
+It queues only some of the pairs that every engine plainly agrees on, so more of the queue is worth looking at.
+So a search can leave out an edited copy that both its methods take for two different photos.
 It needs the database, with the `smart_search` grant from step 1, and it needs no admin key or machine-learning service.
-The search runs in the background, and each pair can be answered as soon as it is compared.
+The search runs in the background, and each pair can be answered as soon as it is queued.
+A full search can take about half an hour, and Stop keeps what it has found.
 
 The page shows the two photos side by side with their sizes.
 It does not show what the tool made of the pair until you have answered, so your answer is your own.
 Under the pair the page counts the pairs you have answered and those left, a skip being an answer.
-While a search runs, the total grows as pairs are found.
+While a search runs, the total grows as pairs are queued.
 [The Decision Record][decision-record] keeps each answer, a changed one beside the earlier one.
 
 | Key | Action |

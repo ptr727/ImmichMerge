@@ -96,7 +96,7 @@ export function dropped(memory: DuplicatesMemory, key: string): DuplicatesMemory
   };
 }
 
-export const foundNothingNew = (doc: DuplicatesDocument): boolean => doc.state === "finished" && doc.done === Object.values(doc.skipped).reduce((sum, count) => sum + count, 0);
+export const foundNothingNew = (doc: DuplicatesDocument): boolean => doc.state === "finished" && doc.queued === 0;
 
 export const toggleZoom = (view: View): View => (view.scale > 1 ? FIT : clampView({ ...view, scale: KEY_SCALE }));
 
@@ -105,9 +105,12 @@ export const panStep = (view: View, across: number, down: number): View =>
 
 export function searchPhase(doc: DuplicatesDocument): string {
   if (doc.state === "idle") return "";
-  const compared = doc.total > 0 ? `${doc.done} of ${doc.total} pairs compared` : "";
+  const queued = `${doc.queued} queued`;
+  const done = doc.done - Object.values(doc.skipped).reduce((sum, count) => sum + count, 0);
+  const compared = doc.total > 0 ? `${done} of ${doc.total} pairs compared, ${queued}` : "";
   if (doc.state === "running") return compared === "" ? "Choosing pairs" : compared;
-  const ended = { finished: "Finished", stopped: "Stopped", failed: "Failed" }[doc.state];
+  if (doc.state === "finished") return doc.total > 0 ? `Finished, ${done} pairs compared, ${queued}` : "Finished";
+  const ended = doc.state === "stopped" ? "Stopped" : "Failed";
   return compared === "" ? ended : `${ended}, ${compared}`;
 }
 

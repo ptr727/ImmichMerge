@@ -24,7 +24,7 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
   const queue = Array.from({ length: pairs }, (_, index) => pair(index + 1));
   const server: Server = {
     queue,
-    doc: { run: "r1", state: "finished", done: pairs, total: pairs, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs, ...patch },
+    doc: { run: "r1", state: "finished", done: pairs, total: pairs, queued: pairs, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs, ...patch },
     posts: [],
     refusal: null,
     unknown: new Set(),
@@ -614,6 +614,7 @@ describe("Duplicates page", () => {
   it.each([
     { done: 0, total: 0, skipped: {} as Record<string, number> },
     { done: 2, total: 2, skipped: { "undecodable preview": 2 } as Record<string, number> },
+    { done: 5, total: 5, skipped: {} as Record<string, number> },
   ])("says a search that ended with nothing new found no new pair: $done of $total", async (ended) => {
     serve(0, { ...ended, same: 1 });
     render(<DuplicatesPage externalUrl={null} />);
@@ -635,7 +636,7 @@ describe("Duplicates page", () => {
     render(<DuplicatesPage externalUrl={null} />);
     await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("Press Find pairs"));
     fireEvent.click(screen.getByRole("button", { name: "Find pairs" }));
-    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("The first one appears here"));
+    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("The first one appears here as soon as it is queued."));
     expect(server.posts.map((post) => post.path)).toEqual(["/api/duplicates/find"]);
     expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(false);
   });

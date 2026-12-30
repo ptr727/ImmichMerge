@@ -4738,7 +4738,7 @@ It takes no run slot, so merges and the other scans go on beside it.
 
 ### Candidates
 
-A search proposes at most 600 new pairs from two sources.
+A search compares at most 2000 new pairs from two sources, and queues at most 300 of them (The Run below).
 
 - **Immich's duplicate groups** give up to half.
   One group gives at most 6 pairs, so a large group cannot fill the search.
@@ -4746,8 +4746,18 @@ A search proposes at most 600 new pairs from two sources.
   A seeded sample of up to 10,000 assets are the queries.
   The stored vectors are streamed in chunks, and each query keeps its 3 nearest other assets at a cosine of 0.85 or more.
   Neither an all-pairs matrix nor the whole library's vectors are held.
-  The pairs are spread evenly over the cosine bands 0.85 to 0.90, 0.90 to 0.93, 0.93 to 0.96, and 0.96 to 1.0.
-  A band with too few pairs gives its share to the others.
+  The cosine bands 0.85 to 0.90, 0.90 to 0.93, and 0.93 to 0.96 give at most 50 pairs each.
+  The band from 0.96 to 1.0 gives the rest.
+  Where that band has too few pairs, its share is spread evenly over the others.
+  The chosen pairs are shuffled across the bands.
+
+Edited copies are expected mostly in duplicate groups and among the closest neighbors.
+So likely identical pairs and the lower bands are held to a few, and most of the comparisons go elsewhere.
+
+A pair of equal recorded sizes and a cosine of 0.999 or more is likely an identical one.
+A search takes at most 30 of those from the two sources together, the groups' first.
+The CLIP neighbors give what the groups left of the 30, chosen by the seed.
+For that, sizes are read for every neighbor pair at that cosine before the bands are filled.
 
 Both assets of a pair are ones the CLIP detector's reads admit.
 Each is the key owner's image on the timeline, with a stored vector and no Immich edit.
@@ -4875,7 +4885,30 @@ A search first drops every pair judged by another engine version, and the queue 
 ### The Run
 
 A search runs in the background, one at a time, with a stop that lands between requests and a shutdown that joins it.
-For each pair it fetches both edited previews, runs every engine, and stores the pair, which can be answered at once.
+It compares a group pair and a CLIP pair in turn, so a search that ends early has compared both sources.
+For each pair it fetches both edited previews and runs every engine.
+A queued pair is stored at once, so it can be answered while the search goes on.
+It ends when every chosen pair is compared or failed, or once it has queued 300.
+
+A search queues only so many of the pairs that every engine agrees on.
+The category is the one a pair answered `same` would take (Category above).
+
+| Every engine answers | Category | Queued in one search, at most |
+| --- | --- | --- |
+| `same` | `identical` | 30 |
+| `different` | Any but `unaligned` | 70 |
+| `different` | `unaligned` | 30 |
+
+Every other compared pair is queued.
+The caps add up to less than 300, so these kinds cannot fill the queue alone.
+A pair past its cap is not stored, so a later search can compare it again.
+**Known limit:** the engines can reject an edited copy, so the two `different` caps can drop one.
+
+The document's `total` counts the pairs chosen to compare.
+`done` counts the pairs finished with, failed ones included, and the page shows it less the failed ones.
+A pair that a stop or a failed run cuts short is not among them.
+`queued` counts the pairs this search added to the queue.
+So a search that ends at 300 queued is `finished` with `done` under `total`.
 A pair whose preview is refused or cannot be decoded is counted by reason, and 10 in a row end the search.
 A failure of Immich with no HTTP status ends it at once.
 A missing setting, database, table, or grant is the run's error.
@@ -4953,7 +4986,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/duplicates` | `{run, state, done, total, skipped, error, same, different, skip, revised, exportable, waiting}`. `state` is `idle`, `running`, `finished`, `stopped`, or `failed`, `skipped` counts failed pairs by reason, and `exportable` counts the answers the export would hold |
+| `GET /api/duplicates` | `{run, state, done, total, queued, skipped, error, same, different, skip, revised, exportable, waiting}`. `state` is `idle`, `running`, `finished`, `stopped`, or `failed`. `done`, `total`, and `queued` are as under The Run. `skipped` counts failed pairs by reason, and `exportable` counts the answers the export would hold |
 | `POST /api/duplicates/find` | `{}` starts a search and answers 202 with that document. 409 while one runs |
 | `POST /api/duplicates/stop` | `{}` asks the search to stop and answers the document. 409 where none runs |
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
