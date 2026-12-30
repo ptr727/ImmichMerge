@@ -43,7 +43,7 @@ A release is published weekly on Monday, or on demand.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
 - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
 - Adds a second detector of sideways photos to the Orientation tab, on trial. It needs no admin key, smart search, or machine learning.
-- Adds a view that ranks one person's faces by how unlike the rest each is. It moves the wrong ones to another person or to unassigned, with undo.
+- Adds a view that ranks one person's faces by how unlike the rest each is. You can move the wrong ones to another person or to unassigned, with undo.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
 - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
