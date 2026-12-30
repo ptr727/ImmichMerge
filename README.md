@@ -499,7 +499,7 @@ An answer waits for the photo to load, and one that fails to load is passed with
 A photo you dismissed is still reached with Previous, and Enter restores it.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
-Once a later try saves it, Right goes to the first photo still unanswered.
+A later try that saves it stays on screen instead of going on, and Right then goes to the first photo still unanswered.
 Where the photo was dismissed already with another answer, the page says which, and Enter or D restores it first.
 When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
 A photo you saw is offered again when its accepted turn is dropped.
