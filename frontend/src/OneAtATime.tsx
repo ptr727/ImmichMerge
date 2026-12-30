@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ARROWS, Arrow, Kbd, Progress, answerButton, refuseRepeat } from "./answerParts";
 import { fullAssetUrl, immichLink, suspectImageUrl } from "./api";
 import { panStep, toggleZoom } from "./duplicates";
@@ -41,6 +41,7 @@ import {
   canStepBack,
   clearError,
   closeReopen,
+  noteRepicked,
   currentSeen,
   failureNow,
   fromTurned,
@@ -85,12 +86,14 @@ interface TileProps {
   busy: boolean;
   other: string | undefined;
   onPick: (event: ReactMouseEvent) => void;
+  // A drag ended on the picture, which is no click on it.
+  onDrag: () => void;
   onLoaded: () => void;
   onFailed: () => void;
   failed: boolean;
 }
 
-function Tile({ suspect, angle, natural, view, onView, onNatural, picked, named, turnable, waiting, busy, other, onPick, onLoaded, onFailed, failed }: TileProps) {
+function Tile({ suspect, angle, natural, view, onView, onNatural, picked, named, turnable, waiting, busy, other, onPick, onDrag, onLoaded, onFailed, failed }: TileProps) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const pressed = useRef<Point | null>(null);
   const box = useSize(frame);
@@ -130,10 +133,10 @@ function Tile({ suspect, angle, natural, view, onView, onNatural, picked, named,
       onClick={(event) => {
         const from = pressed.current;
         pressed.current = null;
-        if (from !== null && Math.hypot(event.clientX - from.x, event.clientY - from.y) > DRAG_SLACK) return;
-        onPick(event);
+        if (from !== null && Math.hypot(event.clientX - from.x, event.clientY - from.y) > DRAG_SLACK) onDrag();
+        else onPick(event);
       }}
-      className={`relative min-h-0 min-w-0 touch-none overflow-hidden rounded bg-raised outline-none ${view.scale > 1 ? "cursor-grab" : ""}`}
+      className={`relative min-h-0 min-w-0 touch-none select-none overflow-hidden rounded bg-raised outline-none ${view.scale > 1 ? "cursor-grab" : ""}`}
     >
       <ZoomPicture
         src={suspectImageUrl(suspect)}
@@ -208,11 +211,18 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
   runBlock: string | null;
   externalUrl: string | null;
   note: string | null;
+  // The filters that are on, which stand beside the progress count.
+  chips: ReactNode;
+  narrow: boolean;
   // Each says whether it answered the photo, which is when the view goes on.
   onPick: (suspect: Suspect, angle: 0 | Turn) => void;
   onAccept: (suspect: Suspect) => boolean;
   onDismiss: (suspect: Suspect) => boolean;
   onCannotTell: (suspect: Suspect) => boolean;
+  // Replaces a dismissed photo's answer.
+  onCorrect: (suspect: Suspect, next: 0 | Turn | "unclear") => boolean;
+  // Says why where the photo takes no answer yet.
+  refusedWhileBusy: (suspect: Suspect) => boolean;
   // Takes every accepted turn out of the queue, and opens their apply confirmation.
   onClearAccepted: () => void;
   onApplyAccepted: () => void;
@@ -221,7 +231,7 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
 const SAVED_WAIT = "The answer was only just saved, so it waits a moment";
 
 export default function OneAtATime(props: OneAtATimeProps) {
-  const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runBlock, externalUrl, note } = props;
+  const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runBlock, externalUrl, note, chips, narrow } = props;
   const { total, pages, readVersion, goodVersion, ensure } = listing;
   const mode: SeekMode = query.status === "pending" ? "open" : "any";
   const current = currentSeen(walk);
@@ -263,26 +273,46 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const entry = shownPick(id === null ? undefined : review.get(id));
   const ran = ranShown(walk) ? walk.ran : null;
   const busy = id !== null && busyIds.has(id);
+  // A dismissed photo takes a new answer. Its stored one is picture 1, "unclear", or unknown.
+  const correctable = suspect !== null && suspect.status === "dismissed" && ran === null;
+  const stored = suspect?.dismiss_answer === "upright" ? 0 : suspect?.dismiss_answer === "unclear" ? "unclear" : null;
+  const shownKey = suspect === null ? "" : `${suspect.asset_id}:${suspect.edits_fingerprint}`;
+  const fresh = (key: string): Held => ({ key, view: FIT, natural: null, loaded: false, failed: false });
+  const [held, setHeld] = useState<Held>(() => fresh(shownKey));
+  if (held.key !== shownKey) setHeld(fresh(shownKey));
+  const settle = (patch: Partial<Held>) => setHeld((previous) => (previous.key === shownKey ? { ...previous, ...patch } : previous));
+  // A new answer picked on an answered photo. It goes once an answer is sent, or the photo or its stored answer changes.
+  const answerKey = `${shownKey}:${stored}`;
+  const [repick, setRepick] = useState<{ key: string; angle: 0 | Turn } | null>(null);
+  if (repick !== null && (repick.key !== answerKey || busy)) setRepick(null);
+  const correction = correctable && !busy && repick?.key === answerKey ? repick.angle : undefined;
+  const differs = correction !== undefined && correction !== stored;
   // The turn the photo was answered with, where it was, and else the one picked or proposed.
   // A pending photo is busy only while its dismissal is on its way.
   const given: 0 | Turn | null =
-    ran !== null ? (ran.edits === suspect?.edits_fingerprint ? ran.turn : 0) : suspect !== null && (suspect.status !== "pending" || busy) ? 0 : entry !== undefined ? shownAngle(entry) : null;
+    ran !== null
+      ? ran.edits === suspect?.edits_fingerprint
+        ? ran.turn
+        : 0
+      : correction !== undefined
+        ? correction
+        : suspect !== null && (suspect.status !== "pending" || busy)
+          ? 0
+          : entry !== undefined
+            ? shownAngle(entry)
+            : null;
   const shownAlone: 0 | Turn = given ?? suspect?.proposed_turn ?? 0;
 
   const [alone, setAlone] = useState(false);
   // Whether the pointer or the focus is on the button that names picture 1.
   const [over, setOver] = useState(false);
   const [onButton, setOnButton] = useState(false);
-  const lead: 0 | Turn = alone ? shownAlone : (entry?.turn ?? suspect?.proposed_turn ?? 0);
-  const shownKey = suspect === null ? "" : `${suspect.asset_id}:${suspect.edits_fingerprint}`;
-  const fresh = (key: string): Held => ({ key, view: FIT, natural: null, loaded: false, failed: false });
-  const [held, setHeld] = useState<Held>(() => fresh(shownKey));
-  if (held.key !== shownKey) setHeld(fresh(shownKey));
-  const settle = (patch: Partial<Held>) => setHeld((previous) => (previous.key === shownKey ? { ...previous, ...patch } : previous));
+  const lead: 0 | Turn = alone ? shownAlone : (correction ?? entry?.turn ?? suspect?.proposed_turn ?? 0);
   const loaded = held.key === shownKey && held.loaded;
   const failed = held.key === shownKey && held.failed;
   // An answer is ground truth, so none is taken on a photo nobody has seen. A restore judges nothing, so it does not wait.
-  const waiting = suspect === null || ran !== null || suspect.status !== "pending" || loaded ? null : failed ? "This picture could not be loaded, so it cannot be answered here" : "Wait for the picture to load";
+  const answerable = suspect !== null && (correctable || (suspect.status === "pending" && ran === null));
+  const waiting = !answerable || loaded ? null : failed ? "This picture could not be loaded, so it cannot be answered here" : "Wait for the picture to load";
   const view = held.key === shownKey ? held.view : FIT;
   const setView = (update: (previous: View) => View) => setHeld((previous) => (previous.key === shownKey ? { ...previous, view: update(previous.view) } : previous));
   const onNatural = (size: Size) =>
@@ -304,7 +334,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
 
   // When the reply to a photo answered again landed.
   // Its answer keys would restore it, so they wait a moment.
-  const savedAt = walk.again !== null && walk.again.id === id && suspect?.status === "dismissed" ? walk.again.saved : null;
+  const savedAt = walk.again !== null && walk.again.id === id && (suspect?.status === "dismissed" || entry?.accepted === true) ? walk.again.saved : null;
   const [settledAt, setSettledAt] = useState<number | null>(null);
   useEffect(() => {
     if (savedAt === null) return;
@@ -332,7 +362,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   };
   const keeps = entry === undefined || entry.turn === 0;
   // Upright says so of the unturned picture, so it is taken only while that one is on screen.
-  const unturnedHidden = alone && ran === null && suspect?.status === "pending" && shownAlone !== 0;
+  const unturnedHidden = alone && ran === null && (suspect?.status === "pending" || correctable) && shownAlone !== 0;
   // What an answer key says of an answered photo.
   const answered =
     ran !== null || suspect === null
@@ -342,22 +372,37 @@ export default function OneAtATime(props: OneAtATimeProps) {
         : suspect.status === "pending" && entry?.accepted === true
           ? "This photo's turn is already accepted. Its button takes it back."
           : null;
-  const turned = suspect === null || ran !== null || busy ? null : heldTurn(suspect, entry);
+  const turned = suspect === null || ran !== null || busy ? null : correction !== undefined && correction !== 0 ? { turn: correction, accepted: false } : heldTurn(suspect, entry);
   // A pick not yet accepted, which going on records. One whose save failed is passed as it is while its error shows, unless picked again.
   const stale = id !== null && walk.errors.has(id) && walk.errors.get(id)?.repicked !== true;
-  const unsent = suspect !== null && suspect.status === "pending" && ran === null && !busy && !failed && !stale && entry?.accepted !== true ? entry : undefined;
+  const picked = suspect !== null && suspect.status === "pending" && ran === null && !busy && entry?.accepted !== true ? entry?.turn : correction;
+  const unsent = failed || stale ? undefined : picked;
   // The photo Right was refused on, since the focus was outside the view.
   const [stranded, setStranded] = useState<string | null>(null);
   if (stranded !== null && !(stranded === shownKey && unsent !== undefined)) setStranded(null);
   if (hinted !== null && !(hinted === shownKey && (turned !== null || unturnedHidden || ran !== null || waiting !== null || settling))) setHinted(null);
-  const [told, setTold] = useState<string | null>(null);
-  if (told !== null && !(told === shownKey && answered !== null)) setTold(null);
+  const [told, setTold] = useState<{ key: string; text: string } | null>(null);
+  // What was said of a stored answer goes with that answer.
+  if (told !== null && !(told.key === answerKey && answered !== null)) setTold(null);
   const refused = () => {
     if (ran === null && waiting === null) return false;
     setHinted(shownKey);
     return true;
   };
-  const actions =
+  // D and X on an answer they equal drop a new pick, send nothing, and say so.
+  const alreadySo = (assetId: string, text: string) => {
+    if (settling) {
+      setHinted(shownKey);
+      return;
+    }
+    setRepick(null);
+    setWalk((previous) => clearError(previous, assetId));
+    setTold({ key: answerKey, text });
+  };
+  const correct = (next: 0 | Turn | "unclear") => {
+    if (suspect !== null) goOn(() => props.onCorrect(suspect, next), true);
+  };
+  const listedActions =
     suspect === null || ran !== null
       ? null
       : suspectActions(suspect, entry, accepted.length, busy, runBlock, {
@@ -367,25 +412,65 @@ export default function OneAtATime(props: OneAtATimeProps) {
           onUndo: props.onUndo,
           onUnpair: props.onUnpair,
         });
-  const pick = (angle: 0 | Turn) => {
-    if (suspect === null || refused()) return;
+  // With a pick on an answered photo, the main button and Enter go by it in place of Restore.
+  const actions =
+    listedActions === null || correction === undefined
+      ? listedActions
+      : {
+          ...listedActions,
+          primary: {
+            kind: "accept" as const,
+            label: correction === 0 ? "Keep as is" : `Turn ${correction}°`,
+            title: differs ? "Enter: replace the stored answer with this pick" : "Enter: keep the stored answer and go on",
+            disabled: false,
+            pressed: undefined,
+            run: () => accept(),
+          },
+        };
+  // Restore judges nothing, so it takes the main button and Enter before the picture has loaded.
+  const restoring = correctable && correction === undefined;
+  // Says whether the picture took the pick.
+  const pick = (angle: 0 | Turn): boolean => {
+    if (suspect === null || refused()) return false;
+    if (correctable && !busy) {
+      // Picking again after Enter is a new answer, which Enter then records.
+      setEntered(null);
+      setTold(null);
+      setRepick({ key: answerKey, angle });
+      setWalk((previous) => noteRepicked(previous, suspect.asset_id));
+      return true;
+    }
     const before = entry;
     if (before?.accepted === true && before.turn !== 0 && before.turn !== angle) {
       const { turn } = before;
       setWalk((previous) => noteDropped(previous, suspect.asset_id, turn));
     }
     props.onPick(suspect, angle);
+    return canTurn(suspect) && !busy;
+  };
+  // A pick equal to the stored answer records nothing, and goes on as an answer does.
+  const keep = () => {
+    if (settling) setHinted(shownKey);
+    else setWalk((previous) => advance(leave(previous), isOpen, mode));
   };
   const accept = () => {
-    if (suspect !== null && !refused()) goOn(() => props.onAccept(suspect), keeps);
+    if (suspect === null || (!restoring && refused())) return;
+    if (correction === undefined) goOn(() => props.onAccept(suspect), keeps);
+    else if (differs) correct(correction);
+    else keep();
   };
   const upright = () => {
     if (suspect === null || refused()) return;
     if (turned !== null || unturnedHidden) setHinted(shownKey);
-    else goOn(() => props.onDismiss(suspect), true);
+    else if (!correctable) goOn(() => props.onDismiss(suspect), true);
+    else if (stored === 0 && !props.refusedWhileBusy(suspect)) alreadySo(suspect.asset_id, "Already answered: 1 is upright.");
+    else correct(0);
   };
   const cannotTell = () => {
-    if (suspect !== null && !refused()) goOn(() => props.onCannotTell(suspect), true);
+    if (suspect === null || refused()) return;
+    if (!correctable) goOn(() => props.onCannotTell(suspect), true);
+    else if (stored === "unclear" && !props.refusedWhileBusy(suspect)) alreadySo(suspect.asset_id, "Already answered: Can't tell.");
+    else correct("unclear");
   };
 
   const earliest = !canStepBack(walk);
@@ -408,7 +493,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
     if (unsent !== undefined) {
       if (!record || suspect === null || refused()) return;
       setEntered(id);
-      goOn(() => props.onAccept(suspect), keeps);
+      accept();
       return;
     }
     if (nothingAhead) return;
@@ -416,6 +501,22 @@ export default function OneAtATime(props: OneAtATimeProps) {
   };
   const zoom = () => {
     if (suspect !== null) setView(toggleZoom);
+  };
+
+  // The first click of the latest burst on a picture. A second one on the same picture goes on, as Next photo does.
+  // A burst that began on another photo does nothing on this one, so a fast third click picks nothing there.
+  const burst = useRef<{ key: string; angle: 0 | Turn; picked: boolean } | null>(null);
+  const clickPicture = (angle: 0 | Turn, count: number) => {
+    if (count <= 1) {
+      burst.current = { key: shownKey, angle, picked: pick(angle) };
+      return;
+    }
+    const first = burst.current;
+    if (first?.key !== shownKey) return;
+    if (count === 2 && first.picked && first.angle === angle && view.scale === 1) {
+      burst.current = null;
+      forward(true);
+    } else pick(angle);
   };
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
@@ -456,9 +557,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
       // A key pressed in the panel, a menu, or any other control outside the view answers nothing.
       const away = target === document.body ? outside.current : !root.current?.contains(target);
       if (away && (angle !== null || event.key === "Enter" || letter === "d" || letter === "x")) return;
-      // An answer key never takes an answer back: D and X on a dismissed photo, and Enter pressed again before another photo.
-      const again = event.key === "Enter" ? entered === id : (letter === "d" || letter === "x") && suspect.status === "dismissed";
-      if (again && answered !== null && !settling) setTold(shownKey);
+      // An answer key never takes an answer back, so Enter pressed again before another photo does nothing.
+      if (event.key === "Enter" && entered === id && answered !== null && correction === undefined && !settling) setTold({ key: answerKey, text: answered });
       else if (angle !== null) pick(angle);
       else if (event.key === "Enter") {
         if (!settling && waiting === null) setEntered(id);
@@ -514,8 +614,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const hint =
     stranded === shownKey
       ? "Click the picked picture first, then press Right."
-      : told === shownKey
-      ? answered
+      : told?.key === answerKey
+      ? told.text
       : hinted !== shownKey
         ? null
         : ran !== null
@@ -532,16 +632,18 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const said = hint ?? note;
   const link = suspect === null ? null : immichLink(externalUrl, `/photos/${suspect.asset_id}`);
   const plan = suspect === null ? null : acceptPlan(suspect, entry, accepted.length);
+  const answer = stored === 0 ? "1 is upright" : stored === "unclear" ? "Can't tell" : "dismissed";
+  const facts = correctable ? `Answered: ${answer}${differs ? `. New: ${correction === 0 ? "1 is upright" : `turn ${correction}°`}` : ""}` : plan?.status;
   const confidence = suspect === null ? null : formatConfidence(suspect.confidence);
   const angles: readonly (0 | Turn)[] = alone ? [shownAlone] : ANGLES;
-  // A photo dismissed again after a failure is stayed on, to show what was stored.
-  const stays = unsent?.turn === 0 && id !== null && walk.errors.has(id);
+  // A photo answered again after a failure is stayed on, to show what was stored.
+  const stays = id !== null && walk.errors.has(id) && (correction === undefined ? unsent === 0 : differs);
   const nextTitle =
     unsent === undefined
       ? nothingAhead
         ? "No other photo is waiting"
         : "Go to the next photo, recording nothing (Right)"
-      : (waiting ?? `${unsent.turn === 0 ? "Keep the photo as is" : `Accept the ${unsent.turn}° turn`}${nothingAhead || stays ? "" : " and go to the next photo"} (Right)`);
+      : (waiting ?? `${unsent === 0 ? "Keep the photo as is" : `Accept the ${unsent}° turn`}${nothingAhead || stays ? "" : " and go to the next photo"} (Right)`);
   // A slot with no button for this status keeps its place, so no button moves under the pointer.
   const slot = (shown: boolean) => (shown ? "" : "invisible");
 
@@ -580,13 +682,16 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 view={view}
                 onView={setView}
                 onNatural={onNatural}
-                picked={ran !== null || shownPick(entry) !== undefined ? angle === given : false}
+                picked={ran !== null || correction !== undefined || shownPick(entry) !== undefined ? angle === given : false}
                 named={angle === 0 && (over || onButton)}
-                turnable={canTurn(suspect) && !busy && ran === null}
+                turnable={(canTurn(suspect) || correctable) && !busy && ran === null}
                 waiting={waiting}
                 busy={busy}
                 other={angle === 0 ? undefined : others?.get(angle)}
-                onPick={(event) => pressed(() => pick(angle))(event)}
+                onPick={(event) => pressed(() => clickPicture(angle, event.detail))(event)}
+                onDrag={() => {
+                  burst.current = { key: shownKey, angle, picked: false };
+                }}
                 onLoaded={() => settle({ loaded: true, failed: false })}
                 onFailed={() => settle({ failed: true })}
                 failed={failed}
@@ -653,8 +758,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )}
               {ran === null && suspect.undo === null && (suspect.status === "pending" || suspect.status === "dismissed") && plan !== null && (
-                <span data-testid="accept-status" className="truncate">
-                  {plan.status}
+                <span data-testid="accept-status" className={correctable ? "shrink-0" : "truncate"}>
+                  {facts}
                 </span>
               )}
               <span className="truncate text-muted">{suspect.edits.length > 0 ? `Edits: ${describeEdits(suspect.edits)}` : "No edits"}</span>
@@ -670,20 +775,22 @@ export default function OneAtATime(props: OneAtATimeProps) {
               {said}
             </p>
           )}
+          {/* In this line's fixed height, so a filter moves no button and no picture. */}
+          {!narrow && <div className={`flex shrink-0 ${said === null ? "ml-auto" : ""}`}>{chips}</div>}
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-[var(--answers)]">
           <button
             type="button"
             className={`${answerButton} min-w-48 justify-center`}
-            aria-disabled={actions === null || actions.primary.disabled || settling || (actions.primary.kind === "accept" && waiting !== null)}
+            aria-disabled={actions === null || actions.primary.disabled || settling || (actions.primary.kind === "accept" && !restoring && waiting !== null)}
             aria-pressed={actions?.primary.pressed}
             aria-keyshortcuts={actions !== null && actions.primary.kind !== "accept" ? undefined : "Enter"}
             aria-label={actions?.primary.pressed === true ? actions.primary.label : undefined}
-            title={actions?.primary.kind === "accept" && waiting !== null ? waiting : settling ? SAVED_WAIT : actions?.primary.title}
+            title={actions?.primary.kind === "accept" && !restoring && waiting !== null ? waiting : settling ? SAVED_WAIT : actions?.primary.title}
             onKeyDown={refuseRepeat}
             onClick={once(() => {
               if (actions === null || actions.primary.disabled) return;
-              if (actions.primary.kind !== "accept" || waiting === null) actions.primary.run();
+              if (actions.primary.kind !== "accept" || restoring || waiting === null) actions.primary.run();
             })}
           >
             {actions?.primary.pressed === true && <CheckIcon />}
@@ -692,7 +799,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
           </button>
           <button
             type="button"
-            className={`${answerButton} ${slot(suspect === null || suspect.status === "pending" || ran !== null)}`}
+            className={`${answerButton} ${slot(suspect === null || suspect.status === "pending" || ran !== null || correctable)}`}
             aria-disabled={suspect === null || ran !== null || busy || waiting !== null || turned !== null || unturnedHidden}
             aria-keyshortcuts="D"
             title={waiting ?? (turned !== null ? heldTurnHint(turned) : unturnedHidden ? "Press 1 to see the photo as it is first" : busy ? SETTLING_TITLE : "Picture 1 is already upright, so keep it as is (D)")}
@@ -710,13 +817,13 @@ export default function OneAtATime(props: OneAtATimeProps) {
           </button>
           <button
             type="button"
-            className={`${answerButton} ${slot(actions === null || actions.cannotTell !== null)}`}
-            aria-disabled={actions?.cannotTell?.disabled !== false || waiting !== null}
+            className={`${answerButton} ${slot(actions === null || actions.cannotTell !== null || correctable)}`}
+            aria-disabled={(correctable ? busy : actions?.cannotTell?.disabled !== false) || waiting !== null}
             aria-keyshortcuts="X"
-            title={waiting ?? actions?.cannotTell?.title}
+            title={waiting ?? (correctable ? "Say there is no clear way up, in place of the stored answer (X)" : actions?.cannotTell?.title)}
             onKeyDown={refuseRepeat}
             onClick={once(() => {
-              if (actions?.cannotTell?.disabled === false) cannotTell();
+              if (correctable ? !busy : actions?.cannotTell?.disabled === false) cannotTell();
             })}
           >
             Can&apos;t tell
@@ -756,7 +863,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
         </div>
         {/* One line on a phone, so the accepted turns cost the photo no height. */}
         <div className="flex items-center justify-between gap-2 sm:contents">
-          <div className="ml-auto flex min-w-0 justify-end max-sm:text-xs max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0">
+          {/* On a phone the filters stand under the count, within the height of the buttons beside it. */}
+          <div className="ml-auto flex min-w-0 flex-col items-end justify-center max-sm:flex-1 max-sm:text-xs max-sm:leading-3.5 max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0">
             {progress !== null ? (
               <Progress noun="Photos" done={progress.answered} left={progress.left} />
             ) : (
@@ -766,9 +874,10 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )
             )}
+            {narrow && chips}
           </div>
           {/* Beside the buttons on a wider screen, and reserved while empty, so nothing moves when the first turn is accepted. */}
-          <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible" : ""}`} data-testid="accepted-bar">
+          <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible max-sm:w-0 max-sm:overflow-hidden max-sm:whitespace-nowrap" : ""}`} data-testid="accepted-bar">
             <span data-testid="accepted-count" className="font-semibold tabular-nums max-sm:sr-only">
               {plural(accepted.length, "turn", "turns")} accepted
             </span>

@@ -77,6 +77,14 @@ class TurnBody(_Body):
     edits_fingerprint: Annotated[str, Field(min_length=1, max_length=128)]
 
 
+class CorrectBody(_Body):
+    """A dismissed photo's new answer, with the edit fingerprint its card showed."""
+
+    asset_id: str
+    answer: Literal["upright", "unclear", 90, 180, 270]
+    edits_fingerprint: Annotated[str, Field(min_length=1, max_length=128)]
+
+
 class ApplyBody(_Body):
     """The accepted turns an apply run sends, in the order they were accepted."""
 
@@ -169,6 +177,10 @@ def build_router() -> APIRouter:
     @router.post("/restore", **answers(models.StatusChanged, 422, 502, 503))
     def restore(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.restore(body.asset_ids, client))
+
+    @router.post("/correct", **answers(models.CorrectedAnswer, 409, 422, 502, 503))
+    def correct(user: CurrentUser, body: CorrectBody, client: ClientHeader = "script") -> dict[str, Any]:
+        return run(user, lambda queue: queue.correct(body.asset_id, body.answer, body.edits_fingerprint, client))
 
     @router.post("/unpair", **answers(models.Unpaired, 422, 503))
     def unpair(user: CurrentUser, body: AssetIdsBody) -> dict[str, Any]:

@@ -917,6 +917,64 @@
                 "title": "ConfirmationsBody",
                 "type": "object"
             },
+            "CorrectBody": {
+                "additionalProperties": false,
+                "description": "A dismissed photo's new answer, with the edit fingerprint its card showed.",
+                "properties": {
+                    "answer": {
+                        "enum": [
+                            "upright",
+                            "unclear",
+                            90,
+                            180,
+                            270
+                        ],
+                        "title": "Answer"
+                    },
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "edits_fingerprint": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "title": "Edits Fingerprint",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "answer",
+                    "edits_fingerprint"
+                ],
+                "title": "CorrectBody",
+                "type": "object"
+            },
+            "CorrectedAnswer": {
+                "description": "The photo whose answer a correction replaced, and the answer it now holds.",
+                "properties": {
+                    "answer": {
+                        "enum": [
+                            "upright",
+                            "unclear",
+                            90,
+                            180,
+                            270
+                        ],
+                        "title": "Answer"
+                    },
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "answer"
+                ],
+                "title": "CorrectedAnswer",
+                "type": "object"
+            },
             "DatabaseInfo": {
                 "properties": {
                     "counts": {
@@ -6528,7 +6586,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "19"
+        "version": "20"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -8184,6 +8242,93 @@
                     }
                 },
                 "summary": "Stop Clip"
+            }
+        },
+        "/api/orientation/correct": {
+            "post": {
+                "operationId": "correct_api_orientation_correct_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CorrectBody"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CorrectedAnswer"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Correct"
             }
         },
         "/api/orientation/detection": {

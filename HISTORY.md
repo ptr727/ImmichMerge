@@ -5,6 +5,9 @@ Find and merge similar people in Immich using face-embedding distance.
 ## Release History
 
 - Version 0.3:
+  - Keeps the Orientation filters in the page's address over a reload, and names each one that is on.
+  - Lets you correct a dismissed photo's answer in One at a time, with a click or a key.
+  - Picks a picture and goes to the next photo on a double click, in One at a time.
   - Renames ImmichPeopleMerge to ImmichMerge. The Docker image is now `ptr727/immichmerge`, and the old image has been removed from Docker Hub.
   - Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names no longer work.
   - Keeps your `settings.json` and the history in `state.db`. The first start updates the layout of `state.db` by itself.

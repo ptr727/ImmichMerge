@@ -106,6 +106,10 @@ def test_the_listing_refuses_an_unknown_filter(tmp_path: Path, params: dict[str,
         ("/api/orientation/flags", {"asset_id": "not-a-uuid"}),
         ("/api/orientation/dismiss", {"asset_ids": []}),
         ("/api/orientation/restore", {"asset_ids": ["nope"]}),
+        ("/api/orientation/correct", {"asset_id": A, "answer": 45, "edits_fingerprint": "f"}),
+        ("/api/orientation/correct", {"asset_id": A, "answer": "dismissed", "edits_fingerprint": "f"}),
+        ("/api/orientation/correct", {"asset_id": "nope", "answer": "upright", "edits_fingerprint": "f"}),
+        ("/api/orientation/correct", {"asset_id": A, "answer": "upright"}),
     ],
 )
 def test_an_invalid_body_is_refused_with_422(tmp_path: Path, route: str, body: dict[str, Any]) -> None:
@@ -652,3 +656,111 @@ def test_the_record_pages_after_the_last_id_read(tmp_path: Path) -> None:
     assert [each["id"] for each in first["decisions"]] == [1, 2, 3]
     assert first["newest"] == 4
     assert [each["id"] for each in decisions(client, after=3, limit=3)["decisions"]] == [4]
+
+
+def answered_client(tmp_path: Path, stub: StubImmich, answer: str) -> TestClient:
+    client = live_client(tmp_path, stub)
+    assert client.post("/api/orientation/dismiss", json={"asset_ids": [A], "answer": answer}).status_code == 200
+    return client
+
+
+def correct(
+    client: TestClient, answer: str | int, asset: str = A, fingerprint: str | None = None
+) -> tuple[int, dict[str, Any]]:
+    body = {"asset_id": asset, "answer": answer, "edits_fingerprint": fingerprint or edits_fingerprint([])}
+    response = client.post("/api/orientation/correct", json=body, headers={"ImmichMerge-Client": "page"})
+    return response.status_code, response.json()
+
+
+def held(client: TestClient, asset: str = A) -> tuple[str, str | None, list[tuple[str, int, bool]]]:
+    listed = {row["asset_id"]: row for row in client.get("/api/orientation/suspects").json()["suspects"]}
+    return listed[asset]["status"], listed[asset]["dismiss_answer"], turns(client)
+
+
+def made_since(client: TestClient, newest: int) -> list[tuple[str, Any, str, bool]]:
+    made = decisions(client, after=newest)["decisions"]
+    return [
+        (each["action"], each["detail"].get("answer", each["detail"].get("turn")), each["client"], each["bulk"])
+        for each in made
+    ]
+
+
+@pytest.mark.parametrize("new", ["upright", "unclear", 90, 180, 270])
+@pytest.mark.parametrize("old", ["upright", "unclear"])
+def test_a_correction_replaces_the_answer_and_records_a_restore_and_the_new_one(
+    tmp_path: Path, old: str, new: str | int
+) -> None:
+    client = answered_client(tmp_path, make_stub(), old)
+    newest = decisions(client)["newest"]
+    assert correct(client, new) == (200, {"asset_id": A, "answer": new})
+    if old == new:
+        assert made_since(client, newest) == []
+    else:
+        action = "dismiss" if isinstance(new, str) else "accept"
+        assert made_since(client, newest) == [("restore", None, "page", False), (action, new, "page", False)]
+    want: tuple[str, str | None, list[tuple[str, int, bool]]] = (
+        ("dismissed", new, []) if isinstance(new, str) else ("pending", None, [(A, new, False)])
+    )
+    assert held(client) == want
+
+
+@pytest.mark.parametrize("new", ["unclear", 180])
+def test_a_correction_sent_again_succeeds_and_records_nothing_more(tmp_path: Path, new: str | int) -> None:
+    client = answered_client(tmp_path, make_stub(), "upright")
+    assert correct(client, new)[0] == 200
+    newest, before = decisions(client)["newest"], held(client)
+    assert correct(client, new) == (200, {"asset_id": A, "answer": new})
+    assert (decisions(client)["newest"], held(client)) == (newest, before)
+
+
+@pytest.mark.parametrize(("turn", "new"), [(None, "upright"), (None, 90), (90, "upright"), (90, "unclear"), (90, 180)])
+def test_a_correction_of_a_pending_photo_is_refused_with_409(tmp_path: Path, turn: int | None, new: str | int) -> None:
+    client = live_client(tmp_path, make_stub())
+    if turn is not None:
+        accept(client, A, turn)
+    newest, before = decisions(client)["newest"], held(client)
+    status, body = correct(client, new)
+    assert (status, body["detail"]) == (409, "The photo's answer was not changed, since the photo moved on.")
+    assert (decisions(client)["newest"], held(client)) == (newest, before)
+
+
+@pytest.mark.parametrize(("asset", "fingerprint"), [(A, "other-edits"), (B, None), (C, None)])
+def test_a_refused_correction_keeps_the_old_answer(tmp_path: Path, asset: str, fingerprint: str | None) -> None:
+    client = answered_client(tmp_path, make_stub(), "unclear")
+    newest = decisions(client)["newest"]
+    assert correct(client, 90, asset, fingerprint)[0] == 409
+    assert (decisions(client)["newest"], held(client)) == (newest, ("dismissed", "unclear", []))
+
+
+def test_a_correction_of_a_fixed_photo_or_of_its_pair_is_refused_with_409(tmp_path: Path) -> None:
+    client = live_client(tmp_path, make_stub())
+    client.post("/api/orientation/scan", json={"source": "duplicates"})
+    client.post("/api/orientation/dismiss", json={"asset_ids": [B]})
+    finished(client, client.post("/api/orientation/apply", json=accept(client, A)).json())
+    newest = decisions(client)["newest"]
+    listed = {row["asset_id"]: row["status"] for row in client.get("/api/orientation/suspects").json()["suspects"]}
+    assert listed == {A: "fixed", B: "partner fixed"}
+    for asset in (A, B):
+        for new in ("upright", "unclear", 90):
+            assert correct(client, new, asset)[0] == 409
+    assert decisions(client)["newest"] == newest
+
+
+@pytest.mark.parametrize(("new", "second_write"), [("unclear", "_set_status_on"), (90, "_accept_turn_on")])
+def test_a_correction_whose_second_write_fails_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new: str | int, second_write: str
+) -> None:
+    client = answered_client(tmp_path, make_stub(), "upright")
+    newest = decisions(client)["newest"]
+    real = getattr(state, second_write)
+
+    def fail(*args: Any) -> Any:
+        if second_write == "_set_status_on" and args[3] == "pending":
+            return real(*args)
+        raise RuntimeError("the second write failed")
+
+    monkeypatch.setattr(state, second_write, fail)
+    with pytest.raises(RuntimeError, match="second write"):
+        correct(client, new)
+    monkeypatch.setattr(state, second_write, real)
+    assert (decisions(client)["newest"], held(client)) == (newest, ("dismissed", "upright", []))

@@ -1800,17 +1800,20 @@ def dismiss_answers(user: UserState, asset_ids: Collection[str]) -> dict[str, Di
 
     The `+` keeps the owner's index off, which would walk every record the owner has.
     """
-    owner = user.owner_id
     if not asset_ids:
         return {}
     with closing(open_state(user.config_dir)) as conn:
-        rows = conn.execute(
-            "SELECT json_extract(detail_json, '$.asset_id'), json_extract(detail_json, '$.answer'), MAX(id) "
-            "FROM decisions WHERE +owner_id = ? "
-            "AND json_extract(detail_json, '$.asset_id') IN (SELECT value FROM json_each(?)) "
-            "AND kind = 'turn' AND action = 'dismiss' GROUP BY 1",
-            (owner, json.dumps(sorted(set(asset_ids)))),
-        ).fetchall()
+        return _dismiss_answers_on(conn, user.owner_id, asset_ids)
+
+
+def _dismiss_answers_on(conn: sqlite3.Connection, owner: str, asset_ids: Collection[str]) -> dict[str, DismissAnswer]:
+    rows = conn.execute(
+        "SELECT json_extract(detail_json, '$.asset_id'), json_extract(detail_json, '$.answer'), MAX(id) "
+        "FROM decisions WHERE +owner_id = ? "
+        "AND json_extract(detail_json, '$.asset_id') IN (SELECT value FROM json_each(?)) "
+        "AND kind = 'turn' AND action = 'dismiss' GROUP BY 1",
+        (owner, json.dumps(sorted(set(asset_ids)))),
+    ).fetchall()
     return {asset_id: answer for asset_id, answer, _ in rows if answer is not None}
 
 
@@ -1888,38 +1891,54 @@ def set_suspect_status(
     So is one that a change journaled since `mark` is for, or one of its `partners`, since its status may be read
     before that change.
     """
-    owner = user.owner_id
-    changed: list[str] = []
-    stamp = now()
-    seen = seen or {}
+    bulk = len(set(asset_ids)) > 1 if bulk is None else bulk
     with _writing(user.config_dir) as conn:
-        moved = _changed_since(conn, owner, mark)
-        for asset_id in asset_ids:
-            if asset_id in blocked or asset_id in moved or not moved.isdisjoint(partners.get(asset_id, ())):
-                continue
-            cursor = conn.execute(
-                "UPDATE orientation_suspects SET status = ?, updated_at = ? "
-                "WHERE owner_id = ? AND asset_id = ? AND status <> ?",
-                (status, stamp, owner, asset_id, status),
+        moved = _changed_since(conn, user.owner_id, mark)
+        held = {
+            asset_id
+            for asset_id in asset_ids
+            if asset_id in blocked or asset_id in moved or not moved.isdisjoint(partners.get(asset_id, ()))
+        }
+        wanted = [asset_id for asset_id in asset_ids if asset_id not in held]
+        return _set_status_on(conn, user.owner_id, wanted, status, client, seen or {}, answer, bulk, now())
+
+
+def _set_status_on(
+    conn: sqlite3.Connection,
+    owner: str,
+    asset_ids: Sequence[str],
+    status: str,
+    client: Client,
+    seen: Mapping[str, Seen],
+    answer: DismissAnswer,
+    bulk: bool,
+    stamp: str,
+) -> list[str]:
+    """Set and record the status of each asset not already in it, in the caller's write transaction."""
+    changed: list[str] = []
+    for asset_id in asset_ids:
+        cursor = conn.execute(
+            "UPDATE orientation_suspects SET status = ?, updated_at = ? "
+            "WHERE owner_id = ? AND asset_id = ? AND status <> ?",
+            (status, stamp, owner, asset_id, status),
+        )
+        if cursor.rowcount:
+            changed.append(asset_id)
+            conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, asset_id))
+    if status == "dismissed":
+        records = [
+            Decision(
+                "turn",
+                "dismiss",
+                _shown_detail(conn, owner, asset_id, seen.get(asset_id, Seen()), {"answer": answer}),
+                client,
+                bulk,
             )
-            if cursor.rowcount:
-                changed.append(asset_id)
-                conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, asset_id))
-        bulk = len(set(asset_ids)) > 1 if bulk is None else bulk
-        if status == "dismissed":
-            records = [
-                Decision(
-                    "turn",
-                    "dismiss",
-                    _shown_detail(conn, owner, asset_id, seen.get(asset_id, Seen()), {"answer": answer}),
-                    client,
-                    bulk,
-                )
-                for asset_id in changed
-            ]
-        else:
-            records = [Decision("turn", "restore", {"asset_id": asset_id}, client, bulk) for asset_id in changed]
-        record_decisions(conn, owner, records, stamp)
+            for asset_id in changed
+        ]
+    else:
+        records = [Decision("turn", "restore", {"asset_id": asset_id}, client, bulk) for asset_id in changed]
+    record_decisions(conn, owner, records, stamp)
     return changed
 
 
@@ -1990,23 +2009,69 @@ def accept_turn(
     The same turn accepted again keeps its place, and one a bulk accept took becomes the user's own.
     It is recorded, unless the turn is held and the photo's last answer is the user's own accept of it.
     """
-    owner = user.owner_id
-    seen = seen or {}
     with _writing(user.config_dir) as conn:
-        kept = conn.execute(
-            f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
-            (owner, *_turn_key(item)),
-        )
-        if kept.rowcount:
-            if _last_answer(conn, owner, item.asset_id) != ("accept", 0, item.turn, item.edits_fingerprint):
-                record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)])
-            return True
-        conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, item.asset_id))
-        stamp = now()
-        stored = bool(conn.execute(_INSERT_TURN, (owner, *_turn_key(item), 0, stamp)).rowcount)
-        if stored:
+        return _accept_turn_on(conn, user.owner_id, item, client, seen or {}, now())
+
+
+def _accept_turn_on(
+    conn: sqlite3.Connection,
+    owner: str,
+    item: TurnItem,
+    client: Client,
+    seen: Mapping[str, Seen],
+    stamp: str,
+) -> bool:
+    """`accept_turn` in the caller's write transaction."""
+    kept = conn.execute(
+        f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
+        (owner, *_turn_key(item)),
+    )
+    if kept.rowcount:
+        if _last_answer(conn, owner, item.asset_id) != ("accept", 0, item.turn, item.edits_fingerprint):
             record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)], stamp)
-        return stored
+        return True
+    conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, item.asset_id))
+    stored = bool(conn.execute(_INSERT_TURN, (owner, *_turn_key(item), 0, stamp)).rowcount)
+    if stored:
+        record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)], stamp)
+    return stored
+
+
+def correct_answer(
+    user: UserState,
+    asset_id: str,
+    answer: DismissAnswer | int,
+    edits_fingerprint: str,
+    partners: Collection[str],
+    mark: ChangeMark,
+    client: Client,
+    seen: Mapping[str, Seen],
+) -> bool:
+    """Replace a dismissed photo's answer in one transaction, recorded as a restore and then the new answer.
+
+    True where the photo now holds the answer, one it already held included, which writes nothing.
+    False, with nothing written, where it does not show dismissed, or a change journaled since `mark` is for it.
+    """
+    owner = user.owner_id
+    stamp = now()
+    with _writing(user.config_dir) as conn:
+        row = _suspect(conn, owner, asset_id)
+        moved = _changed_since(conn, owner, mark)
+        if row is None or asset_id in moved or not moved.isdisjoint(partners):
+            return False
+        if row.status != "dismissed":
+            if isinstance(answer, str):
+                return False
+            own = f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH} AND bulk = 0"
+            return conn.execute(own, (owner, asset_id, answer, edits_fingerprint)).fetchone() is not None
+        if _dismiss_answers_on(conn, owner, [asset_id]).get(asset_id) == answer:
+            return True
+        _set_status_on(conn, owner, [asset_id], "pending", client, seen, "upright", False, stamp)
+        if isinstance(answer, str):
+            _set_status_on(conn, owner, [asset_id], "dismissed", client, seen, answer, False, stamp)
+        elif not _accept_turn_on(conn, owner, TurnItem(asset_id, answer, edits_fingerprint), client, seen, stamp):
+            raise sqlite3.IntegrityError("A restored photo took no turn")
+        return True
 
 
 def replace_bulk_turns(

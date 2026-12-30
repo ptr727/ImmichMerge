@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 19
+API_VERSION = 20
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -942,6 +942,13 @@ class StatusChanged(TypedDict):
 
     changed: list[str]
     skipped: list[SkippedSuspect]
+
+
+class CorrectedAnswer(TypedDict):
+    """The photo whose answer a correction replaced, and the answer it now holds."""
+
+    asset_id: str
+    answer: Literal["upright", "unclear", 90, 180, 270]
 
 
 class Unpaired(TypedDict):

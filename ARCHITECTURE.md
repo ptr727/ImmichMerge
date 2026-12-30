@@ -4346,6 +4346,11 @@ A whole listing without it settles it.
 When the bar or a message goes, the focus goes to the focused card where it is in sight, and otherwise to the grid.
 Neither scrolls.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
+The page's address holds those filters and `compared`, as `#/orientation?compared=true&source=rotation`, with a default left out.
+`status=all` stands for every status, and `compared=true` wins over another status.
+A change replaces the address and adds no history entry, and an address changed while the page is open is followed.
+An address naming no filter, as the header's link does, keeps the filters that are on.
+The source, the face count, and `compared` are named beside the count, each with a press that clears it.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
 Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too.
 The mark reads "CLIP says", or "Model says" for the rotation model.
@@ -4367,7 +4372,16 @@ Picture 1 carries a **Current** mark.
 **Can't tell**, or X, dismisses a photo with no clear way up, and is recorded as `unclear`.
 A queued card drops that button to make room for Apply, and X still works there.
 In the grid, D or X on a dismissed suspect restores it, as X does in the workbench.
-One at a time, D and X restore nothing, and say that the photo is already answered.
+One at a time, D and X restore nothing, and a dismissed photo takes a new answer there.
+A picture pick, D, or X that differs from the stored answer replaces it through the correct route.
+One that equals it sends nothing, and D and X then say so.
+A pick is recorded on going on or by Enter, and the stored answer stays on screen until then.
+Going on with a pick that equals the stored answer sends nothing, and Restore is offered only with no pick.
+A pick on a dismissed photo lasts only while that photo is on screen, and goes once an answer is sent.
+A correction on its way counts for the prompt that asks before the page is left, as a turn write does.
+After a failed correction the page reads the queue again, and claims no stored answer until it has.
+It takes over the photo as read, its edits included, so a pick is made again on the picture now shown.
+The message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
 A dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
 A queued card reads, for example, "Turn 180° queued".
@@ -4425,10 +4439,16 @@ A save that fails leaves the view where it is, names the failed photo, and offer
 A failure that lands while the one-at-a-time view does not show that photo's walk is listed as a message, with its photo's name.
 That is so after a filter change, in the grid, and while another tab is open.
 A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
-Otherwise the page says which answer is stored, and that the photo is restored first.
+Otherwise the page says which answer is stored.
 A photo answered again after a failure stays on screen, since it may hold another answer.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
 Enter would restore it by then, so for a moment after the reply each answer key is refused with the reason.
+A double click on a picture picks it and goes on, as Next does.
+A single click picks with no wait.
+The event's click count tells them apart, so both clicks land on one picture of one photo.
+A third click does nothing on the next photo.
+It records nothing where the first click picked nothing, after a drag, or while zoomed.
+The grid's cards take no double click.
 With one turn alone on screen, D is taken only while it shows the unturned picture.
 One turn alone shows the answer given on an answered photo, and the pick or the proposal otherwise.
 A save's error goes once a later save of that card lands, or a read shows the turn stored.
@@ -4790,6 +4810,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
 | `POST /api/orientation/dismiss` | `{asset_ids, answer}` dismisses suspects and deletes their accepted turns. `answer` is `upright` (the default) or `unclear`. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
+| `POST /api/orientation/correct` | `{asset_id, answer, edits_fingerprint}` replaces a dismissed suspect's answer and answers `{asset_id, answer}`. `answer` is `upright`, `unclear`, or a turn of 90, 180, or 270. One transaction writes what a restore and then a dismiss or an accept would write. The answer the photo already holds changes nothing and records nothing. 409, with nothing changed, where the suspect shows another status, or a turn's fingerprint is not that of the photo's edits |
 | `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 422 where a turn is not stored as accepted. 403 for a live run on an untested version, 409 while any run is active |
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |

@@ -739,6 +739,29 @@ class Orientation:
             )
         return {"asset_id": canonical, "turn": turn}
 
+    def correct(
+        self, asset_id: str, answer: DismissAnswer | int, fingerprint: str, client: Client = "script"
+    ) -> dict[str, Any]:
+        """Replace a dismissed photo's answer with another, or change nothing and refuse.
+
+        A turn is held against the edits the card showed, as `accept` holds it.
+        """
+        (canonical,) = _check_ids([asset_id])
+        mark = state.change_mark(self._user)
+        rows = state.pair_rows(self._user, canonical)
+        partners = pair_partners(rows).get(canonical, set())
+        with self._reads.open() as session:
+            fixed = self._fixed(session, {canonical, *partners})
+            admitted = session.admitted([canonical])
+            seen = _seen(session, [canonical])
+        current = canonical in admitted and canonical in seen and seen[canonical].edits_fingerprint == fingerprint
+        refused = not fixed.isdisjoint({canonical, *partners}) or (not isinstance(answer, str) and not current)
+        if refused or not state.correct_answer(
+            self._user, canonical, answer, fingerprint, partners, mark, client, seen
+        ):
+            raise SuspectError(409, "The photo's answer was not changed, since the photo moved on.")
+        return {"asset_id": canonical, "answer": answer}
+
     def accept_bulk(self, items: Sequence[tuple[str, int, str]], client: Client = "script") -> dict[str, Any]:
         """Replace the turns an earlier bulk accept took with these, and answer every accepted turn.
 

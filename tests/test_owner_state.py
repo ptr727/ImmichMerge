@@ -283,6 +283,10 @@ CALLS: dict[str, list[Call]] = {
         lambda u, w: state.set_ready(u, w.ready),
     ],
     "set_schedule_watermark": [lambda u, w: state.set_schedule_watermark(u, "2031-01-01T00:00:00Z")],
+    "correct_answer": [
+        lambda u, w: state.correct_answer(u, ASSET_3, "unclear", "b", set(), NO_MARK, "page", {}),
+        lambda u, w: state.correct_answer(u, ASSET_3, 90, "b", set(), NO_MARK, "page", {}),
+    ],
     "set_suspect_status": [
         lambda u, w: state.set_suspect_status(u, [ASSET_1], "dismissed", set(), {}, NO_MARK),
         lambda u, w: state.set_suspect_status(u, [ASSET_3], "pending", set(), {}, NO_MARK),
