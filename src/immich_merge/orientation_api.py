@@ -117,10 +117,11 @@ def build_router() -> APIRouter:
         source: Source | None = None,
         status: Status | None = None,
         faces: FaceFilter = "any",
+        compared: bool = False,
         limit: int = Query(100, ge=1, le=500),
         offset: int = Query(0, ge=0),
     ) -> dict[str, Any]:
-        return run(user, lambda queue: queue.page(source, status, faces, limit, offset))
+        return run(user, lambda queue: queue.page(source, status, faces, limit, offset, compared))
 
     @router.post("/scan", **answers(models.ScanAnswer, 409, 422, 502, 503))
     def scan(user: CurrentUser, _body: ScanBody) -> dict[str, Any]:

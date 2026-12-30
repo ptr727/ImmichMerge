@@ -610,7 +610,13 @@ class Orientation:
         return admitted, {row.asset_id: shown_status(row, fixed, partners) for row in rows}
 
     def page(
-        self, source: Source | None, status: Status | None, faces: FaceFilter, limit: int, offset: int
+        self,
+        source: Source | None,
+        status: Status | None,
+        faces: FaceFilter,
+        limit: int,
+        offset: int,
+        compared: bool = False,
     ) -> dict[str, Any]:
         """`{total, counts, suspects}` for the queue's rows whose asset the owner-scoped read still admits."""
         rows = state.suspects(self._user)
@@ -618,7 +624,7 @@ class Orientation:
         with self._reads.open() as session:
             admitted, shown = self._shown(session, rows, partners)
             rows = [row for row in rows if row.asset_id in admitted]
-            counts: dict[str, dict[str, int]] = {
+            counts: dict[str, Any] = {
                 "source": {name: 0 for name in SOURCES},
                 "status": {name: 0 for name in STATUSES},
             }
@@ -634,6 +640,10 @@ class Orientation:
             if faces != "any" and chosen:
                 face_counts = session.face_counts([row.asset_id for row in chosen])
                 chosen = [row for row in chosen if _face_filter_admits(face_counts.get(row.asset_id, 0), faces)]
+            comparable = self._compared(session, chosen, shown)
+            counts["compared"] = len(comparable)
+            if compared:
+                chosen = comparable
             chosen.sort(key=_sort_key)
             window = chosen[offset : offset + limit]
             ids = [row.asset_id for row in window]
@@ -659,6 +669,16 @@ class Orientation:
                 for row in window
             ],
         }
+
+    def _compared(self, session: SuspectSession, rows: Sequence[Suspect], shown: Mapping[str, Status]) -> list[Suspect]:
+        """The pending rows the rotation comparison takes, less each whose photo has edits now.
+
+        It lists what to answer: an answer given while a photo is edited counts nothing in `scripts/rotation_score.py`.
+        """
+        judged = state.compared_suspects(self._user) if rows else set[str]()
+        rows = [row for row in rows if row.asset_id in judged and shown[row.asset_id] == "pending"]
+        edited = session.edits([row.asset_id for row in rows]) if rows else {}
+        return [row for row in rows if row.asset_id not in edited]
 
     def turns(self) -> dict[str, Any]:
         """The accepted turns in the order they were accepted, each with its suspect as a listing answers it.

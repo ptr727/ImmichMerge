@@ -383,3 +383,58 @@ def test_the_export_of_the_app_is_scored(
     assert "The rotation model: 3 photos with a truth and its opinion\n  proposals: 3\n    right: 2\n" in printed
     assert "CLIP: 1 photos with a truth and its opinion" in printed
     assert "upright photos: 1\n    proposed by both: 0\n    proposed by only the model: 1" in printed
+
+
+def test_the_compared_filter_lists_what_the_side_by_side_block_counts_once_answered(library: Library) -> None:
+    user = library.user
+    mark = state.ChangeMark(0, frozenset())
+    cases: dict[str, dict[str, Any]] = {
+        "both": {},
+        "accepted": {},
+        "at the mark": {"place": 0.5},
+        "above the mark": {"place": 0.6},
+        "another revision": {"revision": "older"},
+        "no model": {"model": False},
+        "no clip": {"clip": None},
+        "clip judged it edited": {"clip": edits_fingerprint(ROTATED)},
+        "edited since": {"edits": ROTATED},
+    }
+    ids = {name: asset_id(number) for number, name in enumerate(cases, start=1)}
+    for name, case in cases.items():
+        each = ids[name]
+        library.stub.assets[each] = StubAsset(edits=[{**edit, "id": "e"} for edit in case.get("edits", [])])
+        state.add_suspects(user, [Proposal(each, "clip", None, 90, 0.9, UNEDITED)], set(), mark)
+        detail = {**rotation_model.detector(), "position": case.get("place", 0.1), "above_threshold": True}
+        detail["revision"] = case.get("revision", detail["revision"])
+        opinions = [state.Opinion(each, "rotation", 90, 0.9, UNEDITED, detail)] if case.get("model", True) else []
+        if (fingerprint := case.get("clip", UNEDITED)) is not None:
+            opinions.append(state.Opinion(each, "clip", 90, 0.9, fingerprint, {"name": "clip"}))
+        state.record_upright_opinions(user, opinions, set(), mark)
+    state.advance_rotation_mark(user, rotation_model.REVISION, 0.5)
+
+    params: dict[str, str | int] = {"compared": "true", "limit": 500}
+    listed = library.client.get("/api/orientation/suspects", params=params).json()
+    turn = {"asset_id": ids["accepted"], "turn": 90, "edits_fingerprint": UNEDITED}
+    assert library.client.post("/api/orientation/turns", json=turn).status_code == 200
+    upright = [each for name, each in ids.items() if name != "accepted"]
+    answered = library.client.post("/api/orientation/dismiss", json={"asset_ids": upright})
+    assert answered.json()["skipped"] == []
+    left = library.client.get("/api/orientation/suspects", params=params).json()
+    export = library.export()
+
+    def counted(asset: str) -> int:
+        """How many photos the side by side block holds, of an export cut down to this one."""
+        only = {
+            **export,
+            "decisions": [each for each in export["decisions"] if each["detail"].get("asset_id") == asset],
+            "opinions": [each for each in export["opinions"] if each["asset_id"] == asset],
+        }
+        counts = script.tallies(script.sample(only))
+        return counts["sideways"].total() + counts["upright"].total()
+
+    found = {name for name, each in ids.items() if counted(each)}
+    assert found == {"both", "accepted", "at the mark"}
+    assert {each["asset_id"] for each in listed["suspects"]} == {ids[name] for name in found}
+    assert listed["total"] == listed["counts"]["compared"] == len(found)
+    assert [each["asset_id"] for each in left["suspects"]] == [ids["accepted"]]
+    assert left["total"] == left["counts"]["compared"] == 1
