@@ -440,7 +440,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
     else if (correction !== undefined || queued) keep();
     else if (!correctable) goOn(() => props.onAccept(suspect), keeps);
     else if (settling) setHinted(shownKey);
-    else setTold({ key: answerKey, text: "This photo is already answered. Pick a picture to change the answer." });
+    else setTold({ key: answerKey, text: "Already answered. Pick a picture to change it." });
   };
   const upright = () => {
     if (suspect === null || refused()) return;
@@ -707,18 +707,18 @@ export default function OneAtATime(props: OneAtATimeProps) {
             {failure?.retrying === true && <span data-testid="retrying"> Trying again...</span>}
           </p>
         )}
-        <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:col-start-1 sm:h-5 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">
+        <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:col-start-1 sm:-my-0.5 sm:h-6 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">
           {suspect !== null && (
             <>
-              <span className="font-semibold">{photoLabel(suspect)}</span>
-              <span>
+              <span className="truncate font-semibold">{photoLabel(suspect)}</span>
+              <span className="shrink-[999] truncate">
                 {sourceLabel(suspect.source)}
                 {confidence !== null && <span className="text-muted tabular-nums"> {confidence}</span>}
                 {suspect.paired && <span className="text-muted"> pair</span>}
               </span>
-              <span className="text-muted tabular-nums">{plural(suspect.face_count, "face", "faces")}</span>
+              <span className="shrink-[999] truncate text-muted tabular-nums">{plural(suspect.face_count, "face", "faces")}</span>
               {suspect.status !== "pending" && (
-                <span data-testid="suspect-status" className="rounded bg-warn-bg px-1.5 font-medium text-warn-fg">
+                <span data-testid="suspect-status" className="shrink-[999] truncate rounded bg-warn-bg px-1.5 font-medium text-warn-fg">
                   {statusLabel(suspect.status)}
                 </span>
               )}
@@ -733,11 +733,22 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )}
               {ran === null && suspect.undo === null && (suspect.status === "pending" || suspect.status === "dismissed") && plan !== null && (
-                <span data-testid="accept-status" className={correctable ? "shrink-0" : "truncate"}>
+                <span data-testid="accept-status" className="truncate">
                   {facts}
                 </span>
               )}
-              <span className="truncate text-muted">{suspect.edits.length > 0 ? `Edits: ${describeEdits(suspect.edits)}` : "No edits"}</span>
+              {answered && !busy && !settling && (
+                <button
+                  type="button"
+                  className="relative -my-0.5 shrink-0 rounded py-0.5 text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none focus-visible:ring-inset"
+                  title="Take back this photo's answer, so it is unanswered again"
+                  onKeyDown={refuseRepeat}
+                  onClick={once(() => props.onAccept(suspect))}
+                >
+                  Remove answer
+                </button>
+              )}
+              <span className="truncate text-muted sm:max-w-max sm:grow sm:basis-0">{suspect.edits.length > 0 ? `Edits: ${describeEdits(suspect.edits)}` : "No edits"}</span>
             </>
           )}
           {droppedTurn !== undefined && (
@@ -746,12 +757,12 @@ export default function OneAtATime(props: OneAtATimeProps) {
             </span>
           )}
           {said !== null && (
-            <p role="status" data-testid="orientation-note" className="truncate text-muted sm:ml-auto" title={said}>
+            <p role="status" data-testid="orientation-note" className="truncate text-muted sm:ml-auto sm:max-w-max sm:grow-[999999] sm:basis-0" title={said}>
               {said}
             </p>
           )}
           {/* In this line's fixed height, so a filter moves no button and no picture. */}
-          {!narrow && <div className={`flex shrink-0 ${said === null ? "ml-auto" : ""}`}>{chips}</div>}
+          {!narrow && <div className={`flex shrink-0 empty:hidden ${said === null ? "ml-auto" : ""}`}>{chips}</div>}
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-[var(--answers)]">
           <button
@@ -834,18 +845,6 @@ export default function OneAtATime(props: OneAtATimeProps) {
           </button>
           <button type="button" className={buttonClass} disabled={suspect === null} aria-keyshortcuts="Z" title="Toggle between the whole photo and zoomed (Z). The wheel zooms and a drag moves it." onClick={once(zoom)}>
             Zoom <Kbd>Z</Kbd>
-          </button>
-          {/* Last, and holding its place while hidden, so no button moves when it shows. */}
-          <button
-            type="button"
-            className={`${buttonClass} ${slot(answered && !busy && !settling)}`}
-            title="Take back this photo's answer, so it is unanswered again"
-            onKeyDown={refuseRepeat}
-            onClick={once(() => {
-              if (suspect !== null) props.onAccept(suspect);
-            })}
-          >
-            Remove answer
           </button>
         </div>
         {/* One line on a phone, so the accepted turns cost the photo no height. */}

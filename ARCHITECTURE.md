@@ -4381,7 +4381,8 @@ One at a time, the main button and Enter only save an answer or go on.
 On a dismissed photo with no pick the button is off, and Enter says to pick a picture.
 **Remove answer** withdraws a dismissal or an accepted turn, and it has no key.
 It is hidden while a request for the photo runs, and for a moment after a save that stays on the photo.
-It stands last among the view's buttons and holds its place while hidden, so no button moves.
+It stands on the facts line, after the stored answer or queued turn, so it moves no button.
+On a wide screen it shrinks no picture, since the edits and the note give way to it.
 A pick on a dismissed photo lasts only while that photo is on screen, and goes once an answer is sent.
 A correction on its way counts for the prompt that asks before the page is left, as a turn write does.
 After a failed correction the page reads the queue again, and claims no stored answer until it has.

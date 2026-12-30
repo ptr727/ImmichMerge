@@ -2530,11 +2530,11 @@ describe("one photo at a time", () => {
       key(name);
       expect(screen.getByTestId("orientation-note").textContent).toBe("The answer was only just saved, so it waits a moment");
     }
-    expect(button(/^Remove answer/).classList).toContain("invisible");
+    expect(screen.queryByRole("button", { name: "Remove answer" })).toBeNull();
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(server.posts).toEqual([]);
     expect(shown()).toBe(id(1));
-    await waitFor(() => expect(button(/^Remove answer/).classList).not.toContain("invisible"), { timeout: 2000 });
+    await screen.findByRole("button", { name: "Remove answer" }, { timeout: 2000 });
     expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. Previous goes back to it.");
     press1(button(/^Remove answer/));
     await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/restore", body: { asset_ids: [id(1)] } }]));
@@ -3789,7 +3789,7 @@ describe("what a read or a late reply may change", () => {
     const sent = server.posts.length;
     key("Enter");
     await settle();
-    expect(screen.getByTestId("orientation-note").textContent).toBe("This photo is already answered. Pick a picture to change the answer.");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Already answered. Pick a picture to change it.");
     expect(server.posts).toHaveLength(sent);
   });
 });
@@ -3914,9 +3914,9 @@ describe("correcting an answer one at a time", () => {
   const back = () => fireEvent.click(screen.getByRole("button", { name: "Previous photo" }), { detail: 1 });
   const facts = () => screen.getByTestId("accept-status").textContent;
   const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
-  const offered = () => !button(/^Remove answer/).classList.contains("invisible");
+  const offered = () => screen.queryByRole("button", { name: "Remove answer" }) !== null;
   const main = () => button(/Enter$|queued/);
-  const already = "This photo is already answered. Pick a picture to change the answer.";
+  const already = "Already answered. Pick a picture to change it.";
   const removed = "Photo 000001: Its answer is removed, and it is unanswered again.";
   const note = () => screen.getByTestId("orientation-note").textContent;
   const posts = (server: Server) => server.posts.map((post) => [post.url.replace("/api/orientation/", ""), post.body]);

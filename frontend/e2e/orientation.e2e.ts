@@ -790,12 +790,13 @@ test.describe("Orientation tab", () => {
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
     await expect(answerable).toHaveAttribute("aria-disabled", "false");
     const zoom = page.getByTestId("answer-bar").getByRole("button", { name: /^Zoom/ });
-    const unanswered = await zoom.boundingBox();
+    const picture = page.getByTestId("turn-tile").first();
+    const unanswered = { zoom: await zoom.boundingBox(), picture: (await picture.boundingBox())?.height };
     await page.getByRole("button", { name: "Previous photo" }).click();
     await expect(shown).toHaveAttribute("data-status", "dismissed");
     const remove = page.getByTestId("answer-bar").getByRole("button", { name: "Remove answer" });
     await expect(remove).toBeVisible();
-    expect(await zoom.boundingBox()).toEqual(unanswered);
+    expect({ zoom: await zoom.boundingBox(), picture: (await picture.boundingBox())?.height }).toEqual(unanswered);
     await remove.click();
     await expect(shown).toHaveAttribute("data-status", "pending");
     await expect(answerable).toHaveAttribute("aria-disabled", "false");
@@ -803,6 +804,12 @@ test.describe("Orientation tab", () => {
     await page.keyboard.press("Enter");
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
     await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
+    await page.keyboard.press("ArrowLeft");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    await expect(remove).toBeVisible();
+    expect((await picture.boundingBox())?.height).toBe(unanswered.picture);
+    await page.keyboard.press("ArrowRight");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
     await page.keyboard.press("z");
     await expect(page.getByTestId("turn-tile").first()).toHaveAttribute("data-scale", "3.00");
     await chooseLayout(page, "Grid");

@@ -513,7 +513,7 @@ D and X replace it at once, and where it already matches they say so and change 
 A pick that matches the stored answer changes nothing either, and going on keeps the answer.
 A pick you leave without recording is dropped.
 With no pick, Enter changes nothing and says to pick a picture, and Right goes on.
-**Remove answer**, after **Zoom**, leaves the photo unanswered. It takes back a queued turn too, and has no key.
+**Remove answer**, beside the stored answer or queued turn, leaves the photo unanswered. It takes back a queued turn too, and has no key.
 On a queued photo, Enter goes on and keeps the turn.
 With the focus in **Find photos** or in a menu, no key answers the photo.
 Right then stays on a photo with a pick you have not accepted, and says to click the picked picture first.
