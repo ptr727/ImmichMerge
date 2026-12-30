@@ -1027,7 +1027,7 @@ describe("Duplicates saves that are not answered", () => {
     await waitFor(() => expect(cardText(2)).toContain("Answer: Different"));
     expect(cardText(1)).toBe(UNKNOWN);
     expect(screen.getByTestId("unsaved").textContent).toContain(`Photos ${pair(1).first.slice(-6)} and ${pair(1).second.slice(-6)}: ${UNKNOWN}`);
-    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Show more pairs" }));
     expect(cardKeys()).toEqual([1, 3].map(keyOf));
   });
@@ -1172,6 +1172,7 @@ describe("two saves of one pair, answered in any order", () => {
     handle: () => void;
     reply: () => Promise<void>;
     refuse: () => Promise<void>;
+    drop: () => Promise<void>;
   }
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -1182,8 +1183,8 @@ describe("two saves of one pair, answered in any order", () => {
     vi.useRealTimers();
   });
 
-  async function model() {
-    window.localStorage.setItem("immichmerge.duplicatesLayout", "grid");
+  async function model(layout: "grid" | "single" = "grid") {
+    window.localStorage.setItem("immichmerge.duplicatesLayout", layout);
     serve(2);
     const rest = globalThis.fetch;
     const requests: Request[] = [];
@@ -1191,7 +1192,8 @@ describe("two saves of one pair, answered in any order", () => {
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       if (init?.method !== "POST" || !url.startsWith("/api/duplicates/answers")) return rest(url, init);
       const { first, second, answer } = JSON.parse(String(init.body)) as { first: string; second: string; answer: DuplicateChoice };
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
         const send = async (status: number, body: unknown) => {
           await act(async () => resolve((await reply(status, body)) as Response));
         };
@@ -1203,11 +1205,15 @@ describe("two saves of one pair, answered in any order", () => {
           },
           reply: () => send(200, { first, second, answer, category: answer === "skip" ? null : "control", verdicts: answer === "skip" ? null : { signature: { outcome: "same", score: 0.9 } } }),
           refuse: () => send(500, { detail: "the disk is full" }),
+          drop: async () => {
+            await act(async () => reject(new TypeError("Failed to fetch")));
+          },
         });
       });
     });
     render(<DuplicatesPage externalUrl={null} />);
-    await waitFor(() => expect(cardKeys()).toHaveLength(2));
+    if (layout === "grid") await waitFor(() => expect(cardKeys()).toHaveLength(2));
+    else await shows(1);
     load();
     return { server, requests };
   }
@@ -1373,6 +1379,104 @@ describe("two saves of one pair, answered in any order", () => {
     await requests[0].refuse();
     expect(cardText(1)).not.toContain("may be left out");
     expect(cardText(1)).not.toContain("not known");
+  });
+
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const answered = async (request: Request) => {
+    request.handle();
+    await request.reply();
+  };
+
+  it("listens for a late answer for 60 seconds after giving the save up", async () => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await wait(65_000);
+    await answered(requests[0]);
+    expect(cardText(1)).toContain("Answer: Same");
+    expect(screen.queryByTestId("unsaved")).toBeNull();
+  });
+
+  it.each(["reply", "refusal", "lost connection", "abort"])("asks before a reload until a save given up on ends with a %s", async (end) => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await wait(15_500);
+    expect(asks()).toBe(true);
+    await wait(50_000);
+    expect(asks()).toBe(true);
+    if (end === "reply") await answered(requests[0]);
+    else if (end === "refusal") await requests[0].refuse();
+    else if (end === "lost connection") await requests[0].drop();
+    else await wait(11_000);
+    await wait(10);
+    expect(asks()).toBe(false);
+    // Only a refusal or a reply says what was stored.
+    if (end === "lost connection" || end === "abort") expect(cardText(1)).toContain("Not known to be saved");
+  });
+
+  it("asks before a reload while any of two saves given up on is open", async () => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await wait(15_500);
+    fireEvent.click(button("same"));
+    await wait(15_500);
+    await answered(requests[0]);
+    expect(asks()).toBe(true);
+    await answered(requests[1]);
+    expect(asks()).toBe(false);
+  });
+
+  it.each(["refused", "lost", "given up, then refused"])("sends the same answer again from a card after the page's own resend was %s", async (how) => {
+    const { server, requests } = await model();
+    fireEvent.click(button("same"));
+    await wait(15_500);
+    fireEvent.click(button("different"));
+    await answered(requests[1]);
+    await answered(requests[0]);
+    if (how === "refused") await requests[2].refuse();
+    else if (how === "lost") await requests[2].drop();
+    else {
+      await wait(15_500);
+      await requests[2].refuse();
+    }
+    expect(server.stored).toEqual({ answer: "same", revised: true });
+    expect(shownAnswer()).toBe("different");
+    fireEvent.click(button("different"));
+    expect(requests).toHaveLength(4);
+    expect(screen.queryByTestId("unsaved")).not.toBeNull();
+    // A press that fails too leaves the failure, and the next one is sent as well.
+    await requests[3].refuse();
+    expect(cardText(1)).toContain("Saving the answer failed");
+    fireEvent.click(button("different"));
+    expect(requests).toHaveLength(5);
+    expect(cardText(1)).toContain("Saving the answer failed");
+    await answered(requests[4]);
+    expect(server.stored?.answer).toBe("different");
+    expect(screen.queryByTestId("unsaved")).toBeNull();
+    expect(cardText(1)).not.toContain("failed");
+    fireEvent.click(button("different"));
+    expect(requests).toHaveLength(5);
+  });
+
+  it("sends the same answer again in One at a time after the page's own resend was refused", async () => {
+    const { server, requests } = await model("single");
+    type("s");
+    await wait(15_500);
+    type("d");
+    await answered(requests[1]);
+    await shows(2);
+    await answered(requests[0]);
+    await requests[2].refuse();
+    type("b");
+    await shows(1);
+    load();
+    expect(screen.getByTestId("duplicates-page").textContent).toContain("Saving the answer failed");
+    type("d");
+    expect(requests).toHaveLength(4);
+    expect(screen.getByTestId("duplicates-page").textContent).toContain("Saving the answer failed");
+    await answered(requests[3]);
+    expect(server.stored?.answer).toBe("different");
+    await shows(2);
+    expect(screen.getByTestId("duplicates-page").textContent).not.toContain("Saving the answer failed");
   });
 
   it("shows a late stored answer beside the newer save that failed", async () => {

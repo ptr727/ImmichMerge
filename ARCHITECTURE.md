@@ -5042,15 +5042,17 @@ The grid takes a held arrow, and no other held key.
 Answers are saved one at a time, in the order of the presses.
 A save with no answer in 15 seconds is named as not known to be saved, and the next one goes.
 The server may still have stored it, so the same answer is then sent even where the pair already shows it.
+The page listens for its reply for 60 seconds more.
 An answer that comes late completes its pair, unless a newer answer of that pair is already confirmed.
 The server can handle such a request after a newer one, and it stores whichever it handles last.
 So a late reply to an older request has the newest confirmed answer sent again, also after a newer press failed.
+Where that resend fails, a press of the same answer is sent, and the failure stays until one is confirmed.
 **Last answer** follows the order of the presses, so a late reply or a resend for an older pair does not replace it.
 Until the older request replies, a different answer says that the stored one is not known.
 After it, the pair says that it may be left out of the export.
 Sending the stored answer again never marks a pair revised (`answer_duplicate_pair`).
 One at a time takes no press while an answer is being saved.
-The browser asks before a reload that would lose one.
+The browser asks before a reload while an answer is waiting, or a request given up on is still open.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
 On a revisited pair the stored answer does not wait, since it sends nothing and only moves on.
 A failed save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
@@ -5063,7 +5065,7 @@ On a reopened pair that pair's own line comes first, its answer or that it has n
 The latest answer stands on a line under it, where it is another pair's.
 
 Previous reopens an earlier pair with its answer marked, and says first what a change does to the export.
-Answering it the same way again sends nothing.
+Answering it the same way again sends nothing, unless the stored answer is in question as above.
 Next on a reopened pair steps toward the newest, and keeps the stored answer.
 Next on an unanswered pair passes it, sending nothing, so it stays waiting on the server and joins the trail unanswered.
 A passed pair reopened shows no verdicts of its own, and answering it is a first answer.

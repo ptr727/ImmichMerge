@@ -95,12 +95,16 @@ export interface Unsaved {
   gone: boolean;
   // Its notice was dismissed. Its card stays marked.
   dismissed: boolean;
+  // The page's own resend failed: the same answer is sent again, and the mark stays until one is confirmed.
+  resent?: boolean;
 }
 
 // What the saves have come to, which a page mounted while one was under way has to hear of too.
 export interface Saves {
   pending: readonly Press[];
   finished: number;
+  // The requests given up on that are still open.
+  open: number;
   failures: ReadonlyMap<string, Unsaved>;
   // The answers given up on that have had no reply.
   unconfirmed: ReadonlyMap<string, readonly DuplicateChoice[]>;
@@ -111,7 +115,7 @@ export interface Saves {
   withheld: ReadonlySet<string>;
 }
 
-const NO_SAVES: Saves = { pending: [], finished: 0, failures: new Map(), unconfirmed: new Map(), doubtful: new Set(), shown: new Set(), withheld: new Set() };
+const NO_SAVES: Saves = { pending: [], finished: 0, open: 0, failures: new Map(), unconfirmed: new Map(), doubtful: new Set(), shown: new Set(), withheld: new Set() };
 
 // One request for a pair.
 interface Flight {
@@ -191,7 +195,7 @@ export function useDuplicatesSession(): DuplicatesSession {
       setSaves((previous) => ({
         ...previous,
         pending,
-        failures: wanted.again ? previous.failures : without(previous.failures, [key]),
+        failures: wanted.again || previous.failures.get(key)?.resent ? previous.failures : without(previous.failures, [key]),
         withheld: wanted.hold && !previous.shown.has(key) ? new Set(previous.withheld).add(key) : previous.withheld,
       }));
       if (pending.length === 1) next();
@@ -221,26 +225,30 @@ export function useDuplicatesSession(): DuplicatesSession {
       const ended = (failure: Unsaved | null) => {
         queue.current = queue.current.slice(1);
         const left = queue.current;
-        setSaves((previous) => ({
-          ...previous,
-          ...settledBy(previous),
-          pending: left,
-          finished: previous.finished + 1,
-          failures: failure === null ? previous.failures : new Map(previous.failures).set(key, failure),
-        }));
+        setSaves((previous) => {
+          const resent = previous.failures.get(key)?.resent === true;
+          let after = previous.failures;
+          if (failure === null) after = resent ? without(after, [key]) : after;
+          else after = new Map(after).set(key, { ...failure, resent: (resent || sent.again === true) && !failure.gone });
+          return { ...previous, ...settledBy(previous), pending: left, finished: previous.finished + 1, failures: after };
+        });
         if (left.length > 0) next();
       };
 
       const cancel = new AbortController();
+      let last: ReturnType<typeof setTimeout> | undefined;
       const patience = setTimeout(() => {
         flight.givenUp = true;
+        last = setTimeout(() => cancel.abort(), LATE_MS);
+        setSaves((previous) => ({ ...previous, open: previous.open + 1 }));
         ended({ pair: sent.pair, gone: false, dismissed: false, text: NOT_KNOWN });
         repair();
       }, ACTION_TIMEOUT_MS);
-      const last = setTimeout(() => cancel.abort(), LATE_MS);
+      // A reply, a refusal, or the abort ends the request.
       const settled = () => {
         clearTimeout(patience);
         clearTimeout(last);
+        if (flight.givenUp) setSaves((previous) => ({ ...previous, open: previous.open - 1 }));
       };
       const stored = (result: DuplicateResult) => {
         flight.replied = true;
@@ -299,7 +307,7 @@ export function useDuplicatesSession(): DuplicatesSession {
   }, []);
 
   // A reload would lose an answer still on its way, so the browser asks first.
-  const unsent = saves.pending.length > 0;
+  const unsent = saves.pending.length > 0 || saves.open > 0;
   useEffect(() => {
     if (!unsent) return;
     const ask = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -590,7 +598,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       note(sending.choice === choice ? "This answer is still being saved." : "Not taken: this pair's answer is still being saved.");
       return;
     }
-    if (entries.get(cardKey)?.result?.answer === choice && !unconfirmed.has(cardKey)) {
+    if (entries.get(cardKey)?.result?.answer === choice && !unconfirmed.has(cardKey) && !failures.get(cardKey)?.resent) {
       setHint(null);
       forget([cardKey]);
       goOn();
@@ -688,7 +696,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const answer = (choice: DuplicateChoice) => {
     if (pair === null || queued().length > 0) return;
     // The stored answer again sends nothing, so it moves on even past a picture that cannot be loaded.
-    if (entry?.result?.answer === choice && !unconfirmed.has(key)) {
+    if (entry?.result?.answer === choice && !unconfirmed.has(key) && !failures.get(key)?.resent) {
       forget([key]);
       change(stepForward);
       return;
