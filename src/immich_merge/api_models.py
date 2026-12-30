@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 18
+API_VERSION = 19
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -797,10 +797,15 @@ class Suspect(TypedDict):
 class SuspectCounts(TypedDict):
     source: dict[Source, int]
     status: dict[Status, int]
+    compared: int
 
 
 class SuspectsPage(TypedDict):
-    """One page of the suspects a query matches, how many it matches in all, and the counts of the whole queue."""
+    """One page of the suspects a query matches, how many it matches in all, and counts.
+
+    `source` and `status` count the whole queue.
+    `compared` counts the pending cards, among the matches of the other filters, that the rotation comparison takes.
+    """
 
     total: int
     counts: SuspectCounts
