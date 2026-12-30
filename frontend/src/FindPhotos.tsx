@@ -59,7 +59,7 @@ export default function FindPhotos({ open, onPress, aside, children }: Props) {
                 </span>
               )}
               {running.map(([id, row]) => (
-                <span key={id} className="flex min-w-0 shrink-[100] items-center gap-2 overflow-hidden text-sm" title={`${row.name}: ${row.detail}`} data-testid="find-running">
+                <span key={id} className={`flex min-w-0 shrink-[100] items-center gap-2 overflow-hidden text-sm ${failures.length === 0 ? "sm:min-w-52" : ""}`} title={`${row.name}: ${row.detail}`} data-testid="find-running">
                   {row.progress !== null && <progress aria-label={`${row.name}, progress`} value={row.progress.done} max={row.progress.total} className="w-24 shrink-0" />}
                   <span className="truncate">
                     <span className="font-medium">{row.name}</span>
@@ -68,7 +68,7 @@ export default function FindPhotos({ open, onPress, aside, children }: Props) {
                 </span>
               ))}
               {notes.map((note) => (
-                <span key={note.key} className="min-w-0 shrink-[10] truncate text-sm" title={note.text} data-testid="find-note">
+                <span key={note.key} className={`min-w-0 shrink-[10] truncate text-sm ${failures.length === 0 ? "sm:min-w-32" : ""}`} title={note.text} data-testid="find-note">
                   {note.text}
                 </span>
               ))}

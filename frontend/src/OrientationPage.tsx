@@ -1526,7 +1526,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const clearTurns = () => edit(accepted.map((entry) => entry.suspect.asset_id), clearAccepted);
   const question = view === "suspects" && (
     <span className="flex min-w-0 items-center gap-2 text-sm">
-      <span className="min-w-0 truncate font-medium max-sm:text-xs">Which way up should the photo be?</span>
+      <span className="min-w-0 font-medium max-sm:text-xs sm:truncate">Which way up should the photo be?</span>
       <button type="button" className="rounded text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" title="Show the keyboard shortcuts and how to answer (?)" onClick={() => setHelp(true)}>
         Keys
       </button>
