@@ -294,6 +294,12 @@ One container, one process.
 - **Frontend:** Vite, React, TypeScript, and Tailwind.
   TanStack Virtual draws the grid, and a superseded request is cancelled with an `AbortController`.
   The frontend is built to static files that the backend serves.
+  A file under `/assets` with a hash in its name is cached for a year, as `immutable`.
+  The page and every other static file carry `Cache-Control: no-cache`.
+  A missing asset answers 404, never the page.
+  The page keeps the first `tool.version` that its `GET /api/status` poll answers.
+  While a later answer names another version, the header offers a reload, and the page never reloads itself.
+  A page not signed in since it was loaded was told no version, so an upgrade before its sign-in shows no notice.
 - **State:** a SQLite database and a settings file in `/config`, plus a bounded image cache in `/cache`.
 
 ### Modules

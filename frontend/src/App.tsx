@@ -10,6 +10,7 @@ import PipelinePage from "./PipelinePage";
 import SettingsPage from "./SettingsPage";
 import StatusPage from "./StatusPage";
 import StepBanner from "./StepBanner";
+import UpdateNotice from "./UpdateNotice";
 import type { AcceptedEntry } from "./SuspectCard";
 import type { OrientationRun, StepId, Suspect } from "./types";
 import { PageColumn } from "./ui";
@@ -100,7 +101,7 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col bg-surface text-fg">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-6 border-b border-line bg-panel px-4 sm:h-11 sm:flex-nowrap">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 sm:gap-x-6 border-b border-line bg-panel px-4 sm:h-11 sm:flex-nowrap">
         <h1 className="flex h-11 shrink-0 items-center gap-2 text-base font-bold sm:h-auto">
           <AppIcon />
           ImmichMerge
@@ -123,6 +124,7 @@ export default function App() {
             );
           })}
         </nav>
+        <UpdateNotice version={status.data?.tool?.version} />
         <AccountControls />
       </header>
       <main className="flex min-h-0 flex-1 flex-col">
