@@ -294,4 +294,27 @@ describe("useAcceptedTurns", () => {
     await settle(at);
     expect(leave()).toBe(false);
   });
+
+  it("keeps what a read dropped until the card is accepted again or the message is closed, and nothing the user removed", async () => {
+    const at = browser();
+    accept(at, a, 90);
+    accept(at, b, 180);
+    await settle(at);
+    toggle(at, b);
+    await settle(at);
+    expect(at.current.dropped.size).toBe(0);
+
+    act(() => at.current.match([suspect("a", { edits_fingerprint: "changed" })]));
+    expect([...at.current.dropped.keys()]).toEqual(["a"]);
+    expect(at.current.dropped.get("a")).toMatchObject({ turn: 90, fingerprint: "fp-a" });
+    act(() => at.current.closeDropped("a"));
+    expect(at.current.dropped.size).toBe(0);
+
+    accept(at, c, 90);
+    await settle(at);
+    act(() => at.current.match([suspect("c", { status: "fixed" })]));
+    expect([...at.current.dropped.keys()]).toEqual(["c"]);
+    accept(at, c, 270);
+    expect(at.current.dropped.size).toBe(0);
+  });
 });

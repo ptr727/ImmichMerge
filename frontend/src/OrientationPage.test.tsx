@@ -1,3 +1,4 @@
+import { SCAN_POLL_MS } from "./useScanPoll";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -104,7 +105,8 @@ function serve(queue: Suspect[]): Server {
     if (server.failReads !== null) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve(JSON.stringify({ detail: server.failReads })) });
     const status = parsed.searchParams.get("status");
     const source = parsed.searchParams.get("source");
-    const chosen = server.queue.filter((item) => (status === null || item.status === status) && (source === null || item.source === source));
+    const judged = (item: Suspect) => item.status === "pending" && item.opinions.length >= 2;
+    const chosen = server.queue.filter((item) => (status === null || item.status === status) && (source === null || item.source === source) && (parsed.searchParams.get("compared") !== "true" || judged(item)));
     const offset = Number(parsed.searchParams.get("offset"));
     const limit = Number(parsed.searchParams.get("limit"));
     const count = <K extends string>(names: K[], of: (item: Suspect) => K) =>
@@ -114,6 +116,7 @@ function serve(queue: Suspect[]): Server {
       counts: {
         source: count<SuspectSource>(["duplicates", "clip", "rotation", "import", "search", "flag"], (item) => item.source),
         status: count<SuspectStatus>(["pending", "dismissed", "fixed", "partner fixed"], (item) => item.status),
+        compared: server.queue.filter(judged).length,
       },
       suspects: chosen.slice(offset, offset + limit),
     });
@@ -2495,6 +2498,26 @@ describe("one photo at a time", () => {
     expect(shown()).toBe(id(1));
   });
 
+  it("goes on from a saved retry to the first photo still unanswered", async () => {
+    const server = await open(queue(3));
+    const real = globalThis.fetch;
+    let sent = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.endsWith("/dismiss") && sent++ === 0) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') });
+      return real(url, init);
+    });
+    key("ArrowRight");
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    key("d");
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    expect(shown()).toBe(id(2));
+    await waitFor(() => expect(screen.getByTestId("saved-status")).toBeTruthy());
+    key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(1)));
+  });
+
   it("forgets the wait once the user leaves a photo answered again", async () => {
     let release = () => {};
     const server = await lostUpright({ reply: new Promise<void>((resolve) => (release = resolve)) });
@@ -2639,5 +2662,240 @@ describe("one photo at a time", () => {
     expect(within(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).getByText("Switch between the four turns and one turn alone")).toBeTruthy();
     key("d");
     expect(shown()).toBe(id(1));
+  });
+});
+
+describe("the Find photos panel", () => {
+  const toggle = () => screen.getByRole("button", { name: "Find photos" });
+  const expanded = () => toggle().getAttribute("aria-expanded");
+  const running = { ...IDLE_CLIP, run: "1", state: "running", phase: "scoring", done: 5, total: 10 };
+  const listed = () => waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toMatch(/^\d+ suspects?$/));
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it("is closed while a suspect waits, and open while none does", async () => {
+    serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    expect(expanded()).toBe("false");
+    expect(screen.queryByRole("button", { name: "Scan duplicates" })).toBeNull();
+    cleanup();
+
+    serve([suspect(1, { status: "dismissed" })]);
+    render(<Harness />);
+    await listed();
+    expect(expanded()).toBe("true");
+    expect(screen.getByRole("button", { name: "Scan duplicates" })).toBeTruthy();
+  });
+
+  it("opens for the link that asks for it", async () => {
+    window.location.hash = "#/orientation?find";
+    try {
+      serve([suspect(1)]);
+      render(<Harness />);
+      await waitFor(() => expect(card(1)).toBeTruthy());
+      expect(expanded()).toBe("true");
+    } finally {
+      window.location.hash = "";
+    }
+  });
+
+  it("keeps the user's press over a later read and a layout change", async () => {
+    const server = serve([suspect(1), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    fireEvent.click(toggle());
+    fireEvent.click(screen.getByRole("radio", { name: "One at a time" }));
+    expect(expanded()).toBe("true");
+    fireEvent.click(toggle());
+    server.queue = [suspect(1, { status: "dismissed" })];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
+    fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
+    expect(expanded()).toBe("false");
+  });
+
+  it("shows a running scan and a failed one while closed, and reads the queue once when it ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const server = serve([suspect(1)]);
+      server.clip = running;
+      render(<Harness />);
+      await waitFor(() => expect(screen.getByTestId("find-running").textContent).toContain("CLIP scan"));
+      expect(expanded()).toBe("false");
+      expect(screen.getByTestId("find-status").textContent).toBe("Running: CLIP scan");
+      await waitFor(() => expect(card(1)).toBeTruthy());
+
+      const reads = server.gets.length;
+      server.clip = { ...IDLE_CLIP, run: "1", state: "error", error: "Machine learning is away" };
+      await wait(SCAN_POLL_MS);
+      await waitFor(() => expect(screen.getByTestId("find-failure").textContent).toContain("Machine learning is away"));
+      expect(screen.queryByTestId("find-running")).toBeNull();
+      expect(server.gets).toHaveLength(reads + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("makes the other rows read at once when one of them starts a scan", async () => {
+    const server = serve([suspect(1)]);
+    const real = globalThis.fetch;
+    let rotationReads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/orientation/rotation") rotationReads += 1;
+      if (url === "/api/orientation/clip" && init?.method === "POST") {
+        server.clip = running;
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(running), text: () => Promise.resolve(JSON.stringify(running)) });
+      }
+      return real(url, init);
+    });
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    await waitFor(() => expect(rotationReads).toBe(1));
+    fireEvent.click(toggle());
+    fireEvent.click(screen.getByRole("button", { name: "Start CLIP scan" }));
+    await waitFor(() => expect(rotationReads).toBeGreaterThan(1));
+  });
+});
+
+describe("the Filters menu", () => {
+  const button = () => screen.getByRole("button", { name: /^Filters/ });
+  const dialog = () => screen.queryByRole("dialog", { name: "Filters" });
+  const judged = [{ source: "clip" }, { source: "rotation" }] as unknown as Suspect["opinions"];
+  const compared = () => screen.getByRole("switch", { name: /Both detectors judged it/ });
+  const lastRead = (server: Server) => server.gets[server.gets.length - 1].searchParams;
+
+  async function open(queue: Suspect[]) {
+    const server = serve(queue);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    return server;
+  }
+
+  it("takes the focus, holds off the page's keys, and gives the focus back on Esc", async () => {
+    const server = await open([suspect(1)]);
+    act(() => button().focus());
+    fireEvent.click(button());
+    expect(dialog()!.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "d" });
+    fireEvent.keyDown(document.activeElement!, { key: "?" });
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(button());
+    expect(server.posts).toEqual([]);
+  });
+
+  it("names the one filter set, counts two, and clears them all with one press", async () => {
+    await open([suspect(1, { source: "clip", face_count: 0 }), suspect(2, { source: "search" })]);
+    expect(button().textContent).toBe("Filters");
+    filterBy(/^CLIP/);
+    await waitFor(() => expect(button().textContent).toBe("Filters: CLIP"));
+    openFilters();
+    fireEvent.click(screen.getByRole("radio", { name: "None" }));
+    expect(button().textContent).toBe("Filters: 2 set");
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(button().textContent).toBe("Filters");
+  });
+
+  it("asks only for the cards both detectors judged, under Pending, until another status is chosen", async () => {
+    const server = await open([suspect(1, { opinions: judged }), suspect(2), suspect(3, { status: "dismissed" })]);
+    fireEvent.click(screen.getByRole("radio", { name: /^All 3/ }));
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    openFilters();
+    await waitFor(() => expect(screen.getByTestId("compared-count").textContent).toBe("1"));
+    fireEvent.click(compared());
+    closeFilters();
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    expect(lastRead(server).get("compared")).toBe("true");
+    expect(lastRead(server).get("status")).toBe("pending");
+    expect(button().textContent).toBe("Filters: Both detectors judged it");
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Dismissed/ }));
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    expect(lastRead(server).get("compared")).toBeNull();
+    expect(button().textContent).toBe("Filters");
+  });
+});
+
+describe("the apply bar, card size, and messages", () => {
+  const bar = () => screen.getByTestId("accepted-bar");
+  const messages = () => screen.queryAllByTestId("answer-failure");
+
+  async function open(queue: Suspect[]) {
+    const server = serve(queue);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    return server;
+  }
+
+  it("shows the bar only with a selected card or an accepted turn, and leaves the focus on a card when it goes", async () => {
+    await open([suspect(1)]);
+    expect(bar().hidden).toBe(true);
+    press(1, " ");
+    expect(bar().hidden).toBe(false);
+    const clear = screen.getByRole("button", { name: "Clear selection" });
+    act(() => clear.focus());
+    fireEvent.click(clear);
+    expect(bar().hidden).toBe(true);
+    expect(document.activeElement).toBe(card(1));
+  });
+
+  it("keeps the chosen card size for the next visit", async () => {
+    await open([suspect(1)]);
+    fireEvent.click(screen.getByRole("radio", { name: "Large cards" }));
+    cleanup();
+    await open([suspect(1)]);
+    expect(screen.getByRole("radio", { name: "Large cards" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps a failed answer's message over another answer and a filter change, until it is closed", async () => {
+    const server = await open([suspect(1), suspect(2)]);
+    server.refuse = true;
+    press(1, "d");
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    server.refuse = false;
+    press(2, "d");
+    await waitFor(() => expect(card(2).dataset.status).toBe("dismissed"));
+    fireEvent.click(screen.getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    expect(messages()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Close the message about Photo 000001" }));
+    expect(messages()).toHaveLength(0);
+  });
+
+  it("takes a failed answer's message back once the answer is saved", async () => {
+    const server = await open([suspect(1), suspect(2)]);
+    server.refuse = true;
+    press(1, "d");
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
+    server.refuse = false;
+    await waitFor(() => {
+      press(1, "d");
+      expect(card(1).dataset.status).toBe("dismissed");
+    });
+    await waitFor(() => expect(messages()).toHaveLength(0));
+  });
+
+  it("says when a read drops an accepted turn, and offers that photo again one at a time", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve([suspect(1), suspect(2), suspect(3)]);
+    render(<Harness />);
+    const shown = () => screen.queryByTestId("single-photo")?.dataset.assetId;
+    const load = () => act(() => screen.queryAllByTestId("turn-tile").forEach((tile) => void fireEvent.load(tile.querySelector("img")!)));
+    const key = (name: string) => {
+      load();
+      fireEvent.keyDown(document.body, { key: name });
+    };
+    await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(shown()).toBe(suspect(2).asset_id));
+    server.queue = [suspect(1, { edits_fingerprint: "changed" }), suspect(2), suspect(3)];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getByTestId("turn-dropped").textContent).toContain("Photo 000001"));
+    expect(shown()).toBe(suspect(2).asset_id);
+    key("d");
+    await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
   });
 });
