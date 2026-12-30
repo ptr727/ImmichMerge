@@ -175,6 +175,8 @@ describe("Duplicates page", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Same/ }));
     expect(server.posts).toHaveLength(1);
     expect(fireEvent.keyDown(screen.getByRole("button", { name: /^Same/ }), { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(screen.getByRole("button", { name: /^Same/ }), { key: "Tab", repeat: true })).toBe(true);
+    expect(fireEvent.keyDown(screen.getByRole("button", { name: /^Same/ }), { key: "PageDown", repeat: true })).toBe(true);
     await act(async () => release());
     await shows(2);
     expect(answers(server)).toEqual(["different"]);

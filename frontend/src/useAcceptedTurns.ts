@@ -3,7 +3,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { acceptBulkTurns, acceptTurn, messageOf, readTurns, removeTurns } from "./api";
 import { EMPTY_REVIEW, acceptedEntries, drop, isAccepted, reconcile, type AcceptedEntry, type BulkResult, type Review, type ReviewEntry } from "./SuspectCard";
-import type { StoredTurn, Suspect } from "./types";
+import type { StoredTurn, Suspect, Turn } from "./types";
 
 export interface AcceptedTurns {
   review: Review;
@@ -30,6 +30,9 @@ export interface AcceptedTurns {
 
 const NO_FAILURES: ReadonlyMap<string, string> = new Map();
 
+const without = (failed: ReadonlyMap<string, string>, assetIds: readonly string[]): ReadonlyMap<string, string> =>
+  assetIds.some((id) => failed.has(id)) ? new Map([...failed].filter(([id]) => !assetIds.includes(id))) : failed;
+
 // `onDropped` is told each asset whose entry was dropped by something other than the user's own change to its card.
 export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => void): AcceptedTurns {
   const [review, setReview] = useState<Review>(EMPTY_REVIEW);
@@ -39,6 +42,8 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   const reviewRef = useRef(review);
   // The accepted turns as the server last answered them, which a failed write puts back.
   const stored = useRef(new Map<string, AcceptedEntry>());
+  // The turn each failed write would have left stored, or null for a removal.
+  const unsaved = useRef(new Map<string, Turn | null>());
   // Each card's unanswered writes, and the clock when its last one was made or answered.
   // A read that started before then says nothing about the card.
   const writes = useRef(new Map<string, { open: number; at: number }>());
@@ -73,6 +78,12 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const next = new Map<string, ReviewEntry>([...picks, ...answered, ...kept]);
       stored.current = new Map([...answered, ...[...stored.current].filter(([id]) => newer(id))]);
       commit(next);
+      // A write can be stored and its answer lost, which this read then shows.
+      const landed = [...unsaved.current].filter(([id, turn]) => !newer(id) && (answered.get(id)?.turn ?? null) === turn).map(([id]) => id);
+      if (landed.length > 0) {
+        for (const id of landed) unsaved.current.delete(id);
+        setFailed((previous) => without(previous, landed));
+      }
       const gone = [...before.keys()].filter((id) => !next.has(id));
       if (gone.length > 0) onDropped(gone);
     },
@@ -113,13 +124,15 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   // `entry` is what the server holds for the cards once the write is answered, or null where it holds no turn.
   const save = useCallback(
     (assetIds: readonly string[], call: () => Promise<unknown>, entry: AcceptedEntry | null) => {
+      // Only the latest save of a card can fail it.
+      for (const id of assetIds) unsaved.current.delete(id);
+      setFailed((previous) => without(previous, assetIds));
       send(assetIds, call).then(
         () => {
           for (const id of assetIds) {
             if (entry === null) stored.current.delete(id);
             else stored.current.set(id, entry);
           }
-          setFailed((previous) => (assetIds.some((id) => previous.has(id)) ? new Map([...previous].filter(([id]) => !assetIds.includes(id))) : previous));
         },
         (error: unknown) => {
           // A later write for the same card decides what it shows.
@@ -132,6 +145,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
             else if (shown?.accepted === true) next.set(id, { ...shown, accepted: false, bulk: false });
           }
           commit(next);
+          for (const id of last) unsaved.current.set(id, entry?.turn ?? null);
           setFailed((previous) => new Map([...previous, ...last.map((id): [string, string] => [id, messageOf(error)])]));
           // The write may have been stored before its answer was lost, which only a read can tell.
           void read();
@@ -216,6 +230,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   const current = useCallback(() => reviewRef.current, []);
   const settled = useCallback(() => tail.current, []);
   const dismissFailed = useCallback(() => {
+    unsaved.current.clear();
     setFailed(NO_FAILURES);
     setBulkFailed(null);
   }, []);

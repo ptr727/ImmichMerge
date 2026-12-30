@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
+import { ARROWS, Arrow, Kbd, Progress, answerButton, refuseRepeat } from "./answerParts";
 import {
   DUPLICATES_EXPORT_URL,
   answerDuplicate,
@@ -77,9 +78,6 @@ export function useDuplicatesSession(): DuplicatesSession {
   return { memory, change, saves, setSaves, busyRef };
 }
 
-const answerButton =
-  `${buttonClass} inline-flex items-center gap-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-pressed:ring-2 aria-pressed:ring-accent`;
-
 const CHOICES: { choice: DuplicateChoice; label: string; key: string; title: string }[] = [
   { choice: "same", label: "Same", key: "S", title: "The two photos are the same photo (S)" },
   { choice: "different", label: "Different", key: "D", title: "The two photos are different photos (D)" },
@@ -87,17 +85,6 @@ const CHOICES: { choice: DuplicateChoice; label: string; key: string; title: str
 ];
 
 const ANSWER_LABELS: Record<DuplicateChoice, string> = { same: "Same", different: "Different", skip: "Skipped" };
-
-const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-
-function Kbd({ children }: { children: string }) {
-  return <kbd className="rounded border border-line bg-surface px-1 font-mono text-xs">{children}</kbd>;
-}
-
-// A held Enter or Space would press the focused button over and over.
-const refuseRepeat = (event: ReactKeyboardEvent) => {
-  if (event.repeat) event.preventDefault();
-};
 
 interface PaneProps {
   label: string;
@@ -218,47 +205,6 @@ function AnswerStrip({ memory }: { memory: DuplicatesMemory }) {
           )}
         </>
       )}
-    </div>
-  );
-}
-
-interface ArrowProps {
-  label: string;
-  shortcuts: string;
-  title: string;
-  disabled: boolean;
-  onPress: () => void;
-  children: ReactNode;
-}
-
-// As tall as the pair, with the chevron held in view where the stacked photos scroll.
-function Arrow({ label, shortcuts, title, disabled, onPress, children }: ArrowProps) {
-  return (
-    <button
-      type="button"
-      className={`${buttonClass} flex w-10 shrink-0 flex-col items-center px-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-40`}
-      aria-label={label}
-      aria-disabled={disabled}
-      aria-keyshortcuts={shortcuts}
-      title={title}
-      onKeyDown={refuseRepeat}
-      onClick={onPress}
-    >
-      <span className="sticky top-4 bottom-4 my-auto">{children}</span>
-    </button>
-  );
-}
-
-function Progress({ doc, running }: { doc: DuplicatesDocument; running: boolean }) {
-  const done = doc.same + doc.different + doc.skip;
-  const total = done + doc.waiting;
-  if (total === 0) return null;
-  return (
-    <div className="ml-auto flex flex-wrap items-center gap-2 tabular-nums" data-testid="answer-progress">
-      <progress aria-label="Pairs answered" value={done} max={total} className="w-40" />
-      <span>
-        {done} of {total} answered, {doc.waiting} left{running ? ", and more are being found" : ""}
-      </span>
     </div>
   );
 }
@@ -602,7 +548,9 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
             <Kbd>Z</Kbd>
           </button>
           <AnswerStrip memory={memory} />
-          {doc !== null && <Progress doc={doc} running={running} />}
+          {doc !== null && (
+            <Progress noun="Pairs" done={doc.same + doc.different + doc.skip} left={doc.waiting} note={running ? ", and more are being found" : ""} />
+          )}
         </div>
       </div>
       {help && <ShortcutHelp duplicates onClose={() => setHelp(false)} />}

@@ -159,6 +159,76 @@ describe("useAcceptedTurns", () => {
     expect(at.current.failed.size).toBe(0);
   });
 
+  // The server stores the write and its answer is lost.
+  const loseAnswers = () => {
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const answer = await real(url, init);
+      if (init?.method === "POST") throw new Error("lost");
+      return answer;
+    });
+    return () => vi.stubGlobal("fetch", real);
+  };
+
+  it("takes back a failure once a read shows that the write was stored, an accept or a removal", async () => {
+    const at = browser();
+    const restore = loseAnswers();
+    accept(at, a, 90);
+    await settle(at);
+    await waitFor(() => expect(at.current.failed.size).toBe(0));
+    expect(shown(at.current)).toEqual([["a", 90, false]]);
+    act(() => at.current.edit(["a"], clearAccepted));
+    await settle(at);
+    await waitFor(() => expect(at.current.readError).toBeNull());
+    await waitFor(() => expect(at.current.failed.size).toBe(0));
+    expect(held()).toEqual([]);
+    restore();
+  });
+
+  it("keeps a failure where a read that started before the write lands late, or shows another turn", async () => {
+    server.held = [{ item: { asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }, bulk: false }];
+    const early = await server.answer("/api/orientation/turns");
+    server.held = [];
+    const at = browser();
+    let open = () => {};
+    const gated = new Promise<void>((resolve) => (open = resolve));
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (init?.method === "POST" ? real(url, init) : gated.then(() => early)));
+    const reading = at.current.read();
+    vi.stubGlobal("fetch", real);
+    server.refuse = "away";
+    server.failReads = "away";
+    accept(at, a, 90);
+    await settle(at);
+    await waitFor(() => expect(at.current.failed.get("a")).toBe("away"));
+    await act(async () => {
+      open();
+      await reading;
+    });
+    expect(at.current.failed.get("a")).toBe("away");
+    server.failReads = null;
+    server.held = [{ item: { asset_id: "a", turn: 180, edits_fingerprint: a.edits_fingerprint }, bulk: false }];
+    await read(at);
+    expect(at.current.failed.get("a")).toBe("away");
+    server.held = [{ item: { asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }, bulk: false }];
+    await read(at);
+    expect(at.current.failed.size).toBe(0);
+  });
+
+  it("drops an earlier failure when the card is saved again, before that save is answered", async () => {
+    const at = browser();
+    server.refuse = "away";
+    accept(at, a, 90);
+    await settle(at);
+    await waitFor(() => expect(at.current.failed.size).toBe(1));
+    server.refuse = null;
+    const open = gate();
+    toggle(at, a);
+    expect(at.current.failed.size).toBe(0);
+    open();
+    await settle(at);
+  });
+
   it("ignores what a read started before a change says about that card", async () => {
     server.held = [a, b].map((item) => ({ item: { asset_id: item.asset_id, turn: 90, edits_fingerprint: item.edits_fingerprint }, bulk: false }));
     const at = browser();

@@ -473,6 +473,29 @@ The grid filters by source, by face count, and by status.
 A sideways photo often has no detected faces, so the face count filter helps find them.
 Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, and Restore brings it back.
 
+### One Photo at a Time
+
+The **Layout** switch shows the suspects as a **Grid** of cards, or **One at a time**, and the browser keeps the choice.
+The grid is for the easy cards, where many fit on a screen.
+One at a time shows one photo large, in its four turns, with its answers under it.
+The scans, and on a narrow screen the filters, are behind **Scans and filters** there.
+
+- 1 to 4 pick, as on a card, and a press on a turn picks it too.
+- Enter accepts the pick, D says the photo is **Already upright**, and X says **Can't tell**.
+- Each of those answers goes on. Under **Pending** it goes to the next photo with no answer, and otherwise to the next listed one.
+An answer waits for the photo to load, and one that fails to load is passed with Right.
+- F shows one turn alone at full size, and 1 to 4 then change it in place.
+- With a turned picture alone on screen, D does nothing until 1 shows the photo as it is.
+- Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
+- Left or B goes to the photo before, and Right goes on and records nothing.
+
+A photo you dismissed is still reached with Previous, and Enter restores it.
+Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
+The failed photo is also the first one offered after your next answer.
+Where the photo was dismissed already with another answer, the page says which, and Enter or D restores it first.
+When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
+Cards cannot be selected in this layout, and **Apply N accepted** stays.
+
 ### Turning Photos
 
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.

@@ -49,6 +49,21 @@ const orientationKeys: [string, string][] = [
   ["?", "Show this help"],
 ];
 
+const orientationSingleKeys: [string, string][] = [
+  ["2, 3, 4", "Pick a turn of 90°, 180°, or 270° clockwise"],
+  ["1", "Pick the current picture, which says the photo is upright, dropping any acceptance"],
+  ["Enter", "Accept the pick and go on: keep the photo as is, or queue the picked turn. Un-accept a queued one, or restore a dismissed suspect"],
+  ["D", "Already upright: keep as is, dismissing the suspect, or restore a dismissed one. In one turn alone, only while it shows 1"],
+  ["X", "Can't tell, dismissing a photo with no clear way up, or restore a dismissed one"],
+  ["F", "Switch between the four turns and one turn alone"],
+  ["Z", "Toggle between the whole photo and zoomed"],
+  ["Arrows", "While zoomed, move the photo"],
+  ["B, Left", "Previous photo"],
+  ["Right", "Next photo, recording nothing"],
+  ["Esc", "Close this help or a dialog"],
+  ["?", "Show this help"],
+];
+
 const duplicatesKeys: [string, string][] = [
   ["S", "The two photos are the same photo"],
   ["D", "They are different photos"],
@@ -83,19 +98,21 @@ interface Props {
   browser?: boolean;
   // The Orientation tab's keys, which win over `browser`.
   orientation?: boolean;
+  // With `orientation`, the keys of its one-at-a-time view.
+  single?: boolean;
   // The Duplicates page's keys, which win over `browser`.
   duplicates?: boolean;
   // The keys of the workbench's view of a person's own faces.
   faces?: boolean;
 }
 
-export default function ShortcutHelp({ onClose, browser = false, orientation = false, duplicates = false, faces = false }: Props) {
+export default function ShortcutHelp({ onClose, browser = false, orientation = false, single = false, duplicates = false, faces = false }: Props) {
   const [title, rows] = faces
     ? ["This person's faces", faceKeys]
     : duplicates
     ? ["Duplicates", duplicatesKeys]
     : orientation
-      ? ["Orientation", orientationKeys]
+      ? ["Orientation", single ? orientationSingleKeys : orientationKeys]
       : browser
         ? ["People browser", browserKeys]
         : ["Workbench", keys];
@@ -127,6 +144,7 @@ export default function ShortcutHelp({ onClose, browser = false, orientation = f
         </div>
         <KeyTable title={title} rows={rows} />
         {orientation && <p className="mt-3 text-muted">Enter accepts one card, and Accept all proposed turns takes many CLIP turns. Nothing is sent until you apply, and the confirmation shows each preview first.</p>}
+        {orientation && <p className="mt-2 text-muted">D means upright here, and different on the Duplicates page.</p>}
         {browser && !orientation && <p className="mt-3 text-muted">Change person in the workbench header comes back here, to the same place.</p>}
       </div>
     </div>

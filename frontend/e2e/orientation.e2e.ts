@@ -3,6 +3,7 @@ import { MERGE, SMALL } from "./env";
 import {
   acceptTurn,
   cards,
+  chooseLayout,
   firstPersonId,
   fixedCard,
   heldDetection,
@@ -16,6 +17,7 @@ import {
   orientationRun,
   runItem,
   showFixed,
+  singlePhoto,
   suspectCard,
   suspectCards,
   suspectsOf,
@@ -190,7 +192,7 @@ test.describe("Orientation tab", () => {
     await expect(card.getByRole("button", { name: "Accept", exact: true })).toBeDisabled();
     await expect(card.getByTestId("accept-status")).toHaveText("Pick the upright option");
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Pick the upright option first, with 1, 2, 3, or 4.");
+    await expect(page.getByTestId("orientation-note")).toHaveText("Photo 000002: Pick the upright option first, with 1, 2, 3, or 4.");
     await expect(card).toHaveAttribute("data-accepted", "false");
 
     await page.keyboard.press("3");
@@ -719,6 +721,75 @@ test.describe("Orientation tab", () => {
     held = false;
     await expect(note).toHaveCount(0);
     await page.unroute("**/api/merge/current");
+  });
+
+  test("shows a wide and a tall photo whole in all four turns, one at a time, with no page scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shapes = new Set<string>();
+    for (const n of [1, 2]) {
+      await expect(singlePhoto(page)).toHaveAttribute("data-asset-id", orientationAsset(n));
+      const tiles = page.getByTestId("turn-tile");
+      await expect(tiles).toHaveCount(4);
+      await expect.poll(() => tiles.locator("img:not([data-testid])").evaluateAll((images) => images.every((image) => (image as HTMLImageElement).complete))).toBe(true);
+      const boxes = await tiles.evaluateAll((frames) =>
+        frames.map((frame) => {
+          const image = frame.querySelector("img")!;
+          const [outer, inner] = [frame.getBoundingClientRect(), image.getBoundingClientRect()];
+          return {
+            natural: image.naturalWidth / image.naturalHeight,
+            angle: Number((frame as HTMLElement).dataset.angle),
+            drawn: inner.width / inner.height,
+            inside: inner.left >= outer.left - 0.5 && inner.top >= outer.top - 0.5 && inner.right <= outer.right + 0.5 && inner.bottom <= outer.bottom + 0.5,
+            fills: Math.abs(inner.width - outer.width) < 1 || Math.abs(inner.height - outer.height) < 1,
+          };
+        }),
+      );
+      for (const box of boxes) {
+        expect(box.inside && box.fills, JSON.stringify(box)).toBe(true);
+        expect(box.drawn).toBeCloseTo(box.angle % 180 === 0 ? box.natural : 1 / box.natural, 1);
+      }
+      shapes.add(boxes[0].natural > 1 ? "wide" : "tall");
+      await page.keyboard.press("ArrowRight");
+    }
+    expect([...shapes].sort()).toEqual(["tall", "wide"]);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(720);
+  });
+
+  test("answers one at a time, reaches the dismissed photo with Previous, restores it, and keeps the photo in the grid", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    // The answers wait for the picture, also for one preloaded and so taken from the browser's cache.
+    const answerable = page.getByTestId("answer-bar").getByRole("button", { name: /^Already upright/ });
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await expect.poll(() => page.getByTestId("preload").evaluate((image) => (image as HTMLImageElement).complete)).toBe(true);
+    await page.keyboard.press("ArrowRight");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("ArrowLeft");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("d");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await page.getByRole("button", { name: "Previous photo" }).click();
+    await expect(shown).toHaveAttribute("data-status", "dismissed");
+    await page.getByTestId("answer-bar").getByRole("button", { name: /^Restore/ }).click();
+    await expect(shown).toHaveAttribute("data-status", "pending");
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("3");
+    await page.keyboard.press("Enter");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
+    await page.keyboard.press("z");
+    await expect(page.getByTestId("turn-tile").first()).toHaveAttribute("data-scale", "3.00");
+    await chooseLayout(page, "Grid");
+    await expect(suspectCard(page, 2)).toBeFocused();
+    await expect(suspectCard(page, 1)).toHaveAttribute("data-accepted", "true");
+    await restoreSuspect(page, 1);
   });
 
   test("the source actions queue what the scan and the smart search find", async ({ page }) => {
