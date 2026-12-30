@@ -1,8 +1,8 @@
 // The Duplicates page's grid card, and what it shares with the One at a time view.
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { Kbd, answerButton, refuseRepeat } from "./answerParts";
 import { assetUrl } from "./api";
-import { DENSITIES, type Density } from "./CandidateGrid";
+import { type Density } from "./CandidateGrid";
 import { pairKey, type Seen } from "./duplicates";
 import { CheckIcon } from "./icons";
 import type { DuplicateChoice, DuplicatePair, DuplicateResult } from "./types";
@@ -23,30 +23,6 @@ export const RESULTS_HELD = "The result shows once all the pairs in the grid are
 
 // The least width of a card at each size, which sets how many stand in a row.
 export const CARD_WIDTHS: Record<Density, number> = { small: 400, medium: 600, large: 760 };
-
-export function useStoredSize(key: string): [Density, (size: Density) => void] {
-  const [size, setSize] = useState<Density>(() => {
-    try {
-      const stored = window.localStorage.getItem(key);
-      return stored !== null && Object.hasOwn(DENSITIES, stored) ? (stored as Density) : "medium";
-    } catch {
-      // Storage the browser refuses leaves the default.
-      return "medium";
-    }
-  });
-  const keep = useCallback(
-    (next: Density) => {
-      setSize(next);
-      try {
-        window.localStorage.setItem(key, next);
-      } catch {
-        // The choice then lasts as long as the page.
-      }
-    },
-    [key],
-  );
-  return [size, keep];
-}
 
 export function AnswerLine({ result, held, label, testId, className = "" }: { result: DuplicateResult; held: boolean; label: string; testId: string; className?: string }) {
   return (

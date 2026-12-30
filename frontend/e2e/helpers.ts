@@ -188,8 +188,15 @@ export const suspectCards = (page: Page) => page.locator('[data-testid="suspect-
 export const suspectCard = (page: Page, n: number) => page.locator(`[data-asset-id="${orientationAsset(n)}"]`);
 
 // Picks an option of one of the Orientation tab's filters.
-export const orientationFilter = (page: Page, group: "Source" | "Status" | "Faces", option: RegExp) =>
-  page.getByRole("radiogroup", { name: group }).getByRole("radio", { name: option }).click();
+// The status stands in the review row, and the source and the faces in the Filters menu.
+export async function orientationFilter(page: Page, group: "Source" | "Status" | "Faces", option: RegExp): Promise<void> {
+  const radio = page.getByRole("radiogroup", { name: group }).getByRole("radio", { name: option });
+  if (group === "Status") return radio.click();
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await radio.click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Filters" })).toHaveCount(0);
+}
 
 export interface SuspectSummary {
   asset_id: string;

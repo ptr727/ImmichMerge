@@ -6,7 +6,7 @@ import { useSize, useZoomGestures } from "./hooks";
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
 import { fitRect } from "./logic";
 import { plural } from "./merge";
-import { buttonClass } from "./Modal";
+import { buttonClass, primaryClass } from "./Modal";
 import { SETTLE_MS } from "./ScanControls";
 import {
   ANGLES,
@@ -36,7 +36,9 @@ import {
   noteAgain,
   canStepBack,
   clearError,
+  closeReopen,
   currentSeen,
+  failureNow,
   fromTurned,
   listedIndex,
   noteDropped,
@@ -47,6 +49,7 @@ import {
   showSeen,
   stepBack,
   stepNext,
+  stepToOpen,
   toTurned,
   walkProgress,
   type Pages,
@@ -197,6 +200,9 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
   onAccept: (suspect: Suspect) => boolean;
   onDismiss: (suspect: Suspect) => boolean;
   onCannotTell: (suspect: Suspect) => boolean;
+  // Takes every accepted turn out of the queue, and opens their apply confirmation.
+  onClearAccepted: () => void;
+  onApplyAccepted: () => void;
 }
 
 const SAVED_WAIT = "The answer was only just saved, so it waits a moment";
@@ -269,7 +275,16 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const natural: Size = held.natural ?? (suspect !== null && suspect.width > 0 && suspect.height > 0 ? { width: suspect.width, height: suspect.height } : { width: 1, height: 1 });
 
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => root.current?.focus({ preventScroll: true }), []);
+  // Whether the last thing focused was outside this view, which stands once that control goes and the focus with it.
+  const outside = useRef(false);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      outside.current = !(event.target instanceof Node && root.current?.contains(event.target));
+    };
+    document.addEventListener("focusin", onFocus);
+    root.current?.focus({ preventScroll: true });
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
 
   // When the reply to a photo answered again landed.
   // Its answer keys would restore it, so they wait a moment.
@@ -284,6 +299,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
   // The photo an answer key was refused on, for as long as the reason holds.
   const [hinted, setHinted] = useState<string | null>(null);
 
+  // The photo Enter last answered, until another is shown.
+  const [entered, setEntered] = useState<string | null>(null);
+  // No photo shows while the next one is looked for, which may turn out to be the same.
+  if (entered !== null && id !== null && entered !== id) setEntered(null);
+
   // A photo answered again after a failure may hold another answer, so the view stays on it.
   const goOn = (send: () => boolean, dismisses: boolean) => {
     if (settling) {
@@ -297,7 +317,18 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const keeps = entry === undefined || entry.turn === 0;
   // Upright says so of the unturned picture, so it is taken only while that one is on screen.
   const unturnedHidden = alone && ran === null && suspect?.status === "pending" && shownAlone !== 0;
+  // What an answer key says of an answered photo.
+  const answered =
+    ran !== null || suspect === null
+      ? null
+      : suspect.status === "dismissed"
+        ? "This photo is already answered. The Restore button takes it back."
+        : suspect.status === "pending" && entry?.accepted === true
+          ? "This photo's turn is already accepted. Its button takes it back."
+          : null;
   if (hinted !== null && !(hinted === shownKey && (unturnedHidden || ran !== null || waiting !== null || settling))) setHinted(null);
+  const [told, setTold] = useState<string | null>(null);
+  if (told !== null && !(told === shownKey && answered !== null)) setTold(null);
   const refused = () => {
     if (ran === null && waiting === null) return false;
     setHinted(shownKey);
@@ -335,15 +366,23 @@ export default function OneAtATime(props: OneAtATimeProps) {
   };
 
   const earliest = !canStepBack(walk);
+  // A photo answered again after a failure may be followed by ones answered already.
+  const retried = id !== null && walk.again?.id === id;
   const nothingAhead =
-    walk.seek !== null ? !walk.ended || ahead === null || ahead.kind === "none" : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none");
+    walk.seek !== null
+      ? !walk.ended || ahead === null || ahead.kind === "none"
+      : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none" && !(retried && mode === "open" && walk.trail.some((item) => isOpen(item.suspect))));
   // Stepping off a photo says its error was seen, so an answer no longer comes back to it.
-  const leave = (previous: Walk) => (id === null ? previous : { ...clearError(previous, id), again: null });
+  const leave = (previous: Walk) => (id === null ? previous : { ...closeReopen(clearError(previous, id), id), again: null });
   const back = () => {
-    if (!earliest) setWalk((previous) => stepBack(leave(previous)));
+    if (earliest) return;
+    // The photo gone back to may be the one Enter last answered, and Enter may then restore it.
+    setEntered(null);
+    setWalk((previous) => stepBack(leave(previous)));
   };
   const forward = () => {
-    if (!nothingAhead) setWalk((previous) => stepNext(leave(previous), isOpen, mode));
+    if (nothingAhead) return;
+    setWalk((previous) => (retried && mode === "open" ? stepToOpen(leave(previous), isOpen) : stepNext(leave(previous), isOpen, mode)));
   };
   const zoom = () => {
     if (suspect !== null) setView(toggleZoom);
@@ -377,10 +416,23 @@ export default function OneAtATime(props: OneAtATimeProps) {
       }
       const letter = event.key.toLowerCase();
       const angle = angleForKey(event.key);
-      if (letter === "b") back();
-      else if (suspect === null) return;
+      if (letter === "b") {
+        back();
+        event.preventDefault();
+        return;
+      }
+      if (suspect === null) return;
+      // A key pressed in the panel, a menu, or any other control outside the view answers nothing.
+      const away = target === document.body ? outside.current : !root.current?.contains(target);
+      if (away && (angle !== null || event.key === "Enter" || letter === "d" || letter === "x")) return;
+      // An answer key never takes an answer back: D and X on a dismissed photo, and Enter pressed again before another photo.
+      const again = event.key === "Enter" ? entered === id : (letter === "d" || letter === "x") && suspect.status === "dismissed";
+      if (again && answered !== null && !settling) setTold(shownKey);
       else if (angle !== null) pick(angle);
-      else if (event.key === "Enter") accept();
+      else if (event.key === "Enter") {
+        if (!settling && waiting === null) setEntered(id);
+        accept();
+      }
       else if (letter === "d") upright();
       else if (letter === "x") cannotTell();
       else if (letter === "f") setAlone((previous) => !previous);
@@ -424,11 +476,24 @@ export default function OneAtATime(props: OneAtATimeProps) {
             : progress !== null && progress.left > 0
               ? `Nothing further is left to answer. ${plural(progress.left, "suspect", "suspects")} passed over: Previous walks back.`
               : "Nothing is left to answer.";
-  const error = id === null ? undefined : walk.errors.get(id)?.text;
+  const failure = id === null ? undefined : walk.errors.get(id);
+  const error = failure === undefined ? undefined : failureNow(failure, suspect?.status);
   const unsaved = [...walk.errors].filter(([other]) => other !== id);
   const droppedTurn = id !== null && entry?.accepted !== true && suspect?.status === "pending" ? walk.dropped.get(id) : undefined;
   const hint =
-    hinted !== shownKey ? null : ran !== null ? "It takes no answer now. Press Right for another photo." : waiting !== null ? waiting : settling ? SAVED_WAIT : unturnedHidden ? "Press 1 to see the photo as it is first" : null;
+    told === shownKey
+      ? answered
+      : hinted !== shownKey
+        ? null
+        : ran !== null
+          ? "It takes no answer now. Press Right for another photo."
+          : waiting !== null
+            ? waiting
+            : settling
+              ? SAVED_WAIT
+              : unturnedHidden
+                ? "Press 1 to see the photo as it is first"
+                : null;
   const said = hint ?? note;
   const link = suspect === null ? null : immichLink(externalUrl, `/photos/${suspect.asset_id}`);
   const plan = suspect === null ? null : acceptPlan(suspect, entry, accepted.length);
@@ -491,11 +556,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
       </div>
       {upcoming !== null && <img src={suspectImageUrl(upcoming)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />}
 
-      <div className="space-y-1 border-t border-line bg-panel px-3 py-2 text-sm" data-testid="answer-bar">
+      <div className="flex flex-col gap-1 border-t border-line bg-panel px-3 py-2 text-sm sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3" data-testid="answer-bar" style={{ "--answers": (unsaved.length > 0 ? 1 : 0) + (error !== undefined ? 1 : 0) + 2 } as CSSProperties}>
         {unsaved.length > 0 && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
+          <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
             <span>
-              {photoLabel({ asset_id: unsaved[0][0] })} was not saved. {unsaved[0][1].text}
+              {photoLabel({ asset_id: unsaved[0][0] })} was not saved. {failureNow(unsaved[0][1], walk.trail.find((item) => item.suspect.asset_id === unsaved[0][0])?.suspect.status)}
               {unsaved.length > 1 && ` (${unsaved.length - 1} more)`}
             </span>
             <button type="button" className={buttonClass} title="Go to the photo whose answer was not saved" onClick={pressed(() => setWalk((previous) => showSeen(previous, unsaved[0][0])))}>
@@ -504,11 +569,14 @@ export default function OneAtATime(props: OneAtATimeProps) {
           </div>
         )}
         {error !== undefined && (
-          <p role="alert" className="text-bad-fg" data-testid="answer-error">
-            {error}
+          <p className="col-span-full text-bad-fg">
+            <span role="alert" data-testid="answer-error">
+              {error}
+            </span>
+            {failure?.retrying === true && <span data-testid="retrying"> Trying again...</span>}
           </p>
         )}
-        <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:h-5 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">
+        <div className="flex min-h-5 flex-wrap items-center gap-x-3 sm:col-start-1 sm:h-5 sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap" data-testid="single-facts">
           {suspect !== null && (
             <>
               <span className="font-semibold">{photoLabel(suspect)}</span>
@@ -552,7 +620,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             </p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-[var(--answers)]">
           <button
             type="button"
             className={`${answerButton} min-w-48 justify-center`}
@@ -629,15 +697,49 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <button type="button" className={buttonClass} disabled={suspect === null} aria-keyshortcuts="Z" title="Toggle between the whole photo and zoomed (Z). The wheel zooms and a drag moves it." onClick={once(zoom)}>
             Zoom <Kbd>Z</Kbd>
           </button>
-          {progress !== null ? (
-            <Progress noun="Photos" done={progress.answered} left={progress.left} />
-          ) : (
-            position !== null && (
-              <span className="ml-auto tabular-nums" data-testid="answer-progress">
-                Photo {position} of {total}
-              </span>
-            )
-          )}
+        </div>
+        {/* One line on a phone, so the accepted turns cost the photo no height. */}
+        <div className="flex items-center justify-between gap-2 sm:contents">
+          <div className="ml-auto flex min-w-0 justify-end max-sm:text-xs max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0">
+            {progress !== null ? (
+              <Progress noun="Photos" done={progress.answered} left={progress.left} />
+            ) : (
+              position !== null && (
+                <span className="tabular-nums" data-testid="answer-progress">
+                  Photo {position} of {total}
+                </span>
+              )
+            )}
+          </div>
+          {/* Beside the buttons on a wider screen, and reserved while empty, so nothing moves when the first turn is accepted. */}
+          <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible" : ""}`} data-testid="accepted-bar">
+            <span data-testid="accepted-count" className="font-semibold tabular-nums max-sm:sr-only">
+              {plural(accepted.length, "turn", "turns")} accepted
+            </span>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={accepted.length === 0}
+              title={accepted.length === 0 ? "No turn has been accepted yet" : "Take every accepted turn out of the queue"}
+              onClick={pressed(props.onClearAccepted)}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className={primaryClass}
+              disabled={accepted.length === 0 || runBlock !== null}
+              title={
+                runBlock ??
+                (accepted.length === 0
+                  ? "No turn has been accepted yet"
+                  : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies")
+              }
+              onClick={props.onApplyAccepted}
+            >
+              Apply {accepted.length} accepted
+            </button>
+          </div>
         </div>
       </div>
     </div>

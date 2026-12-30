@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { refuseRepeat } from "./answerParts";
 import { HourglassIcon, SpinnerIcon } from "./icons";
 import { buttonClass } from "./Modal";
+import { useScanRow } from "./scanPanel";
 import { aboutLeft, agoText } from "./timeLeft";
 import type { useScanRun } from "./useScanPoll";
 
@@ -61,13 +62,15 @@ interface ScanRowProps {
   testId: string;
   label: string;
   labelTitle?: string;
+  // One line on what it finds.
+  about?: string;
   button: ReactNode;
   running: boolean;
   className?: string;
   children?: ReactNode;
 }
 
-export function ScanRow({ testId, label, labelTitle, button, running, className = "basis-full", children }: ScanRowProps) {
+export function ScanRow({ testId, label, labelTitle, about, button, running, className = "basis-full", children }: ScanRowProps) {
   return (
     <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${className}`} data-testid={testId}>
       <span className="w-32 shrink-0 text-sm text-muted" title={labelTitle}>
@@ -83,6 +86,7 @@ export function ScanRow({ testId, label, labelTitle, button, running, className 
         )}
       </span>
       {children}
+      {about !== undefined && <span className="order-last basis-full text-xs text-muted">{about}</span>}
     </div>
   );
 }
@@ -108,6 +112,7 @@ interface Props<T extends ScanDocument> {
   name: string;
   startLabel?: string;
   labelTitle?: string;
+  about?: string;
   titles: ScanTitles;
   scan: ReturnType<typeof useScanRun<T>>;
   onStart: () => void;
@@ -133,6 +138,7 @@ export default function ScanControls<T extends ScanDocument>({
   name,
   startLabel = `Start ${name}`,
   labelTitle,
+  about,
   titles,
   scan,
   onStart,
@@ -152,11 +158,28 @@ export default function ScanControls<T extends ScanDocument>({
   const by = shown === null ? null : (startedBy?.(shown) ?? null);
   const stopLabel = `Stop ${name}`;
   const waiting = starting ? `The ${name} is being started` : stopping ? `The stop was requested and the ${name} is finishing its current step` : running ? null : blocked;
+  const figures = running && doc !== null && shown !== null
+    ? [done(shown), !stopping && pollError === null && secondsLeft !== null ? `${aboutLeft(secondsLeft)} left${moreSteps?.(shown) === true ? " in this step" : ""}` : ""]
+    : [];
+  useScanRow(
+    id,
+    {
+      running: doc === null && !starting ? null : running || starting,
+      run: doc?.run ?? null,
+      name: label,
+      detail: [starting ? "starting" : stopping ? "stopping" : doc === null ? "" : phase(doc), ...figures].filter((part) => part !== "").join(", "),
+      progress: running && doc !== null && doc.total > 0 ? { done: doc.done, total: doc.total } : null,
+      failures: [shown?.error ?? null, actionError, pollError].flatMap((failure) => (failure === null ? [] : [`${label}: ${failure}`])),
+      notes: [shown?.note ?? null, note].flatMap((text) => (text === null ? [] : [`${label}: ${text}`])),
+    },
+    scan.refresh,
+  );
   return (
     <ScanRow
       testId={`${id}-scan`}
       label={label}
       labelTitle={labelTitle}
+      about={about}
       running={running}
       className={className}
       button={

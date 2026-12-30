@@ -638,7 +638,7 @@ export interface SuspectUndo {
 
 export interface SuspectsPage {
   total: number;
-  counts: { source: Record<SuspectSource, number>; status: Record<SuspectStatus, number> };
+  counts: { source: Record<SuspectSource, number>; status: Record<SuspectStatus, number>; compared?: number };
   suspects: Suspect[];
 }
 
@@ -646,6 +646,7 @@ export interface SuspectQuery {
   source: SuspectSource | null;
   status: SuspectStatus | null;
   faces: FaceFilter;
+  compared?: boolean;
 }
 
 export interface ScanResult {

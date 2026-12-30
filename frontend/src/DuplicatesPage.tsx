@@ -36,11 +36,11 @@ import {
   type DuplicatesMemory,
 } from "./duplicates";
 import type { Density } from "./CandidateGrid";
-import DuplicateCard, { AnswerLine, CARD_WIDTHS, CHOICES, HOW_TO_ASK, MAYBE_REVISED, NOT_SETTLED, useStoredSize } from "./DuplicateCard";
-import { CardSizeControl } from "./gridControls";
+import DuplicateCard, { AnswerLine, CARD_WIDTHS, CHOICES, HOW_TO_ASK, MAYBE_REVISED, NOT_SETTLED } from "./DuplicateCard";
+import { CardSizeControl, useStoredDensity } from "./gridControls";
 import { useSize, useZoomGestures } from "./hooks";
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
-import { cardRows, columnsFor, fitRect, moveFocus, type MoveKey } from "./logic";
+import { cardRows, columnsFor, fitRect, moveFocus, withoutKeys, type MoveKey } from "./logic";
 import { shortId } from "./merge";
 import { buttonClass } from "./Modal";
 import PhotoAnalysis from "./PhotoAnalysis";
@@ -133,12 +133,6 @@ function revealed(memory: DuplicatesMemory, saves: Saves): Saves | null {
   return { ...saves, shown: new Set([...saves.shown, ...resulted]), withheld: new Set() };
 }
 
-function without<T>(map: ReadonlyMap<string, T>, keys: Iterable<string>): ReadonlyMap<string, T> {
-  const left = new Map(map);
-  for (const key of keys) left.delete(key);
-  return left;
-}
-
 export interface DuplicatesSession {
   memory: DuplicatesMemory;
   change: (update: (previous: DuplicatesMemory) => DuplicatesMemory) => void;
@@ -165,7 +159,7 @@ export function useDuplicatesSession(): DuplicatesSession {
   const [memory, change] = useState<DuplicatesMemory>(EMPTY_MEMORY);
   const [saves, setSaves] = useState<Saves>(NO_SAVES);
   const [layout, setLayout] = useStoredLayout("immichmerge.duplicatesLayout", "single");
-  const [size, setSize] = useStoredSize("immichmerge.duplicatesCardSize");
+  const [size, setSize] = useStoredDensity("immichmerge.duplicatesCardSize");
   const [focus, setFocus] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
 
@@ -191,7 +185,7 @@ export function useDuplicatesSession(): DuplicatesSession {
       setSaves((previous) => ({
         ...previous,
         pending,
-        failures: wanted.again || previous.failures.get(key)?.resent ? previous.failures : without(previous.failures, [key]),
+        failures: wanted.again || previous.failures.get(key)?.resent ? previous.failures : withoutKeys(previous.failures, [key]),
         withheld: wanted.hold && !previous.shown.has(key) ? new Set(previous.withheld).add(key) : previous.withheld,
       }));
       if (pending.length === 1) next();
@@ -208,7 +202,7 @@ export function useDuplicatesSession(): DuplicatesSession {
 
       const settledBy = (previous: Saves): Pick<Saves, "unconfirmed"> => {
         const left = outstanding();
-        return { unconfirmed: left.length === 0 ? without(previous.unconfirmed, [key]) : new Map(previous.unconfirmed).set(key, left) };
+        return { unconfirmed: left.length === 0 ? withoutKeys(previous.unconfirmed, [key]) : new Map(previous.unconfirmed).set(key, left) };
       };
       const doubt = () => setSaves((previous) => ({ ...previous, doubtful: new Set(previous.doubtful).add(key) }));
       // A lost save may have been handled on either side of another, which the server then marks as changed.
@@ -229,7 +223,7 @@ export function useDuplicatesSession(): DuplicatesSession {
         setSaves((previous) => {
           const resent = previous.failures.get(key)?.resent === true;
           let after = previous.failures;
-          if (failure === null) after = resent ? without(after, [key]) : after;
+          if (failure === null) after = resent ? withoutKeys(after, [key]) : after;
           else after = new Map(after).set(key, { ...failure, resent: (resent || sent.again === true) && !failure.gone });
           return { ...previous, ...settledBy(previous), pending: left, finished: previous.finished + 1, failures: after };
         });
@@ -272,7 +266,7 @@ export function useDuplicatesSession(): DuplicatesSession {
             ...previous,
             ...settledBy(previous),
             finished: previous.finished + 1,
-            failures: sentSince.length === 0 ? without(previous.failures, [key]) : previous.failures,
+            failures: sentSince.length === 0 ? withoutKeys(previous.failures, [key]) : previous.failures,
           }));
         }
         repair();
@@ -546,7 +540,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     if (notice === NOT_TAKEN_PICTURES) return cardSeen(card);
     return (notice === STILL_SAVING || notice === NOT_TAKEN_SAVING) && !pending.some((press) => pairKey(press.pair) === cardKey);
   });
-  if (stale.length > 0) setNotices((previous) => without(previous, stale.map(pairKey)));
+  if (stale.length > 0) setNotices((previous) => withoutKeys(previous, stale.map(pairKey)));
 
   // The time of the last move between the views, for the second click of a double click.
   const switched = useRef(0);
@@ -589,8 +583,8 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     };
   }, []);
 
-  const clearNotice = (cardKey: string) => setNotices((previous) => without(previous, [cardKey]));
-  const forget = (dropKeys: Iterable<string>) => setSaves((previous) => ({ ...previous, failures: without(previous.failures, dropKeys) }));
+  const clearNotice = (cardKey: string) => setNotices((previous) => withoutKeys(previous, [cardKey]));
+  const forget = (dropKeys: Iterable<string>) => setSaves((previous) => ({ ...previous, failures: withoutKeys(previous.failures, dropKeys) }));
   const isOpen = (card: DuplicatePair) => {
     const cardKey = pairKey(card);
     return (entries.get(cardKey)?.result ?? null) === null && !failures.get(cardKey)?.gone && !queued().some((press) => pairKey(press.pair) === cardKey);
@@ -683,7 +677,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     setFocus(firstKey);
     change((previous) => uncarded(previous, finishedCards));
     forget(finishedCards);
-    setNotices((previous) => without(previous, finishedCards));
+    setNotices((previous) => withoutKeys(previous, finishedCards));
     setMore((previous) => previous + 1);
   };
 
@@ -1044,7 +1038,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
                   Export
                 </button>
               )}
-              <button type="button" className={buttonClass} title="Show the keyboard shortcuts (?)" onClick={() => setHelp(true)}>
+              <button type="button" className={buttonClass} title="Show the keyboard shortcuts and how to answer (?)" onClick={() => setHelp(true)}>
                 Keys
               </button>
             </div>

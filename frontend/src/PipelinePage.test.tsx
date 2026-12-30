@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import PipelinePage from "./PipelinePage";
 import { blockerFor, sortedChecks } from "./pipeline";
 import { IdleObserver, quietPipeline } from "./testStubs";
 import type { CheckState, Pipeline, PipelineCheck, PipelineQueue, StepId } from "./types";
@@ -51,6 +52,31 @@ afterEach(() => {
   window.location.hash = "";
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("the Orientation step's link", () => {
+  const counts = (clip: number) => ({ source: { duplicates: 0, clip, rotation: 0, import: 0, search: 0, flag: 0 }, status: { pending: 0, dismissed: clip, fixed: 0, "partner fixed": 0 } });
+
+  it.each([
+    ["opens the Find photos panel when no scan has found a photo", 0, "#/orientation?find"],
+    ["stays plain once a scan has found one", 2, "#/orientation"],
+  ])("%s", async (_, found, href) => {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        const body = url.startsWith("/api/pipeline") ? pipeline : url.startsWith("/api/orientation/suspects") ? { total: 0, counts: counts(found), suspects: [] } : null;
+        if (body === null) return new Promise(() => {});
+        asked.push(url);
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+      }),
+    );
+    render(<PipelinePage />);
+    const link = await screen.findByRole("link", { name: "Open Orientation" });
+    await waitFor(() => expect(asked.some((url) => url.startsWith("/api/orientation/suspects"))).toBe(true));
+    await act(async () => {});
+    expect(link.getAttribute("href")).toBe(href);
+  });
 });
 
 describe("blockerFor", () => {

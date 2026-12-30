@@ -241,6 +241,13 @@ export function withoutIds(selected: ReadonlySet<string>, ids: readonly string[]
   return next;
 }
 
+// The map itself where it holds none of the keys, so React sees no change.
+export function withoutKeys<T>(map: ReadonlyMap<string, T>, keys: Iterable<string>): ReadonlyMap<string, T> {
+  const next = new Map(map);
+  for (const key of keys) next.delete(key);
+  return next.size === map.size ? map : next;
+}
+
 // Selected cards the slider or a filter hides stay selected and are counted apart from the visible ones.
 export function selectionCounts(
   selected: ReadonlySet<string>,

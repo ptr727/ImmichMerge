@@ -2,6 +2,7 @@ import { getJson, postJson } from "./api";
 import { clipCounts } from "./ClipScan";
 import { plural, scanNote, searchNote } from "./merge";
 import { ScanButton, ScanRow } from "./ScanControls";
+import { useScanRow } from "./scanPanel";
 import type { ClipScanState, Schedule, Tick } from "./types";
 import { useScanPoll, type ScanRefresh } from "./useScanPoll";
 
@@ -41,7 +42,7 @@ interface Props {
 }
 
 export default function AutomaticScans({ onChanged }: Props) {
-  const { data: schedule, error: pollError, actionError, note, acting, act } = useScanPoll<Schedule>({
+  const { data: schedule, error: pollError, actionError, note, acting, act, refresh } = useScanPoll<Schedule>({
     read: (signal) => getJson<Schedule>(SCHEDULE_URL, signal),
     isRunning: (next) => next.running,
     ended: (before, next) => (before.last?.finished_at ?? null) !== (next.last?.finished_at ?? null),
@@ -53,10 +54,27 @@ export default function AutomaticScans({ onChanged }: Props) {
   };
 
   const busy = schedule?.running === true || acting;
+  const last = schedule?.last ?? null;
+  useScanRow(
+    "automatic",
+    {
+      running: schedule === null ? null : schedule.running,
+      run: last?.finished_at ?? null,
+      name: "Automatic scans",
+      detail: "running",
+      progress: null,
+      failures: [last?.outcome === "failed" ? `the last run failed${last.reason === null ? "" : `: ${last.reason}`}` : null, actionError, pollError].flatMap((failure) =>
+        failure === null ? [] : [`Automatic scans: ${failure}`],
+      ),
+      notes: note === null ? [] : [`Automatic scans: ${note}`],
+    },
+    refresh,
+  );
   return (
     <ScanRow
       testId="automatic-scans"
       label="Automatic scans"
+      about="Runs the duplicate scan, the smart searches, and the CLIP scan on a schedule."
       running={schedule?.running === true}
       button={
         <ScanButton

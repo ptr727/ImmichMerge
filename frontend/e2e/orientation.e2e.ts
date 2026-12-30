@@ -50,6 +50,11 @@ const storedTurns = async (page: Page, base: string): Promise<string[]> => {
   return turns.map((turn) => turn.suspect.asset_id);
 };
 
+async function openFindPhotos(page: Page): Promise<void> {
+  const button = page.getByRole("button", { name: "Find photos" });
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+}
+
 test.describe("Orientation tab", () => {
   // The server keeps an accepted turn, so each spec takes back what it left.
   test.afterEach(async ({ page }) => {
@@ -117,7 +122,9 @@ test.describe("Orientation tab", () => {
     await expect(page.getByTestId("suspect-count")).toHaveText(`${expected.total} suspects`);
     expect(await shownIds(page)).toEqual(expected.suspects.map((suspect) => suspect.asset_id));
     const all = await suspectsOf(SMALL);
-    await expect(page.getByRole("radiogroup", { name: "Source" }).getByRole("radio", { name: /^All/ })).toHaveText(`All ${all.total}`);
+    await page.getByRole("button", { name: /^Filters/ }).click();
+    await expect(page.getByRole("radiogroup", { name: "Source" }).getByRole("radio", { name: `All ${all.total}` })).toBeChecked();
+    await page.keyboard.press("Escape");
 
     // The CLIP scan proposed a quarter turn for photo 1, and photo 4, found by the smart search, has none.
     await expect(suspectCard(page, 1).getByTestId("proposed-mark")).toHaveCount(1);
@@ -253,7 +260,7 @@ test.describe("Orientation tab", () => {
       await page.keyboard.press("3");
       await page.keyboard.press("Enter");
       await page.keyboard.press("d");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
       await expect(card).toHaveCount(0);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
       await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
@@ -261,7 +268,7 @@ test.describe("Orientation tab", () => {
       await orientationFilter(page, "Status", /^Dismissed/);
       await suspectCard(page, 5).focus();
       await page.keyboard.press("D");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await orientationFilter(page, "Status", /^Pending/);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
@@ -278,14 +285,14 @@ test.describe("Orientation tab", () => {
       for (const press of [() => page.keyboard.press("x"), () => suspectCard(page, 5).getByRole("button", { name: "Can't tell" }).click()]) {
         await suspectCard(page, 5).focus();
         await press();
-        await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+        await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
         await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
 
         await orientationFilter(page, "Status", /^Dismissed/);
         const dismissed = suspectCard(page, 5);
         await expect(dismissed.getByTestId("accept-status")).toHaveText("Can't tell");
         await dismissed.getByRole("button", { name: "Restore" }).click();
-        await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+        await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
         await orientationFilter(page, "Status", /^Pending/);
         await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
       }
@@ -302,7 +309,7 @@ test.describe("Orientation tab", () => {
       await page.keyboard.press("1");
       await expect(suspectCard(page, 5)).toHaveAttribute("data-status", "pending");
       await page.keyboard.press("Enter");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
 
@@ -311,7 +318,7 @@ test.describe("Orientation tab", () => {
       await expect(dismissed.getByTestId("accept-status")).toHaveText("Kept as is");
       await expect(dismissed.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
       await dismissed.getByRole("button", { name: "Restore" }).click();
-      await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await orientationFilter(page, "Status", /^Pending/);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
@@ -537,6 +544,7 @@ test.describe("Orientation tab", () => {
   test("turns only the first copy of a pair, names the refusal of the second, and unpairs it", async ({ page }) => {
     test.skip(MERGE === "", "the live runs need the merge stub");
     await openOrientation(page, MERGE);
+    await openFindPhotos(page);
     await page.getByRole("button", { name: "Scan duplicates" }).click();
     await expect(page.getByTestId("source-note")).toHaveText(/^Duplicate scan: 1 pair, /);
     await orientationFilter(page, "Source", /^Duplicates/);
@@ -563,7 +571,7 @@ test.describe("Orientation tab", () => {
 
     await orientationFilter(page, "Status", /^Partner fixed/);
     await suspectCard(page, 10).getByRole("button", { name: "Unpair" }).click();
-    await expect(page.getByTestId("orientation-note")).toHaveText("Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+    await expect(page.getByTestId("orientation-note")).toContainText("Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
     await expect(suspectCard(page, 10)).toHaveCount(0);
     await orientationFilter(page, "Status", /^Pending/);
     await expect(suspectCard(page, 10)).toHaveAttribute("data-status", "pending");
@@ -795,6 +803,7 @@ test.describe("Orientation tab", () => {
   test("the source actions queue what the scan and the smart search find", async ({ page }) => {
     await openOrientation(page, SMALL);
 
+    await openFindPhotos(page);
     await page.getByRole("button", { name: "Scan duplicates" }).click();
     await expect(page.getByTestId("source-note")).toHaveText(/^Duplicate scan: 1 pair, /);
     await orientationFilter(page, "Source", /^Duplicates/);
@@ -822,6 +831,7 @@ test.describe("Orientation tab", () => {
 
   test("the CLIP scan control shows its idle state and the reason a start is refused", async ({ page }) => {
     await openOrientation(page, SMALL);
+    await openFindPhotos(page);
     const rotation = page.getByTestId("rotation-scan");
     await expect(rotation.getByTestId("rotation-unavailable")).toContainText("IMMICHMERGE_ROTATION_MODEL is not set");
     await expect(rotation.getByRole("button", { name: "Start rotation scan" })).toBeDisabled();
@@ -839,8 +849,189 @@ test.describe("Orientation tab", () => {
 
   test("the automatic scans area shows the schedule beside the manual actions", async ({ page }) => {
     await openOrientation(page, SMALL);
+    await openFindPhotos(page);
     const automatic = page.getByTestId("automatic-scans");
     await expect(automatic.getByTestId("schedule-interval")).toHaveText("off");
     await expect(automatic.getByRole("button", { name: "Scan now" })).toBeEnabled();
+  });
+
+  test("leaves every card in its place when the apply bar comes, and reaches it by keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    await suspectCard(page, 1).focus();
+    const before = await suspectCard(page, 1).boundingBox();
+    await expect(page.getByTestId("accepted-bar")).toBeHidden();
+    await page.keyboard.press("Space");
+    await expect(page.getByTestId("accepted-bar")).toBeVisible();
+    expect(await suspectCard(page, 1).boundingBox()).toEqual(before);
+    // The last card scrolls clear of the bar.
+    await page.getByTestId("suspect-grid").evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    const bar = (await page.getByTestId("accepted-bar").boundingBox())!;
+    const last = (await suspectCards(page).last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(bar.y);
+    const clear = page.getByRole("button", { name: "Clear selection" });
+    for (let presses = 0; presses < 40 && !(await clear.evaluate((element) => element === document.activeElement)); presses++) await page.keyboard.press("Tab");
+    await expect(clear).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("accepted-bar")).toBeHidden();
+  });
+
+  test("keeps the card size over a reload, with the focused card in view", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const size = page.getByRole("radiogroup", { name: "Card size" });
+    // The focused card, since the others may leave the window with larger cards.
+    const width = async () => (await last.boundingBox())!.width;
+    // The last card of the queue, which larger cards push furthest down.
+    await suspectCards(page).last().focus();
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("data-asset-id"));
+    const last = page.locator(`[data-asset-id="${focused}"]`);
+    const medium = await width();
+    await size.getByRole("radio", { name: "Large cards" }).click();
+    await expect.poll(width, { message: `medium was ${medium}` }).toBeGreaterThan(medium * 1.3);
+    await expect(last).toBeInViewport();
+    await page.reload();
+    await suspectCards(page).first().waitFor();
+    await expect(size.getByRole("radio", { name: "Large cards" })).toBeChecked();
+    expect((await suspectCards(page).first().boundingBox())!.width).toBeGreaterThan(medium * 1.3);
+  });
+
+  test("keeps the photos high on a small desktop: one line for the scans and one row of filters", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const box = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;
+    const line = await box("find-line");
+    expect(line.height).toBeLessThanOrEqual(40);
+    expect((await box("review-row")).height).toBeLessThanOrEqual(40);
+    expect((await box("suspect-grid")).y).toBeLessThanOrEqual(130);
+    // The question ends the scans' line, so it takes no line of its own.
+    const question = (await page.getByText("Which way up should the photo be?").boundingBox())!;
+    expect(question.y).toBeGreaterThanOrEqual(line.y);
+    expect(question.y + question.height).toBeLessThanOrEqual(line.y + line.height);
+    // A note lies over the grid, so it moves no card.
+    const before = await suspectCard(page, 1).boundingBox();
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("orientation-note")).toBeVisible();
+    expect(await suspectCard(page, 1).boundingBox()).toEqual(before);
+  });
+
+  test("takes a press on the grid's note itself, and lets the last card be scrolled clear of it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") sent.push(request.url());
+    });
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    const note = page.getByTestId("grid-note");
+    await expect(note).toContainText("Pick the upright option first");
+    // Whatever button the note lies over, a press on the note reaches none.
+    const box = (await note.boundingBox())!;
+    expect(box.x + box.width / 2).toBeGreaterThan(640);
+    await page.mouse.click(box.x + 20, box.y + box.height / 2);
+    await page.getByTestId("suspect-grid").evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    const last = (await suspectCards(page).last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual((await note.boundingBox())!.y);
+    await note.getByRole("button", { name: "Close the note" }).click();
+    await expect(note).toBeHidden();
+    expect(sent).toEqual([]);
+  });
+
+  test("does not scroll the grid when the apply bar or the note goes while the focused card is out of sight", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const grid = page.getByTestId("suspect-grid");
+    const top = () => grid.evaluate((element) => element.scrollTop);
+    const away = async () => {
+      await grid.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+      // The card with the focus is out of the window, and its row may still be drawn.
+      await expect.poll(top).toBeGreaterThan(300);
+      return top();
+    };
+    for (const leave of [() => page.keyboard.press("Escape"), () => page.getByRole("button", { name: "Clear selection" }).click()]) {
+      await grid.evaluate((element) => element.scrollTo(0, 0));
+      await suspectCard(page, 1).focus();
+      await page.keyboard.press("Space");
+      await expect(page.getByTestId("accepted-bar")).toBeVisible();
+      const before = await away();
+      await leave();
+      await expect(page.getByTestId("accepted-bar")).toBeHidden();
+      await page.waitForTimeout(300);
+      expect(await top()).toBe(before);
+    }
+    await grid.evaluate((element) => element.scrollTo(0, 0));
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    const before = await away();
+    await page.getByRole("button", { name: "Close the note" }).click();
+    await page.waitForTimeout(300);
+    expect(await top()).toBe(before);
+  });
+
+  test("keeps a scan's failure readable on the closed line at every width, whatever else runs", async ({ page }) => {
+    const run = { run: "1", state: "running", done: 4200, total: 100000, added: 0, updated: 0, kept: 0, unscored: 0, error: null, note: null, started_at: "2026-01-01T00:00:00+00:00", ended_at: null };
+    await page.route("**/api/orientation/clip", (route) => route.fulfill({ json: { ...run, phase: "scoring", started_by: "person", classifier: null, model_check: null } }));
+    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ json: { ...run, state: "error", error: "Starting the machine learning service failed", phase: "library", waiting: 0, limit: 300, unavailable: null } }));
+    await page.route("**/api/orientation/schedule", (route) => route.fulfill({ json: { interval_hours: 6, next_run_at: null, running: true, last: null } }));
+    await openOrientation(page, SMALL);
+    const failure = page.getByTestId("find-failure");
+    for (const width of [640, 700, 768, 900, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(failure).toBeInViewport();
+      // The width in sight, since the line clips what runs past its own end.
+      const sight = await failure.evaluate((element) => {
+        const own = element.getBoundingClientRect();
+        const line = element.closest('[data-testid="find-scans"]')!.getBoundingClientRect();
+        return Math.min(own.right, line.right) - Math.max(own.left, line.left);
+      });
+      expect(sight, `at ${width}`).toBeGreaterThanOrEqual(150);
+    }
+  });
+
+  test("keeps the Filters menu in the window where its button wraps to the row's start", async ({ page }) => {
+    await page.route("**/api/orientation/suspects?**", async (route) => {
+      const answer = await route.fetch();
+      const page_ = await answer.json();
+      await route.fulfill({ json: { ...page_, counts: { ...page_.counts, compared: 1 } } });
+    });
+    await openOrientation(page, SMALL);
+    for (const width of [640, 660, 700, 768]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      const dialog = page.getByRole("dialog", { name: "Filters" });
+      const compared = dialog.getByRole("switch", { name: /Both detectors judged it/ });
+      if ((await compared.getAttribute("aria-checked")) !== "true") await compared.click();
+      await expect(compared).toHaveAttribute("aria-checked", "true");
+      const box = (await dialog.boundingBox())!;
+      expect(box.x, `at ${width}`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `at ${width}`).toBeLessThanOrEqual(width);
+      await dialog.getByRole("button", { name: "Close" }).click();
+    }
+  });
+
+  test("keeps the Filters menu where it opened while a filter in it is pressed", async ({ page }) => {
+    await page.route("**/api/orientation/suspects?**", async (route) => {
+      const answer = await route.fetch();
+      const page_ = await answer.json();
+      await route.fulfill({ json: { ...page_, counts: { ...page_.counts, compared: 1 } } });
+    });
+    await openOrientation(page, SMALL);
+    for (const width of [640, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      const dialog = page.getByRole("dialog", { name: "Filters" });
+      const compared = dialog.getByRole("switch", { name: /Both detectors judged it/ });
+      const opened = (await dialog.boundingBox())!;
+      for (const state of ["true", "false"]) {
+        await compared.click();
+        await expect(compared).toHaveAttribute("aria-checked", state);
+        const box = (await dialog.boundingBox())!;
+        expect([box.x, box.y], `at ${width}`).toEqual([opened.x, opened.y]);
+        expect(box.width, `at ${width}`).toBe(opened.width);
+      }
+      await dialog.getByRole("button", { name: "Close" }).click();
+    }
   });
 });

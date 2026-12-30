@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Suspect } from "./types";
-import { advance, answered, arrive, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, removeSeen, search, searchFailed, ranShown, showSeen, stepBack, stepNext, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
+import type { AcceptedEntry } from "./SuspectCard";
+import type { Suspect, SuspectQuery } from "./types";
+import { advance, answered, arrive, closeReopen, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, noteQueued, removeSeen, reopenSeen, retryAnswer, search, searchFailed, ranShown, showSeen, stepBack, stepNext, stepToOpen, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
 
 const suspect = (n: number, patch: Partial<Suspect> = {}): Suspect => ({
   asset_id: `a${n}`,
@@ -139,6 +140,14 @@ describe("the walk", () => {
     const back = stepBack(walk);
     expect([ids(back), back.at, back.ran]).toEqual([["a1", "a3"], 0, null]);
   });
+
+  it("does not go back to a failed photo while it is tried again", () => {
+    const pages = listing(suspect(1), suspect(2), suspect(3));
+    const failed = failAnswer(walked(pages, 0, 1), "a1", no);
+    expect(advance(failed, open, "open").at).toBe(0);
+    const again = retryAnswer(failed, "a1", true);
+    expect(advance(again, open, "open").at).not.toBe(0);
+  });
 });
 
 describe("walkProgress", () => {
@@ -165,3 +174,67 @@ describe("turned views", () => {
     }
   });
 });
+
+describe("a photo to be offered again", () => {
+  const [a, b, c] = [suspect(1), suspect(2), suspect(3)];
+  const pages = listing(a, b, c);
+  // Photo 1 was accepted and left, so it counts as answered until a read drops its turn.
+  const accepted = () => noteQueued(walked(pages, 0, 1), "a1", true);
+
+  it("is unanswered again, once for each drop, and not where it was never seen", () => {
+    const walk = accepted();
+    const reopened = reopenSeen(walk, "a1", 1);
+    expect([walk.queued.has("a1"), reopened.queued.has("a1"), reopened.reopen.has("a1")]).toEqual([true, false, true]);
+    expect(reopenSeen(reopened, "a1", 1)).toBe(reopened);
+    expect(reopenSeen(walk, "a3", 1)).toBe(walk);
+  });
+
+  it("comes next after an answer, and no longer once it is accepted again or dismissed", () => {
+    const reopened = reopenSeen(accepted(), "a1", 1);
+    expect(advance(reopened, open, "open").at).toBe(0);
+    expect(noteQueued(reopened, "a1", true).reopen.size).toBe(0);
+    expect(noteDismissed(reopened, "a1", true).reopen.size).toBe(0);
+    expect(closeReopen(reopened, "a1").reopen.size).toBe(0);
+  });
+
+  it("is found by the search behind the photo shown, though it was seen", () => {
+    const walk = reopenSeen(noteQueued(walked(pages, 0, 1, 2), "a1", true), "a1", 1);
+    expect(nextOf(walk, pages, 3)).toBe("a1");
+  });
+});
+
+describe("stepToOpen", () => {
+  const [a, b, c] = [suspect(1), suspect(2), suspect(3)];
+
+  it("goes to the first photo seen with no answer, else looks in the listing from the top", () => {
+    const walk = walked(listing(a, b, c), 0, 1);
+    expect(stepToOpen(walk, open).at).toBe(0);
+    expect(stepToOpen(walk, (item) => item.asset_id === "a2").at).toBe(1);
+    expect(stepToOpen(walk, () => false)).toMatchObject({ seek: "open", from: 0 });
+  });
+});
+
+describe("walkProgress under the compared filter", () => {
+  const judged = [{ detector: "clip" }, { detector: "rotation" }] as unknown as Suspect["opinions"];
+  const many = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => suspect(from + n, { opinions: judged }));
+  const query: SuspectQuery = { source: null, status: "pending", faces: "any", compared: true };
+  const turns = (suspects: Suspect[]) => suspects.map((item) => ({ suspect: item, turn: 90 }) as unknown as AcceptedEntry);
+  // 300 compared cards on three pages, and one accepted card that both detectors judged and the filter does not list.
+  const listed = many(0, 300);
+  const stranger = suspect(999, { opinions: judged });
+  const pages = (...read: number[]): Pages => new Map(read.map((page) => [page, listed.slice(page * 100, (page + 1) * 100)]));
+
+  it("counts an accepted turn only where the card was read or seen, so what is left is never too low", () => {
+    const accepted = turns([...listed.slice(0, 299), stranger]);
+    expect(walkProgress(emptyWalk("k"), query, 300, pages(0), accepted)).toEqual({ answered: 100, left: 200 });
+    const seen = visitListed(emptyWalk("k"), pages(1), listed[150], 150);
+    expect(walkProgress(seen, query, 300, pages(0), accepted)).toEqual({ answered: 101, left: 199 });
+  });
+
+  it("is exact once every page is read", () => {
+    const accepted = turns([...listed.slice(0, 299), stranger]);
+    expect(walkProgress(emptyWalk("k"), query, 300, pages(0, 1, 2), accepted)).toEqual({ answered: 299, left: 1 });
+    expect(walkProgress(emptyWalk("k"), query, 300, pages(0, 1, 2), turns(listed))).toEqual({ answered: 300, left: 0 });
+  });
+});
+

@@ -43,6 +43,7 @@ export default function RotationScan({ onChanged }: Props) {
     <ScanControls
       id="rotation"
       label="Rotation model"
+      about="A model on trial judges each photo's picture, and proposes a turn."
       name="rotation scan"
       labelTitle={TRIAL}
       titles={{

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useMergePolling } from "./hooks";
+import { withoutKeys } from "./logic";
 import type { RunOwner } from "./MoveDialog";
 import { MOVE_KIND } from "./moves";
 import type { FaceMoveRun, FaceMoveUndoRun } from "./types";
@@ -30,13 +31,6 @@ interface Held {
 
 const NOTHING: Held = { runs: new Map(), sending: new Map(), refused: new Map(), taken: new Map(), settled: new Set(), told: new Set() };
 
-function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<string, V> {
-  if (!map.has(key)) return map;
-  const next = new Map(map);
-  next.delete(key);
-  return next;
-}
-
 // An answer that says a run is running never replaces one that says it ended.
 export const newer = <T extends AnyMoveRun>(held: T | null | undefined, run: T): T => (held?.run_id === run.run_id && held.state === "done" ? held : run);
 
@@ -54,7 +48,7 @@ function recorded(previous: Held, run: AnyMoveRun): Held {
 
 function counted(sending: ReadonlyMap<string, number>, personId: string, delta: number): ReadonlyMap<string, number> {
   const count = (sending.get(personId) ?? 0) + delta;
-  return count > 0 ? new Map(sending).set(personId, count) : without(sending, personId);
+  return count > 0 ? new Map(sending).set(personId, count) : withoutKeys(sending, [personId]);
 }
 
 export function useMoveRuns() {
@@ -62,7 +56,7 @@ export function useMoveRuns() {
   const record = useCallback((run: AnyMoveRun) => setHeld((previous) => recorded(previous, run)), []);
   // Takes a start request as it is sent, so its answer is kept whatever is on screen by then.
   const send = useCallback((personId: string, request: Promise<AnyMoveRun>) => {
-    setHeld((previous) => ({ ...previous, sending: counted(previous.sending, personId, 1), refused: without(previous.refused, personId) }));
+    setHeld((previous) => ({ ...previous, sending: counted(previous.sending, personId, 1), refused: withoutKeys(previous.refused, [personId]) }));
     const answered = (previous: Held): Held => ({ ...previous, sending: counted(previous.sending, personId, -1) });
     request.then(
       (run) => setHeld((previous) => answered(recorded(previous, run))),
@@ -70,12 +64,12 @@ export function useMoveRuns() {
     );
   }, []);
   const refuse = useCallback((personId: string, detail: string) => setHeld((previous) => ({ ...previous, refused: new Map(previous.refused).set(personId, detail) })), []);
-  const dismissRefusal = useCallback((personId: string) => setHeld((previous) => ({ ...previous, refused: without(previous.refused, personId) })), []);
+  const dismissRefusal = useCallback((personId: string) => setHeld((previous) => ({ ...previous, refused: withoutKeys(previous.refused, [personId]) })), []);
   const close = useCallback(
     (personId: string, runId: string) =>
       setHeld((previous) => {
         const each = previous.runs.get(personId);
-        return (each?.undo ?? each?.move)?.run_id === runId ? { ...previous, runs: without(previous.runs, personId) } : previous;
+        return (each?.undo ?? each?.move)?.run_id === runId ? { ...previous, runs: withoutKeys(previous.runs, [personId]) } : previous;
       }),
     [],
   );
@@ -90,7 +84,7 @@ export function useMoveRuns() {
     [],
   );
   const tell = useCallback((runId: string) => setHeld((previous) => (previous.told.has(runId) ? previous : { ...previous, told: new Set(previous.told).add(runId) })), []);
-  const dropTaken = useCallback((personId: string) => setHeld((previous) => ({ ...previous, taken: without(previous.taken, personId) })), []);
+  const dropTaken = useCallback((personId: string) => setHeld((previous) => ({ ...previous, taken: withoutKeys(previous.taken, [personId]) })), []);
 
   // One run holds the run slot at a time, and it is followed to its end whether or not a dialog shows it.
   const running = [...held.runs.values()].flatMap((each) => [each.undo, each.move]).find((run) => run?.state === "running");

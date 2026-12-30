@@ -1,6 +1,8 @@
+import { useContext } from "react";
 import { readClipScan, startClipScan, stopClipScan } from "./api";
 import { queueChange } from "./merge";
 import ScanControls from "./ScanControls";
+import { ScanPanelContext } from "./scanPanel";
 import type { Reading } from "./timeLeft";
 import type { ClipScanState } from "./types";
 import { useScanRun, type ScanRefresh } from "./useScanPoll";
@@ -29,7 +31,9 @@ interface Props {
 }
 
 export default function ClipScan({ onChanged }: Props) {
+  const panel = useContext(ScanPanelContext);
   const scan = useScanRun<ClipScanState>({
+    eager: panel?.scheduled,
     read: readClipScan,
     stop: stopClipScan,
     stopLabel: "Stopping the CLIP scan",
@@ -44,6 +48,7 @@ export default function ClipScan({ onChanged }: Props) {
     <ScanControls
       id="clip"
       label="CLIP scan"
+      about="Finds turned photos from their smart search data, and proposes a turn."
       name="CLIP scan"
       titles={{
         start: "Run the CLIP scan, which adds the photos it finds turned to the suspects with a proposed turn. It changes nothing in Immich, so dry run does not apply.",
