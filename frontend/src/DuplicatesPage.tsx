@@ -97,7 +97,6 @@ export interface Saves {
   pending: readonly Press[];
   finished: number;
   failures: ReadonlyMap<string, Unsaved>;
-  // Every request for each pair, in the order of the presses.
   sent: ReadonlyMap<string, readonly Sent[]>;
   // The pairs whose results the grid shows, and those no view shows yet.
   shown: ReadonlySet<string>;
@@ -117,7 +116,6 @@ function revealed(memory: DuplicatesMemory, saves: Saves): Saves | null {
   return { ...saves, shown: new Set([...saves.shown, ...resulted]), withheld: new Set() };
 }
 
-// The pairs with a save under way or failed.
 const busyKeys = (saves: Saves): ReadonlySet<string> => new Set([...saves.failures.keys(), ...saves.pending.map((press) => pairKey(press.pair))]);
 
 // An entry as the saves tell it, since a late reply can say that the answer shown had replaced another one.
@@ -790,7 +788,6 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
 
   const blocked = exportBlocked(doc);
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
-  // Whether a later answer, not known to be stored, differs from the one shown.
   const unsettled = (cardKey: string, choice: DuplicateChoice | undefined) => choice !== undefined && standing(sent.get(cardKey)).unknown.some((other) => other !== choice);
   // A later save's failure says nothing of an older one, which the server may still have stored.
   const told = (cardKey: string, failure: Unsaved) => (standing(sent.get(cardKey)).unknown.length > 0 && !failure.gone && failure.text !== NOT_KNOWN ? `${failure.text.replace(/\.$/, "")}. An earlier answer may have been stored.` : failure.text);

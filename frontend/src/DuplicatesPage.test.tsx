@@ -36,7 +36,6 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
     limits: [],
     gate: null,
   };
-  // The answer held for each pair, as the server answers an older press.
   const newests = new Map<string, { superseded_by: number }>();
   vi.stubGlobal(
     "fetch",
@@ -1747,7 +1746,6 @@ describe("Duplicates grid results", () => {
     expect(screen.getByTestId("duplicate-grid").innerHTML).not.toMatch(RESULT);
   });
 
-  // Answers both cards and takes them away while each read of the queue waits or fails.
   async function clearedEarly(server: Server, read: "waits" | "failed" | "lands") {
     const rest = globalThis.fetch;
     let blocked = true;

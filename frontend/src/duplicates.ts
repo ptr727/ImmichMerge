@@ -17,7 +17,6 @@ export interface Seen {
   revised: boolean;
 }
 
-// One request for a pair, with the number of its press.
 export interface Sent {
   press: number;
   choice: DuplicateChoice;
@@ -35,7 +34,7 @@ export interface Standing {
 
 const revises = (sent: readonly Sent[]) => sent.some((one, at) => one.choice !== "skip" && at + 1 < sent.length && sent[at + 1].choice !== one.choice);
 
-// What a pair's requests, in the order of their presses, say of its stored answer.
+// The requests are in the order of their presses.
 // The server ignores an answer older than one it stored, so an older one can only have been replaced.
 export function standing(sent: readonly Sent[] = []): Standing {
   const stored = (one: Sent) => one.outcome === "stored";
@@ -161,8 +160,7 @@ export function filled(memory: DuplicatesMemory, pairs: readonly DuplicatePair[]
   return added.length === 0 ? memory : { ...memory, batch: [...memory.batch, ...added] };
 }
 
-// Gives a pair its card.
-// In a full grid it takes the place of the first answered card not in `kept`, so no other card moves.
+// In a full grid the pair takes the place of the first answered card not in `kept`, so no other card moves.
 // Where there is none, it comes on top of the grid's size, in place of an earlier one there.
 export function carded(memory: DuplicatesMemory, pair: DuplicatePair, kept: ReadonlySet<string>): DuplicatesMemory {
   if (memory.batch.some((held) => pairKey(held) === pairKey(pair))) return memory;
