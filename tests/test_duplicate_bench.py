@@ -172,7 +172,7 @@ def test_a_pair_scores_the_same_in_either_order() -> None:
     def encode(image: Image.Image) -> NDArray[np.float32]:
         """Weighting the pixels by position makes the answer to a turned image more than a reordering."""
         pixels = np.asarray(image.convert("L").resize((4, 4), Image.Resampling.BOX), np.float32).ravel()
-        weighted = (pixels - pixels.mean()) * np.arange(1, 17, dtype=np.float32)
+        weighted: NDArray[np.float32] = (pixels - pixels.mean()) * np.arange(1, 17, dtype=np.float32)
         return (weighted / np.linalg.norm(weighted)).astype(np.float32)
 
     clip = np.ones(4, np.float32)

@@ -148,7 +148,7 @@ def test_a_face_is_never_its_own_neighbor_even_beside_an_identical_one() -> None
 def test_identical_faces_are_ordered_by_face_id() -> None:
     store = build_store(np.ones((4, 2), dtype=np.float32), [0, 0, 0, 0], [("Same", False)])
     ranking = OutlierEngine(store).rank("person-0")
-    ids = [store.face_ids[int(ranking.rows[p])] for p in ranking.positions("unlike")]
+    ids = [store.face_ids[int(ranking.rows[int(p)])] for p in ranking.positions("unlike")]
     assert ids == sorted(store.face_ids)
 
 
@@ -188,7 +188,7 @@ def test_a_hidden_named_person_is_the_other_person() -> None:
     vectors = np.array([[1, 0], [0.9, 0.1], [1, 0.01], [0, 1]], dtype=np.float32)
     store = build_store(vectors, [0, 0, 1, 2], [("Mine", False), ("Hidden", True), ("Far", False)])
     ranking = OutlierEngine(store).rank("person-0")
-    assert [int(store.face_person[row]) for row in ranking.other] == [1, 1]
+    assert [int(store.face_person[int(row)]) for row in ranking.other] == [1, 1]
 
 
 def test_a_nearly_emptied_person_does_not_cut_the_own_mean_of_their_wrong_faces() -> None:
@@ -233,7 +233,7 @@ def test_named_faces_alone_are_ranked_again_once_the_assignments_change() -> Non
     picked = before.rows[-1:]
     after = engine.of_faces("person-0", picked)
     full = OutlierEngine(store, neighbors=5).rank("person-0")
-    at = full.rows.tolist().index(int(picked[0]))
+    at: int = full.rows.tolist().index(int(picked[0]))
     here = after.rows.tolist().index(int(picked[0]))
     assert after.closest_own[here] == full.closest_own[at] != before.closest_own[-1]
     assert after.own[here] == pytest.approx(full.own[at], abs=1e-6)
