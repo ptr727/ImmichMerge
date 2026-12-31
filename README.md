@@ -874,13 +874,21 @@ A run whose `mode` is `dry_run` sent nothing to Immich, whatever its `outcome` i
 
 ### Turn Photos
 
-Run every scan once and wait for it.
+Run the automatic scan steps once and wait for them.
 It takes the same steps as [Automatic Scans][automatic-scans], so it is skipped while Immich is busy, and `reason` then says so.
 
 ```shell
 send POST /api/orientation/schedule/run '{}' | jq '.running // .detail'
 wait_until /api/orientation/schedule '.running | not' &&
   get /api/orientation/schedule | jq '.last | {outcome, reason, steps}'
+```
+
+Automatic scans do not run the CLIP scan, so start it and wait for it.
+
+```shell
+send POST /api/orientation/clip '{}' | jq '.state // .detail'
+wait_until /api/orientation/clip '.state != "running"' &&
+  get /api/orientation/clip | jq '{state, added, error, note}'
 ```
 
 Read every page of the CLIP detector's proposals into a file.
