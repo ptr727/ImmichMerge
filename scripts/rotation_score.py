@@ -201,7 +201,8 @@ def print_score(mark: dict[str, Any], looks: list[Look]) -> None:
     waiting = unanswered + above["not answered one by one"]
     if waiting:
         print(f"Photos above the threshold with no answer given one by one: {waiting}.")
-        print("While any of them still waits on the Orientation tab, these totals are not final.")
+        print("Some of them may have no card to answer.")
+        print("These totals are not final while a card of one still waits on the Orientation tab.")
 
 
 def read_export(path: Path) -> dict[str, Any]:

@@ -333,8 +333,8 @@ Shipping classifiers trained on public photos is dropped.
 **Decided on 2026-12-27:** the maintainer chose to build it as a second detector beside the CLIP one, on trial.
 The image holds the model file, as [ARCHITECTURE.md][architecture-rotation-model] describes.
 
-**This evidence alone does not replace local training.**
-The test below comes first. It is approved, and it has not run.
+**This evidence alone did not replace the local training.**
+The test below did.
 
 ### The Test That Decided to Replace Local Training
 
@@ -417,7 +417,7 @@ Reading a photo from Immich was not part of it, and the limit leaves about 747 m
 - **A new cutoff.** The confidence figures come from the same photos a cutoff would be chosen on, so it needs new answers to confirm it.
   `scripts/rotation_score.py` scores the model against them.
 
-The answers were also not blind, since the page shows which method proposed a turn.
+The answers were also not blind, since a person sees the proposal while answering.
 
 ### Limits of the Orientation Research
 
@@ -426,7 +426,8 @@ The answers were also not blind, since the page shows which method proposed a tu
   Some recorded turns look wrong, so these figures understate the detector by an unknown amount.
 - The library test used only photos turned on purpose, so accuracy on a library's own sideways photos is unknown.
 - It covered one CLIP model on one library.
-- The ready-made rotation models were tested on public photos only, with no photo from a real library.
+- The comparison of ready-made rotation models used public photos only.
+  Only RightWayUp Fast has since been tried on one real library.
 - The photo models learned from photos of the same kind as the test photos, so a family library can score lower.
   The authors of RightWayUp also tuned and tested on photos from the same Open Images sets.
 - **Overlap with training photos could be checked only for RightWayUp**, and not fully there.
@@ -620,7 +621,6 @@ No result from these pairs is recorded yet.
 
 - Do the simple checks and a model catch more copies together than either does alone? See [issue 336][issue-336].
 - Does alignment confirm copies reliably on pairs it did not label?
-- Does RightWayUp Fast match local training on one real library? See [the test][replacement-test].
 
 ## Repeating the Experiments
 
@@ -659,7 +659,6 @@ Keep a result that a later one replaces, and say what replaced it.
 [architecture-shipped]: ./ARCHITECTURE.md#shipped-classifiers
 [architecture-survey]: ./ARCHITECTURE.md#existing-tools-surveyed
 [operations-tools]: ./OPERATIONS.md#tool-usage
-[replacement-test]: #the-test-that-decided-to-replace-local-training
 [the-detector]: #the-detector
 
 <!-- External -->

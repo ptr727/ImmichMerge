@@ -2992,7 +2992,7 @@ def record_rotation_look(
 
 
 def compared_suspects(user: UserState) -> set[str]:
-    """The queued assets the rotation comparison takes, by `sample` and `tallies` of `scripts/rotation_score.py`.
+    """The queued assets the `compared` filter takes: both the rotation model and CLIP have an opinion of each.
 
     The model judged the unedited picture at or below the mark, under its revision, and CLIP judged it too.
     CROSS JOIN keeps SQLite walking the queue, which is far smaller than the stored opinions.

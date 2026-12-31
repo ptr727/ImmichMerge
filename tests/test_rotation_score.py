@@ -296,7 +296,7 @@ def test_the_totals_are_printed_with_no_id(tmp_path: Path, capsys: pytest.Captur
     assert "  0.357         all          8      3   37.5%\n" in printed
     assert "  0.99          180          0      0    none\n" in printed
     assert "so a sideways photo that nothing proposed is not counted as missed.\n" in printed
-    assert "these totals are not final" in printed
+    assert "These totals are not final while a card of one still waits" in printed
     assert "CLIP" not in printed
     assert not any(name in printed for name in mixed() if "-" in name)
 
