@@ -20,7 +20,6 @@ function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
     pair_asset_id: null,
     paired: false,
     proposed_turn: 90,
-    proposal_current: true,
     opinions: [],
     confidence: 0.9 - n / 100,
     status: "pending",
@@ -481,6 +480,14 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
     press(1, "Enter");
     await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/restore", body: { asset_ids: [suspect(1).asset_id] } }]));
+  });
+
+  it("marks a card as a pair where only the partner's row links the two", async () => {
+    serve([suspect(1, { paired: true }), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    expect(card(1).textContent).toContain("pair");
+    expect(card(2).textContent).not.toContain("pair");
   });
 
   it("marks no turn for an opinion the removed CLIP scan left", async () => {

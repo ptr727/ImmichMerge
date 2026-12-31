@@ -6,24 +6,67 @@ import { ROTATION_IDLE } from "./testStubs";
 import type { RotationScanState } from "./types";
 import { SCAN_IDLE_POLL_MS, SCAN_POLL_MS, START_TIMEOUT_MS } from "./useScanPoll";
 
+function document(patch: Partial<RotationScanState> = {}): RotationScanState {
+  return { ...ROTATION_IDLE, run: patch.state === undefined || patch.state === "idle" ? null : "run-1", ...patch };
+}
+
 function serve(initial: RotationScanState) {
+  let current = initial;
+  let refusal: { status: number; detail: string | null } | null = null;
   const calls: string[] = [];
-  const server = { document: initial, calls, refusal: null as string | null, refusalStatus: 503, readFails: false, startLost: false };
+  const bodies: string[] = [];
+  const faults = { readFails: false, startLost: false };
+  let holding = false;
+  let holdingPost = false;
+  let releasePost: ((refused?: { status: number; detail: string }) => void) | null = null;
+  let release: ((late: RotationScanState) => void) | null = null;
+  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url}`);
-      if (method === "POST" && server.startLost) return Promise.reject(new TypeError("Failed to fetch"));
-      if (method === "GET" && server.readFails) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve("Bad Gateway") });
-      if (method === "POST" && server.refusal !== null) {
-        const body = { detail: server.refusal };
-        return Promise.resolve({ ok: false, status: server.refusalStatus, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+      if (method === "POST") bodies.push(String(init?.body));
+      if (method === "POST" && faults.startLost) return Promise.reject(new TypeError("Failed to fetch"));
+      if (method === "GET" && faults.readFails) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve("Bad Gateway") });
+      if (method === "POST" && holdingPost) {
+        holdingPost = false;
+        return new Promise((resolve) => {
+          releasePost = (refused) => resolve(refused === undefined ? answer(200, document({ state: "running", phase: "queued" })) : answer(refused.status, { detail: refused.detail }));
+        });
       }
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(server.document) });
+      if (method === "POST" && refusal !== null) {
+        if (refusal.detail !== null) return answer(refusal.status, { detail: refusal.detail });
+        return Promise.resolve({ ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
+      }
+      if (method === "GET" && holding) {
+        holding = false;
+        return new Promise((resolve) => {
+          release = (late) => resolve(answer(200, late));
+        });
+      }
+      return answer(200, current);
     }),
   );
-  return server;
+  return {
+    calls,
+    bodies,
+    faults,
+    hold: () => {
+      holding = true;
+    },
+    holdPost: () => {
+      holdingPost = true;
+    },
+    landPost: (refused?: { status: number; detail: string }) => releasePost?.(refused),
+    land: (late: RotationScanState) => release?.(late),
+    set: (next: RotationScanState) => {
+      current = next;
+    },
+    refuse: (status: number, detail: string | null) => {
+      refusal = { status, detail };
+    },
+  };
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
@@ -39,7 +82,7 @@ describe("RotationScan", () => {
     const server = serve(ROTATION_IDLE);
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Idle"));
-    server.document = { ...ROTATION_IDLE, run: "one", state: "running", phase: "library", done: 3, total: 9, added: 2, unscored: 1 };
+    server.set({ ...ROTATION_IDLE, run: "one", state: "running", phase: "library", done: 3, total: 9, added: 2, unscored: 1 });
     fireEvent.click(button("Start rotation scan"));
     await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library"));
     expect(screen.getByTestId("rotation-done").textContent).toBe("3 of 9");
@@ -55,7 +98,7 @@ describe("RotationScan", () => {
     const changed = vi.fn();
     render(<RotationScan onChanged={changed} />);
     await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Idle"));
-    server.document = { ...ROTATION_IDLE, run: "one", state: "finished", done: 2, total: 2, added: 1 };
+    server.set({ ...ROTATION_IDLE, run: "one", state: "finished", done: 2, total: 2, added: 1 });
     fireEvent.click(button("Start rotation scan"));
     await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
     expect(changed).toHaveBeenCalledTimes(1);
@@ -67,7 +110,7 @@ describe("RotationScan", () => {
     async function unread() {
       const server = serve(ROTATION_IDLE);
       const changed = vi.fn();
-      server.readFails = true;
+      server.faults.readFails = true;
       render(<RotationScan onChanged={changed} />);
       await waitFor(() => expect(screen.getByTestId("rotation-poll-error").textContent).toContain("502"));
       expect(screen.getByTestId("rotation-state").textContent).toBe("");
@@ -76,21 +119,20 @@ describe("RotationScan", () => {
 
     it("reads the suspects again for a scan that ended before Start answered", async () => {
       const { server, changed } = await unread();
-      server.document = FINISHED;
+      server.set(FINISHED);
       fireEvent.click(button("Start rotation scan"));
       await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
-      server.readFails = false;
+      server.faults.readFails = false;
       await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("finished"));
       expect(changed).toHaveBeenCalledTimes(1);
     });
 
     it.each(["refused as already running", "lost"])("reads the suspects again where the start was %s and the scan has ended by the next read", async (kind) => {
       const { server, changed } = await unread();
-      server.startLost = kind === "lost";
-      server.refusal = "A rotation model scan is already running";
-      server.refusalStatus = 409;
-      server.readFails = false;
-      server.document = FINISHED;
+      server.faults.startLost = kind === "lost";
+      server.refuse(409, "A rotation model scan is already running");
+      server.faults.readFails = false;
+      server.set(FINISHED);
       fireEvent.click(button("Start rotation scan"));
       await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
       expect(changed).toHaveBeenCalledTimes(1);
@@ -98,9 +140,9 @@ describe("RotationScan", () => {
 
     it("reports no end where the start was refused", async () => {
       const { server, changed } = await unread();
-      server.refusal = "The model file is missing";
-      server.readFails = false;
-      server.document = FINISHED;
+      server.refuse(503, "The model file is missing");
+      server.faults.readFails = false;
+      server.set(FINISHED);
       fireEvent.click(button("Start rotation scan"));
       await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("finished"));
       expect(changed).not.toHaveBeenCalled();
@@ -127,78 +169,7 @@ describe("RotationScan", () => {
     expect(button("Start rotation scan").title).toBe(unavailable);
   });
 
-  it("shows the server's refusal of a start", async () => {
-    const server = serve(ROTATION_IDLE);
-    server.refusal = "The rotation model could not be loaded.";
-    render(<RotationScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(off(button("Start rotation scan"))).toBe(false));
-    fireEvent.click(button("Start rotation scan"));
-    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toContain("could not be loaded"));
-  });
 });
-
-function document(patch: Partial<RotationScanState> = {}): RotationScanState {
-  return { ...ROTATION_IDLE, run: patch.state === undefined || patch.state === "idle" ? null : "run-1", ...patch };
-}
-
-function holding(initial: RotationScanState) {
-  let current = initial;
-  let refusal: { status: number; detail: string | null } | null = null;
-  const calls: string[] = [];
-  const bodies: string[] = [];
-  let holding = false;
-  let holdingPost = false;
-  let releasePost: ((refused?: { status: number; detail: string }) => void) | null = null;
-  let release: ((late: RotationScanState) => void) | null = null;
-  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      calls.push(`${method} ${url}`);
-      if (method === "POST") bodies.push(String(init?.body));
-      if (method === "POST" && holdingPost) {
-        holdingPost = false;
-        return new Promise((resolve) => {
-          releasePost = (refused) => resolve(refused === undefined ? answer(200, document({ state: "running", phase: "queued" })) : answer(refused.status, { detail: refused.detail }));
-        });
-      }
-      if (method === "POST" && refusal !== null) {
-        if (refusal.detail !== null) return answer(refusal.status, { detail: refusal.detail });
-        return Promise.resolve({ ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
-      }
-      if (method === "POST" && !url.endsWith("/stop")) {
-        current = { ...current, state: "running", phase: current.phase ?? "queued" };
-        return answer(200, document({ state: "running", phase: "queued" }));
-      }
-      if (method === "GET" && holding) {
-        holding = false;
-        return new Promise((resolve) => {
-          release = (late) => resolve(answer(200, late));
-        });
-      }
-      return answer(200, current);
-    }),
-  );
-  return {
-    calls,
-    bodies,
-    hold: () => {
-      holding = true;
-    },
-    holdPost: () => {
-      holdingPost = true;
-    },
-    landPost: (refused?: { status: number; detail: string }) => releasePost?.(refused),
-    land: (late: RotationScanState) => release?.(late),
-    set: (next: RotationScanState) => {
-      current = next;
-    },
-    refuse: (status: number, detail: string | null) => {
-      refusal = { status, detail };
-    },
-  };
-}
 
 describe("the rotation row's requests and reads", () => {
   beforeEach(() => {
@@ -210,7 +181,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("starts a scan with an empty body and shows its state, phase, progress, and counts", async () => {
-    const server = holding(document());
+    const server = serve(document());
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/rotation"]));
     expect(screen.queryByRole("button", { name: "Stop rotation scan" })).toBeNull();
@@ -224,7 +195,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("shows Starting and disables Start while a start is pending, so a second click sends nothing", async () => {
-    const server = holding(document());
+    const server = serve(document());
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(server.calls.length).toBe(1));
     server.holdPost();
@@ -243,7 +214,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("shows a scan a tick started as running at once where a start is refused with 409, and polls at the running cadence", async () => {
-    const server = holding(document());
+    const server = serve(document());
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(server.calls.length).toBe(1));
     server.set(document({ state: "running", phase: "library" }));
@@ -258,7 +229,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("keeps a failed stop's message across a poll that still shows the scan running", async () => {
-    const server = holding(document({ state: "running", phase: "library" }));
+    const server = serve(document({ state: "running", phase: "library" }));
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
     server.refuse(500, null);
@@ -270,7 +241,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("treats a stop refused with 409 as no scan running, so a scan started later shows no Stopping", async () => {
-    const server = holding(document({ state: "running", phase: "library" }));
+    const server = serve(document({ state: "running", phase: "library" }));
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
     server.refuse(409, "No rotation scan is running");
@@ -286,7 +257,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("stops a running scan", async () => {
-    const server = holding(document({ state: "running", phase: "library" }));
+    const server = serve(document({ state: "running", phase: "library" }));
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
     fireEvent.click(button("Stop rotation scan"));
@@ -305,7 +276,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("shows no Stopping for a scan that started before any poll saw the stopped one end", async () => {
-    const server = holding(document({ state: "running", phase: "library" }));
+    const server = serve(document({ state: "running", phase: "library" }));
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
     fireEvent.click(button("Stop rotation scan"));
@@ -317,7 +288,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("ignores a poll answer that lands after a stop's answer", async () => {
-    const server = holding(document({ state: "running", phase: "library" }));
+    const server = serve(document({ state: "running", phase: "library" }));
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
     server.hold();
@@ -332,7 +303,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("pauses polling while an action is pending, so a poll answer cannot land before the action's", async () => {
-    const server = holding(document({ state: "running", phase: "library" }));
+    const server = serve(document({ state: "running", phase: "library" }));
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
     server.hold();
@@ -347,7 +318,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("sends no read while a start is pending, resumes after it, and fires no end after a refusal", async () => {
-    const server = holding(document());
+    const server = serve(document());
     const onChanged = vi.fn();
     render(<RotationScan onChanged={onChanged} />);
     await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/rotation"]));
@@ -362,7 +333,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("polls while running, and refreshes the grid when the scan ends", async () => {
-    const server = holding(document({ state: "running", phase: "library", done: 1, total: 10 }));
+    const server = serve(document({ state: "running", phase: "library", done: 1, total: 10 }));
     const onChanged = vi.fn();
     render(<RotationScan onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByTestId("rotation-progress")).toBeTruthy());
@@ -381,7 +352,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("asks for a running refresh on every poll while a scan runs", async () => {
-    holding(document({ state: "running", phase: "library", done: 1, total: 10 }));
+    serve(document({ state: "running", phase: "library", done: 1, total: 10 }));
     const onChanged = vi.fn();
     render(<RotationScan onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByTestId("rotation-progress")).toBeTruthy());
@@ -391,7 +362,7 @@ describe("the rotation row's requests and reads", () => {
   });
 
   it("shows the reason of a refused start, which names what is missing", async () => {
-    const server = holding(document());
+    const server = serve(document());
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(server.calls.length).toBe(1));
     server.refuse(503, "The rotation model could not be loaded");

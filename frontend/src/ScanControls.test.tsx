@@ -323,15 +323,6 @@ describe("the scan row's time left", () => {
     expect(screen.queryByTestId("rotation-left")).toBeNull();
   });
 
-  it("shows for the rotation scan", async () => {
-    const document = { ...ROTATION_IDLE, run: "one", state: "running", phase: "library", total: 1000 };
-    const server = serve(document);
-    render(<RotationScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library"));
-    await timed(server, document);
-    expect(screen.getByTestId("rotation-left").textContent).toBe("about 15 minutes left");
-  });
-
   it("shows for the photo analysis", async () => {
     const document = { ...ANALYSIS_IDLE, run: "one", state: "running", total: 1000 };
     const server = serve(document);

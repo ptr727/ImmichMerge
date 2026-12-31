@@ -614,9 +614,6 @@ export interface Suspect {
   // Whether either copy's row links the two, which `pair_asset_id` alone misses where only the partner's does.
   paired: boolean;
   proposed_turn: Turn | null;
-  // Whether the photo's edits are still those the proposed turn was computed against.
-  // False too where the queue holds no record of them.
-  proposal_current: boolean;
   confidence: number | null;
   opinions: SuspectOpinion[];
   status: SuspectStatus;
