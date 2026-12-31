@@ -508,7 +508,6 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect. Re
 
 The **Layout** switch shows the suspects as a **Grid** of cards, or **One at a time**, and the browser keeps the choice.
 The grid is for the easy cards, where many fit on a screen.
-**Card size** sets small, medium, or large cards, and the browser keeps the choice.
 One at a time shows one photo large, in its four turns, with its answers under it.
 
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
@@ -516,15 +515,18 @@ One at a time shows one photo large, in its four turns, with its answers under i
 - Picture 1 is the photo as it is, and is marked **Current**.
 - Enter accepts the pick, D says **1 is already upright**, and X says **Can't tell**.
 - With a turn picked or accepted, D records nothing, and says how to answer.
-- Each of those answers goes on. Under **Pending** it goes to the next photo with no answer, and otherwise to the next listed one.
+- Each of those answers goes on.
+- Under **Pending**, going on shows the photos you have not seen first. Then it shows the ones that still wait, in the order you saw them.
+- A photo added while you go over those comes up after them.
+- Under another status it goes to the next listed photo.
 An answer waits for the photo to load, and one that fails to load is passed with Right.
 - F shows one turn alone at full size, and 1 to 4 then change it in place.
 - With a turned picture alone on screen, D does nothing until 1 shows the photo as it is.
 - Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
 - Right or **Next photo** records a pick you have not accepted yet, as Enter does, and goes on.
-- With no such pick, Right goes on and records nothing.
+- With no such pick, Right goes on and records nothing. Under **Pending**, the photo you passed comes up again before the list ends.
 - While a photo shows that a pick failed to save, Right passes it the same way. A pick you make then is recorded.
-- Left or B goes to the photo before, and records nothing.
+- Left or B goes to the photo before, and records nothing. Right then comes back the same way.
 
 A photo you dismissed is still reached with Previous, and shows its answer.
 To correct that answer, pick a picture, then press Right, **Next photo**, or Enter.
@@ -538,12 +540,15 @@ With the focus in **Find photos** or in a menu, no key answers the photo.
 Right then stays on a photo with a pick you have not accepted, and says to click the picked picture first.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
-A later try that saves it stays on screen instead of going on, and Right then goes to the first photo still unanswered.
+When you answer that photo again, accepting a turn goes on as usual.
+Any other answer stays on screen until you press Right, and so does a turn that corrects a stored answer.
+Right then goes to a photo that still waits, if there is one.
 Where the photo was dismissed already with another answer, the page says which, and you can correct it from there.
 Where a correction fails, the page names the photo and reads the list again.
 It then says that the new answer was not saved and the old one stands.
 When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
-A photo you saw is offered again when its accepted turn is dropped and it still waits for an answer.
+Under **Pending**, the list ends only when no photo waits for an answer.
+A photo whose accepted turn was dropped waits again, so it comes up as a passed one does.
 Cards cannot be selected in this layout, and **Apply N accepted** stands in the answer bar.
 
 ### Turning Photos

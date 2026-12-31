@@ -1344,6 +1344,35 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     expect(server.gets.length).toBeGreaterThan(reads);
   });
 
+  it("goes to no photo one at a time that a run it did not start is changing, or has changed since the last read", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve([suspect(1), suspect(2), suspect(3)]);
+    render(<Harness />);
+    const shown = () => screen.queryByTestId("single-photo")?.dataset.assetId ?? null;
+    await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
+    server.run = turning;
+    await comeBack();
+    await waitFor(() => expect(note()?.textContent).toContain(turnText));
+    for (const n of [2, 3]) {
+      fireEvent.keyDown(document.body, { key: "ArrowRight" });
+      expect(shown()).toBe(suspect(n).asset_id);
+    }
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(shown()).toBe(suspect(2).asset_id);
+
+    let release = () => {};
+    server.gate = new Promise<void>((resolve) => (release = resolve));
+    server.queue = [{ ...server.queue[0], status: "fixed" }, ...server.queue.slice(1)];
+    server.run = null;
+    await comeBack();
+    await waitFor(() => expect(note()).toBeNull());
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(shown()).toBeNull();
+    server.gate = null;
+    await act(async () => release());
+    await waitFor(() => expect(shown()).toBe(suspect(3).asset_id));
+  });
+
   it("does not read the queue again when a merge ends", async () => {
     const { server } = await open();
     server.run = merge;
@@ -1637,7 +1666,7 @@ describe("one photo at a time", () => {
     expect(server.posts).toEqual([]);
     // Stepping off the photo says the error was seen.
     key("ArrowRight");
-    expect(shown()).toBe(id(2));
+    expect(shown()).toBe(id(3));
     expect(screen.queryByTestId("unsaved")).toBeNull();
   });
 
@@ -1695,14 +1724,14 @@ describe("one photo at a time", () => {
     expect(shown()).toBe(id(2));
   });
 
-  it("records nothing on Next, and says how many it passed over at the end", async () => {
+  it("records nothing on Next, and shows the photo it passed again before the list ends", async () => {
     const server = await open(queue(2));
     key("ArrowRight");
     expect(shown()).toBe(id(2));
-    expect(arrow("Next photo").getAttribute("aria-disabled")).toBe("true");
     key("2");
     key("Enter");
-    await waitFor(() => expect(screen.getByTestId("single-empty").textContent).toBe("Nothing further is left to answer. 1 suspect passed over: Previous walks back."));
+    expect(shown()).toBe(id(1));
+    expect(arrow("Next photo").getAttribute("aria-disabled")).toBe("true");
     expect(server.posts).toEqual([]);
   });
 
@@ -2053,7 +2082,7 @@ describe("one photo at a time", () => {
       key("f");
       expect(tiles()[0].dataset.angle).toBe("90");
       key("f");
-      // The first photo still unanswered, so none is passed over.
+      // Right comes back the way Previous went, so none is passed over.
       key("ArrowRight");
       expect(shown()).toBe(id(3));
       key("b");
@@ -2142,7 +2171,7 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(screen.getByTestId("single-empty").textContent).toBe("Nothing is left to answer."));
     server.queue = [...server.queue, suspect(2)];
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(screen.getByTestId("single-empty").textContent).toBe("Another suspect is listed now: Next shows it."));
+    await waitFor(() => expect(screen.getByTestId("single-empty").textContent).toBe("There is another suspect now: Next shows it."));
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(photo()).toBeNull();
     key("ArrowRight");
@@ -2357,10 +2386,10 @@ describe("one photo at a time", () => {
     server.queue = server.queue.slice(1);
     key("d");
     key("ArrowRight");
-    expect(shown()).toBe(id(2));
+    expect(shown()).toBe(id(3));
     await act(async () => release());
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(shown()).toBe(id(2));
+    expect(shown()).toBe(id(3));
     fireEvent.click(arrow("Previous photo"));
     expect(shown()).toBe(id(1));
     expect(photo()!.dataset.status).toBe("dismissed");
@@ -3071,6 +3100,8 @@ describe("the apply bar, card size, and messages", () => {
     await waitFor(() => expect(screen.getByTestId("turn-dropped").textContent).toContain("Photo 000001"));
     expect(shown()).toBe(suspect(2).asset_id);
     key("d");
+    await waitFor(() => expect(shown()).toBe(suspect(3).asset_id));
+    key("d");
     await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
   });
 });
@@ -3189,26 +3220,6 @@ describe("what a read or a late reply may change", () => {
     await waitFor(() => expect(shown()).toBe(id(3)));
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
     expect(shown()).toBe(id(3));
-  });
-
-  it.each([
-    ["does not offer", "fixed" as const, 2],
-    ["offers", "pending" as const, 1],
-  ])("%s a dropped photo no loaded page holds, where a read of the pending queue shows it %s", async (_, now, next) => {
-    const server = await single(many(150));
-    key("2");
-    key("Enter");
-    await waitFor(() => expect(shown()).toBe(id(2)));
-    await waitFor(() => expect(server.turns.held).toHaveLength(1));
-    // Taken back elsewhere, and moved to the last page or fixed.
-    server.turns.held = [];
-    server.queue = [...server.queue.slice(1), suspect(1, { status: now })];
-    refreshNow();
-    await waitFor(() => expect(screen.getByTestId("turn-dropped")).toBeTruthy());
-    await waitFor(() => expect(server.gets.some((url) => url.searchParams.get("limit") === "500")).toBe(true));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    key("d");
-    await waitFor(() => expect(shown()).toBe(id(next === 1 ? 1 : 3)));
   });
 
   it("counts a selected card the loaded pages do not hold", async () => {
@@ -3381,7 +3392,6 @@ describe("what a read or a late reply may change", () => {
   });
 
   const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
-  const lookups = (server: Server) => server.gets.filter((url) => url.searchParams.get("limit") === "500").length;
 
   // The next write of a turn answers 502, at once or when the returned call releases it.
   function failNextTurn(store: boolean) {
@@ -3397,46 +3407,6 @@ describe("what a read or a late reply may change", () => {
     });
     return () => release();
   }
-
-  it("goes on to a passed photo no loaded page holds, after an answer tried again", async () => {
-    const server = await single(many(150));
-    key("ArrowRight");
-    await waitFor(() => expect(shown()).toBe(id(2)));
-    server.refuse = true;
-    key("d");
-    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
-    // Moved to the last page, which the view has not read.
-    server.queue = [...server.queue.slice(1), suspect(1)];
-    refreshNow();
-    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
-    await waitFor(() => expect(shown()).toBe(id(2)));
-    server.refuse = false;
-    await settle();
-    key("d");
-    await waitFor(() => expect(screen.queryByTestId("answer-error")).toBeNull());
-    await waitFor(() => expect(lookups(server)).toBeGreaterThan(0));
-    await settle();
-    key("ArrowRight");
-    await waitFor(() => expect(shown()).toBe(id(1)));
-  });
-
-  it("looks a dropped photo up no more once a lookup finds it gone", async () => {
-    const server = await single(many(150));
-    key("2");
-    key("Enter");
-    await waitFor(() => expect(shown()).toBe(id(2)));
-    await waitFor(() => expect(server.turns.held).toHaveLength(1));
-    server.turns.held = [];
-    server.queue = [...server.queue.slice(1), suspect(1, { status: "fixed" })];
-    refreshNow();
-    await waitFor(() => expect(lookups(server)).toBe(1));
-    for (let read = 0; read < 3; read += 1) {
-      await settle();
-      refreshNow();
-    }
-    await settle();
-    expect(lookups(server)).toBe(1);
-  });
 
   it("ends Trying again with the write it was about, where the turn was taken back meanwhile", async () => {
     const server = await grid(many(2));
@@ -3516,6 +3486,388 @@ describe("what a read or a late reply may change", () => {
     await settle();
     expect(screen.getByTestId("orientation-note").textContent).toBe("Already answered. Pick a picture to change it.");
     expect(server.posts).toHaveLength(sent);
+  });
+});
+
+describe("the photos that still wait, one at a time", () => {
+  const id = (n: number) => suspect(n).asset_id;
+  const shown = () => screen.queryByTestId("single-photo")?.dataset.assetId ?? null;
+  const load = () => act(() => screen.queryAllByTestId("turn-tile").forEach((tile) => void fireEvent.load(tile.querySelector("img")!)));
+  const key = (name: string) => {
+    load();
+    fireEvent.keyDown(document.body, { key: name });
+  };
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
+  const many = (n: number) => Array.from({ length: n }, (_, at) => suspect(at + 1));
+  const some = (...numbers: number[]) => numbers.map((n) => suspect(n));
+  const next = () => screen.getByRole("button", { name: "Next photo" });
+  const nextOff = () => next().getAttribute("aria-disabled") === "true";
+  const ended = () => screen.queryByTestId("single-empty")?.textContent ?? null;
+  const END = "Nothing is left to answer.";
+
+  async function start(queue: Suspect[]) {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve(queue);
+    render(<Harness />);
+    await waitFor(() => expect(shown()).toBe(queue[0].asset_id));
+    return server;
+  }
+
+  async function read(server: Server, queue: Suspect[]) {
+    server.queue = queue;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe(`${queue.length} ${queue.length === 1 ? "suspect" : "suspects"}`));
+    await settle();
+  }
+
+  // Accepts the photo on screen, and has a later read find its turn gone.
+  async function acceptAndDrop(server: Server, after: Suspect[]) {
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(server.turns.held).toHaveLength(1));
+    server.turns.held = [];
+    await read(server, after);
+  }
+
+  it("goes round the passed photos, oldest first, and ends where only the one on screen waits", async () => {
+    const server = await start(many(3));
+    for (const n of [2, 3, 1, 2, 3]) {
+      expect(nextOff()).toBe(false);
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+    }
+    expect(server.posts).toEqual([]);
+    key("d");
+    expect(shown()).toBe(id(1));
+    key("d");
+    expect(shown()).toBe(id(2));
+    await settle();
+    expect(nextOff()).toBe(true);
+    expect(next().title).toBe("No other photo is waiting");
+    key("ArrowRight");
+    expect(shown()).toBe(id(2));
+    key("d");
+    await waitFor(() => expect(ended()).toBe(END));
+    await settle();
+    expect([ended(), nextOff(), server.posts.length]).toEqual([END, true, 3]);
+  });
+
+  it("goes to a photo never seen before one that was passed or dropped", async () => {
+    const server = await start(many(5));
+    key("ArrowRight");
+    await acceptAndDrop(server, many(5));
+    expect(shown()).toBe(id(3));
+    key("d");
+    expect(shown()).toBe(id(4));
+    key("ArrowRight");
+    expect(shown()).toBe(id(5));
+    for (const n of [1, 2, 4]) {
+      key("d");
+      expect(shown()).toBe(id(n));
+    }
+  });
+
+  it("comes back the way it went after Previous", async () => {
+    await start(many(4));
+    key("ArrowRight");
+    key("ArrowRight");
+    key("b");
+    key("b");
+    expect(shown()).toBe(id(1));
+    key("ArrowRight");
+    expect(shown()).toBe(id(2));
+    key("ArrowRight");
+    expect(shown()).toBe(id(3));
+    key("ArrowRight");
+    expect(shown()).toBe(id(4));
+  });
+
+  it.each(["Show that photo", "Previous"])("never lands on an answered photo after a retry reached by %s, while one waits", async (by) => {
+    const server = await start(many(4));
+    const real = globalThis.fetch;
+    let fail = () => {};
+    let sent = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/dismiss") || sent++ > 0) return real(url, init);
+      return new Promise((resolve) => (fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') })));
+    });
+    for (const answered of [1, 2, 3]) {
+      key("d");
+      expect(shown()).toBe(id(answered + 1));
+    }
+    await waitFor(() => expect(server.posts).toHaveLength(2));
+    await act(async () => fail());
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    if (by === "Previous") for (let step = 0; step < 3; step += 1) key("b");
+    else fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    expect(shown()).toBe(id(1));
+    await settle();
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("saved-status").textContent).toBe("Saved. Right goes on."));
+    key("ArrowRight");
+    expect(shown()).toBe(id(4));
+  });
+
+  it("offers a dropped photo a read missed at first, once a later one lists it", async () => {
+    const server = await start(many(150));
+    await acceptAndDrop(server, many(150).slice(1));
+    await read(server, some(2, 1));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(1)));
+  });
+
+  it("offers a photo again each time its turn is dropped", async () => {
+    const server = await start(many(3));
+    await acceptAndDrop(server, many(3));
+    key("d");
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(1)));
+    await waitFor(() => expect(server.posts).toHaveLength(2));
+    await acceptAndDrop(server, [suspect(1)]);
+    expect(ended()).toBe("There is another suspect now: Next shows it.");
+    key("ArrowRight");
+    expect(shown()).toBe(id(1));
+    await settle();
+    expect(nextOff()).toBe(true);
+  });
+
+  it("comes back to a photo Right went past while the list was still being read", async () => {
+    const server = await start(many(150));
+    key("ArrowRight");
+    server.refuse = true;
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    server.refuse = false;
+    // Photo 1 moves to the last page, whose read has not answered when Right is pressed.
+    server.queue = [...server.queue.slice(1), suspect(1)];
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("saved-status")).toBeTruthy());
+    let release = () => {};
+    server.gate = new Promise<void>((resolve) => (release = resolve));
+    key("ArrowRight");
+    server.gate = null;
+    await act(async () => release());
+    await waitFor(() => expect(shown()).toBe(id(4)));
+    await read(server, some(4, 3, 1));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(1)));
+  });
+
+  it("comes back to a photo an answer after Previous went past, where its page was not loaded", async () => {
+    const server = await start(many(150));
+    key("ArrowRight");
+    key("ArrowRight");
+    key("b");
+    key("b");
+    await read(server, [suspect(1), ...many(150).slice(3), suspect(2), suspect(3)]);
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(4)));
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    await read(server, some(4, 2, 3));
+    for (const n of [2, 3]) {
+      key("d");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+    }
+  });
+
+  it("comes back to a photo whose loaded page was let go, and reads no page over and over", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve(many(350));
+    // Every other photo is answered with a turn, which leaves it in the list.
+    server.turns.held = many(350)
+      .filter((item) => ![id(150), id(350)].includes(item.asset_id))
+      .map((item) => ({ asset_id: item.asset_id, turn: 90, edits_fingerprint: item.edits_fingerprint }));
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("348 turns accepted"));
+    if (shown() === id(1)) key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(150)));
+    key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(350)));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await settle();
+    await waitFor(() => expect(nextOff()).toBe(false));
+    const reads = server.gets.length;
+    await settle();
+    await settle();
+    expect(server.gets).toHaveLength(reads);
+    key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(150)));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(350)));
+    key("d");
+    await waitFor(() => expect(ended()).toBe(END));
+  });
+
+  // Photos 150, 250, and 350 of a long list are seen and passed, and all others are answered.
+  async function passedInLongList() {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve(many(450));
+    server.turns.held = many(450)
+      .filter((item) => ![id(150), id(250), id(350)].includes(item.asset_id))
+      .map((item) => ({ asset_id: item.asset_id, turn: 90, edits_fingerprint: item.edits_fingerprint }));
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("447 turns accepted"));
+    if (shown() === id(1)) key("ArrowRight");
+    for (const n of [150, 250, 350]) {
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      if (n !== 350) key("ArrowRight");
+    }
+    await waitFor(() => expect(offsets(server)).toEqual(["0", "100", "200", "300", "400"]));
+    await settle();
+    server.gets.length = 0;
+    return server;
+  }
+  const offsets = (server: Server) => [...new Set(server.gets.map((url) => url.searchParams.get("offset")!))].sort();
+
+  it("goes on between seen photos without reading every page again, but reads them all before the list ends", async () => {
+    const server = await passedInLongList();
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(150)));
+    await settle();
+    expect(server.gets.length).toBeLessThan(5);
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(250)));
+    await settle();
+    await waitFor(() => expect(nextOff()).toBe(true));
+    expect(offsets(server)).toEqual(["0", "100", "200", "300", "400"]);
+    key("d");
+    await waitFor(() => expect(ended()).toBe(END));
+  });
+
+  it("shows a photo added while others are answered before the list ends, though the list grew no longer", async () => {
+    const server = await passedInLongList();
+    server.queue = [...server.queue.slice(0, -1), suspect(999)];
+    server.queue = server.queue.filter((item) => item.asset_id !== id(449));
+    for (const n of [150, 250, 999]) {
+      key("d");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      await settle();
+    }
+    key("d");
+    await waitFor(() => expect(ended()).toBe(END));
+  });
+
+  it("goes to added photos once those that waited before them have come up, however short the list has become", async () => {
+    const server = await start(many(6));
+    for (const n of [2, 3, 4, 5, 6, 1]) {
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+    }
+    for (const n of [2, 3, 4]) {
+      key("d");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      await settle();
+    }
+    await read(server, some(4, 5, 6, 101, 102));
+    for (const n of [5, 101, 102, 6, 4, 5, 101]) {
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      await settle();
+    }
+  });
+
+  it("goes to a photo whose turn a read dropped once those that waited before it have come up", async () => {
+    const server = await start(many(4));
+    for (const n of [2, 3, 4, 1]) {
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+    }
+    await acceptAndDrop(server, many(4));
+    expect(shown()).toBe(id(2));
+    for (const n of [3, 4, 1, 2]) {
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      await settle();
+    }
+  });
+
+  it("offers a photo whose turn is dropped while another page is read", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve(many(150));
+    server.turns.held = many(149)
+      .slice(1)
+      .map((item) => ({ asset_id: item.asset_id, turn: 90, edits_fingerprint: item.edits_fingerprint }));
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("148 turns accepted"));
+    await waitFor(() => expect(shown()).toBe(id(1)));
+    let release = () => {};
+    server.gate = new Promise<void>((resolve) => (release = resolve));
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(server.turns.held).toHaveLength(149));
+    server.turns.held = server.turns.held.filter((turn) => turn.asset_id !== id(1));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("148 turns accepted"));
+    server.gate = null;
+    await act(async () => release());
+    await waitFor(() => expect(shown()).toBe(id(150)));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(1)));
+  });
+
+  it("offers the last photo again where a read drops its turn after the list ended", async () => {
+    const server = await start(many(1));
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(ended()).toBe(END));
+    await waitFor(() => expect(server.turns.held).toHaveLength(1));
+    server.turns.held = [];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(ended()).toBe("There is another suspect now: Next shows it."));
+    key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(1)));
+  });
+
+  it("goes to no photo whose answer is on its way, though a read still lists it", async () => {
+    const server = await start(many(2));
+    let release = () => {};
+    server.postGate = new Promise<void>((resolve) => (release = resolve));
+    key("d");
+    key("d");
+    await waitFor(() => expect(ended()).toBe(END));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await settle();
+    expect([ended(), nextOff(), shown()]).toEqual([END, true, null]);
+    server.postGate = null;
+    await act(async () => release());
+    await settle();
+    expect([ended(), nextOff(), server.posts.length]).toEqual([END, true, 2]);
+  });
+
+  it("goes to no photo that a run is changing", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve(many(3));
+    const items = [{ asset_id: id(1), turn: 90, outcome: "pending", detail: null }];
+    const run = { run_id: "run-1", journal_id: 1, kind: "apply", state: "running", mode: "live", started_at: "2026-01-01T00:00:00+00:00", finished_at: null, totals: { assets: 1 }, items };
+    function Running() {
+      const session = useOrientationSession();
+      return (
+        <>
+          <button type="button" onClick={() => session.setRun(run as unknown as OrientationRun)}>
+            start run
+          </button>
+          <OrientationPage session={session} externalUrl={null} status={null} onApply={() => {}} onUndo={() => {}} confirming={false} />
+        </>
+      );
+    }
+    render(<Running />);
+    await waitFor(() => expect(shown()).toBe(id(1)));
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(server.turns.held).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "start run" }));
+    // The run spends the turn before a read lists the photo as fixed.
+    server.turns.held = [];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(3)));
+    key("d");
+    await waitFor(() => expect(ended()).toBe(END));
+    await settle();
+    expect([ended(), nextOff()]).toEqual([END, true]);
   });
 });
 

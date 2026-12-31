@@ -41,13 +41,13 @@ import {
   noteAgain,
   canStepBack,
   clearError,
-  closeReopen,
   noteRepicked,
   currentSeen,
   failureNow,
   fromTurned,
   listedIndex,
   noteDropped,
+  noteRound,
   ranShown,
   refreshSeen,
   search,
@@ -55,7 +55,6 @@ import {
   showSeen,
   stepBack,
   stepNext,
-  stepToOpen,
   toTurned,
   walkProgress,
   type Pages,
@@ -209,10 +208,12 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
   // Whether a photo still has no answer, read at the moment of the call.
   isOpen: (suspect: Suspect) => boolean;
   busyIds: ReadonlySet<string>;
+  // The photos of a run that is going, which wait for no answer.
+  runningIds: ReadonlySet<string>;
   runBlock: string | null;
   externalUrl: string | null;
   note: string | null;
-  // The filters that are on, which stand beside the progress count.
+  // The filters that are on.
   chips: ReactNode;
   narrow: boolean;
   // Each says whether it answered the photo, which is when the view goes on.
@@ -232,7 +233,7 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
 const SAVED_WAIT = "The answer was only just saved, so it waits a moment";
 
 export default function OneAtATime(props: OneAtATimeProps) {
-  const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runBlock, externalUrl, note, chips, narrow } = props;
+  const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runningIds, runBlock, externalUrl, note, chips, narrow } = props;
   const { total, pages, readVersion, goodVersion, ensure } = listing;
   const mode: SeekMode = query.status === "pending" ? "open" : "any";
   const current = currentSeen(walk);
@@ -246,17 +247,18 @@ export default function OneAtATime(props: OneAtATimeProps) {
 
   useEffect(() => setWalk((previous) => refreshSeen(previous, pages)), [pages, setWalk]);
 
-  const open = (item: Suspect) => item.status === "pending" && !busyIds.has(item.asset_id) && review.get(item.asset_id)?.accepted !== true;
+  const open = (item: Suspect) => item.status === "pending" && !busyIds.has(item.asset_id) && !runningIds.has(item.asset_id) && review.get(item.asset_id)?.accepted !== true;
   // A read that failed after a run leaves the pages as they were before it.
   const ready = total !== null && goodVersion >= hold;
   const found = walk.seek !== null && !walk.ended && ready ? search(walk, pages, total, open, walk.seek) : null;
+  const atEnd = walk.ended || (current !== null && walk.at === walk.trail.length - 1);
+  const ahead = atEnd && ready ? search(walk, pages, total, open, mode) : null;
+  const searched = found ?? ahead;
   useEffect(() => {
+    if (noteRound(walk, searched) !== walk) setWalk((previous) => noteRound(previous, searched));
     if (found?.kind === "found") setWalk((previous) => arrive(previous, found.seen));
     else if (found?.kind === "none") setWalk((previous) => searchFailed(previous, pages));
   });
-
-  const atEnd = walk.ended || (current !== null && walk.at === walk.trail.length - 1);
-  const ahead = atEnd && ready ? search(walk, pages, total, open, mode) : null;
   const aheadIndex = ahead?.kind === "load" ? ahead.index : null;
   const wantedIndex = found?.kind === "load" ? found.index : aheadIndex;
   const listed = id === null ? null : listedIndex(pages, id);
@@ -460,14 +462,12 @@ export default function OneAtATime(props: OneAtATimeProps) {
   };
 
   const earliest = !canStepBack(walk);
-  // A photo answered again after a failure may be followed by ones answered already.
-  const retried = id !== null && walk.again?.id === id;
   const nothingAhead =
     walk.seek !== null
       ? !walk.ended || ahead === null || ahead.kind === "none"
-      : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none" && !(retried && mode === "open" && walk.trail.some((item) => isOpen(item.suspect))));
+      : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none");
   // Stepping off a photo says its error was seen, so an answer no longer comes back to it.
-  const leave = (previous: Walk) => (id === null ? previous : { ...closeReopen(clearError(previous, id), id), again: null });
+  const leave = (previous: Walk) => (id === null ? previous : { ...clearError(previous, id), again: null });
   const back = () => {
     if (earliest) return;
     setWalk((previous) => stepBack(leave(previous)));
@@ -480,7 +480,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
       return;
     }
     if (nothingAhead) return;
-    setWalk((previous) => (retried && mode === "open" ? stepToOpen(leave(previous), isOpen) : stepNext(leave(previous), isOpen, mode)));
+    setWalk((previous) => stepNext(leave(previous), isOpen, mode));
   };
   const zoom = () => {
     if (suspect !== null) setView(toggleZoom);
@@ -580,17 +580,15 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const emptyText =
     stuck
       ? `The next suspects could not be read: ${listing.error}`
-      : total === null || !walk.ended
+      : total === null || !walk.ended || ahead?.kind === "load"
         ? total === null
           ? "Reading the suspects..."
           : "Reading the next suspects..."
         : total === 0 && (mode === "any" || walk.trail.length === 0)
           ? "No suspect matches. Change the filters, or find suspects with a scan or a smart search."
           : !nothingAhead
-            ? "Another suspect is listed now: Next shows it."
-            : progress !== null && progress.left > 0
-              ? `Nothing further is left to answer. ${plural(progress.left, "suspect", "suspects")} passed over: Previous walks back.`
-              : "Nothing is left to answer.";
+            ? "There is another suspect now: Next shows it."
+            : "Nothing is left to answer.";
   const failure = id === null ? undefined : walk.errors.get(id);
   const error = failure === undefined ? undefined : failureNow(failure, suspect?.status);
   const unsaved = [...walk.errors].filter(([other]) => other !== id);
@@ -696,7 +694,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
       </div>
       {upcoming !== null && <img src={suspectImageUrl(upcoming)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />}
 
-      <div className="flex flex-col gap-1 border-t border-line bg-panel px-3 py-2 text-sm sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3" data-testid="answer-bar" style={{ "--answers": (unsaved.length > 0 ? 1 : 0) + (error !== undefined ? 1 : 0) + 2 } as CSSProperties}>
+      {/* The second column is as wide for any number of accepted turns, so none of them moves an answer. */}
+      <div className="flex flex-col gap-1 border-t border-line bg-panel px-3 py-2 text-sm sm:grid sm:grid-cols-[minmax(0,1fr)_21rem] sm:gap-x-3 xl:grid-cols-[minmax(0,1fr)_22.5rem] 2xl:grid-cols-[minmax(0,1fr)_27rem]" data-testid="answer-bar" style={{ "--answers": (unsaved.length > 0 ? 1 : 0) + (error !== undefined ? 1 : 0) + 2 } as CSSProperties}>
         {unsaved.length > 0 && (
           <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
             <span>
@@ -862,8 +861,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
         </div>
         {/* One line on a phone, so the accepted turns cost the photo no height. */}
         <div className="flex items-center justify-between gap-2 sm:contents">
-          {/* On a phone the filters stand under the count, within the height of the buttons beside it. */}
-          <div className="ml-auto flex min-w-0 flex-col items-end justify-center max-sm:flex-1 max-sm:text-xs max-sm:leading-3.5 max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0">
+          <div className="ml-auto flex min-w-0 flex-col items-end justify-center max-sm:h-8 max-sm:flex-1 max-sm:text-xs max-sm:leading-3.5 max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0 sm:whitespace-nowrap sm:[&_progress]:min-w-0 sm:[&>div]:max-w-full sm:[&>div]:flex-nowrap">
             {progress !== null ? (
               <Progress noun="Photos" done={progress.answered} left={progress.left} />
             ) : (
@@ -873,16 +871,19 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )
             )}
-            {narrow && chips}
           </div>
           {/* Beside the buttons on a wider screen, and reserved while empty, so nothing moves when the first turn is accepted. */}
-          <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible max-sm:w-0 max-sm:overflow-hidden max-sm:whitespace-nowrap" : ""}`} data-testid="accepted-bar">
-            <span data-testid="accepted-count" className="font-semibold tabular-nums max-sm:sr-only">
-              {plural(accepted.length, "turn", "turns")} accepted
+          <div className={`flex items-center justify-end gap-2 max-sm:order-first max-sm:shrink-0 sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible max-sm:w-0 max-sm:overflow-hidden max-sm:whitespace-nowrap" : ""}`} data-testid="accepted-bar">
+            {/* Wrapped out of sight as a whole where it has no room, since a number cut short reads as another one. */}
+            <span className="flex h-5 min-w-0 flex-1 flex-wrap justify-end overflow-hidden max-sm:sr-only">
+              <span className="h-5" />
+              <span data-testid="accepted-count" className="font-semibold whitespace-nowrap tabular-nums">
+                {plural(accepted.length, "turn", "turns")} accepted
+              </span>
             </span>
             <button
               type="button"
-              className={buttonClass}
+              className={`${buttonClass} max-sm:px-2`}
               disabled={accepted.length === 0}
               title={accepted.length === 0 ? "No turn has been accepted yet" : "Take every accepted turn out of the queue"}
               onClick={pressed(props.onClearAccepted)}
@@ -891,7 +892,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             </button>
             <button
               type="button"
-              className={primaryClass}
+              className={`${primaryClass} max-sm:px-2`}
               disabled={accepted.length === 0 || runBlock !== null}
               title={
                 runBlock ??
@@ -905,6 +906,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
             </button>
           </div>
         </div>
+        {/* A line of its own on a phone, since more accepted turns leave less room beside their buttons. */}
+        {narrow && <div className="flex h-6 justify-end empty:hidden [&_button]:leading-6">{chips}</div>}
       </div>
     </div>
   );

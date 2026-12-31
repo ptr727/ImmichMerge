@@ -3847,6 +3847,9 @@ The apply bar lies over the bottom of the grid, whose end is padded by the talle
 So no card moves, and the last card's buttons can be scrolled clear of them.
 It shows once a card is selected or a turn is accepted.
 In the one-at-a-time view the accepted turns stand in the answer bar, whose room is kept while there are none.
+That room has a fixed width, so no number of accepted turns moves an answer button or shrinks a picture.
+Where the count has no room beside its buttons it is hidden whole, and **Apply N accepted** still names it.
+On a phone the filters that are on stand on a line of their own, which only a filter adds.
 The question "Which way up should the photo be?" ends the panel's closed line, with a **Keys** button for the help.
 The help holds the rules.
 A failed scan stands first on that line, and the running scans and the notes are cut to make room for it.
@@ -3860,11 +3863,7 @@ A restore or an unpair that succeeds ends only its own failure.
 Dropped turns share one message, with their count and the first names.
 It goes when closed, or once a read brings the turns back.
 A photo also leaves it when the user picks, accepts, or dismisses on that photo.
-The one-at-a-time view offers a dropped photo again only while a read lists it as pending.
-Where no loaded page holds it and part of the list is unread, the view reads the pending queue to tell.
-It reads for a photo passed without an answer too, while Next would go back to one from the photo on screen.
-A photo such a read does not find is not looked up again until a read lists it or drops its turn.
-A whole listing without it settles it.
+The one-at-a-time view shows a dropped photo again as it does any other photo that waits.
 When the bar or a message goes, the focus goes to the focused card where it is in sight, and otherwise to the grid.
 Neither scrolls.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
@@ -3961,13 +3960,25 @@ While the focus is outside the view and its answer bar, or a control there has g
 Right then stays on a photo with a pick not yet accepted, and says to click the picked picture first.
 A dialog that closes hands the focus to the view rather than back to its button.
 An accept that queues a turn, a dismiss, and Can't tell go on without waiting for the read.
-Under the pending filter they go to the next photo with no answer, and under another to the next listed one.
+Under the pending filter they go to a photo not seen in this visit, and under another to the next listed one.
+Where the pending filter has no unseen photo left, they go to the seen one that waits and was shown longest ago.
+A photo waits while the queue lists it as pending and no turn is accepted for it.
+It does not wait while a request for it is out, or while a live run holds it.
+So a photo passed with Right, one whose turn was dropped, and one whose loaded page was let go all come up again.
+Reading every page after each answer is slow in a long list.
+So a full read that finds no unseen photo starts a round of the seen ones that wait at that time.
+The view goes through that round without another full read, and the next full read starts a new round.
+A photo that joins the list during a round, or waits again, comes after the ones of that round.
+The view reads every page of the list before it says that nothing is left, and then reads no more.
+A photo the view missed while the queue shifted between two page reads comes up after the next read.
+After Previous, an answer goes to the next waiting photo of those gone back over, and Right to the next one, answered or not.
 A save that fails leaves the view where it is, names the failed photo, and offers it first after the next answer.
 A failure that lands while the one-at-a-time view does not show that photo's walk is listed as a message, with its photo's name.
 That is so after a filter change, in the grid, and while another tab is open.
 A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
 Otherwise the page says which answer is stored.
-A photo answered again after a failure stays on screen, since it may hold another answer.
+A photo dismissed or corrected again after a failure stays on screen, since it may hold another answer.
+A turn accepted again for a photo with no stored answer goes on.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
 A press meant for the save may still be on its way.
 So for a moment after the reply each answer key is refused with the reason.
@@ -3990,7 +4001,7 @@ Under the pending filter the progress counts accepted turns, and dismissals made
 A dismissal counts from the moment it is sent.
 Under another filter it shows the photo's place in the listing.
 The layout leaves out the selection controls.
-Once a later try saves a failed answer, Right goes to the first photo still unanswered.
+Once a later try saves a failed answer, Right goes to a photo that waits, never to an answered one while one waits.
 Its answers stand under the photo, and the D key has a **1 is already upright** button there.
 The pointer or the focus on that button outlines picture 1.
 Next, or Right, first records a pick that is not accepted, as Enter does.
