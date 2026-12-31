@@ -426,6 +426,51 @@ def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
         library.search.stop()
 
 
+class HandoverGuard:
+    """A guard whose first release in the thread that made it ends the running search and starts another."""
+
+    def __init__(self, search: Duplicates, engine: FakeEngine) -> None:
+        self.search = search
+        self.engine = engine
+        self.lock = threading.Lock()
+        self.owner = threading.get_ident()
+        self.next: str | None = None
+        self.used = False
+
+    def __enter__(self) -> None:
+        self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+        if self.used or threading.get_ident() != self.owner:
+            return
+        self.used = True
+        self.engine.release.set()
+        self.search.join(10)
+        self.next = self.search.find()["run"]
+
+
+@pytest.mark.parametrize("request_name", ["find", "stop"])
+def test_a_request_answers_for_its_own_search_where_another_starts_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request_name: Literal["find", "stop"]
+) -> None:
+    engine = FakeEngine()
+    engine.release.clear()
+    library = Library(tmp_path, twins([0.9, 0.95]), engines=[engine])
+    run = None
+    if request_name == "stop":
+        run = library.search.find()["run"]
+        assert engine.reached.wait(10)
+    guard = HandoverGuard(library.search, engine)
+    monkeypatch.setattr(library.search, "_guard", guard)
+    document = library.search.find() if run is None else library.search.stop(run)
+    library.search.join(10)
+    assert document["state"] == "running"
+    assert guard.next not in (None, document["run"])
+    assert run in (None, document["run"])
+    assert library.search.document()["run"] == guard.next
+
+
 def test_a_shutdown_stops_a_search_and_refuses_the_next(tmp_path: Path) -> None:
     engine = FakeEngine()
     engine.release.clear()

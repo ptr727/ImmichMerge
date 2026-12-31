@@ -396,19 +396,27 @@ class Duplicates:
         `exportable` counts the answers the export would hold, which the other counts cannot give.
         """
         with self._guard:
-            progress = self._progress
-            document: dict[str, Any] = {
-                "run": progress.run,
-                "state": progress.state,
-                "done": progress.done,
-                "total": progress.total,
-                "queued": progress.queued,
-                "skipped": dict(progress.skipped),
-                "error": progress.error,
-                "started_at": progress.started_at,
-                "ended_at": progress.ended_at,
-                "limit": RUN_PAIRS,
-            }
+            shown = self._snapshot()
+        return self._counted(shown)
+
+    def _snapshot(self) -> dict[str, Any]:
+        """The progress of the latest search, read under the guard."""
+        progress = self._progress
+        return {
+            "run": progress.run,
+            "state": progress.state,
+            "done": progress.done,
+            "total": progress.total,
+            "queued": progress.queued,
+            "skipped": dict(progress.skipped),
+            "error": progress.error,
+            "started_at": progress.started_at,
+            "ended_at": progress.ended_at,
+            "limit": RUN_PAIRS,
+        }
+
+    def _counted(self, document: dict[str, Any]) -> dict[str, Any]:
+        """The snapshot with the counts of the answers and of the pairs that wait."""
         answered = state.duplicate_answers(self._user)
         answers = [held.answer for held in answered]
         document.update({answer: answers.count(answer) for answer in ANSWERS})
@@ -422,6 +430,7 @@ class Duplicates:
         """Start a search and answer the document. It raises `SuspectError` with 409 while one runs.
 
         A search that cannot start for want of a setting is a failed one, so the document says what is missing.
+        The progress is read before the guard is released, so it is always that of the search started.
         """
         if not self._lock.acquire(blocking=False):
             raise SuspectError(409, "A duplicate search is already running")
@@ -445,15 +454,17 @@ class Duplicates:
                     )
                     self._thread.start()
                     started = True
+                shown = self._snapshot()
         finally:
             if not started:
                 self._lock.release()
-        return self.document()
+        return self._counted(shown)
 
     def stop(self, run: str | None = None) -> dict[str, Any]:
         """Ask the search to stop after its current request. It raises `SuspectError` with 409 where none runs.
 
         A `run` that is given names the search to stop, and another one that runs meanwhile is refused with 409 too.
+        The progress is read before the guard is released, so it is always that of the search asked to stop.
         """
         with self._guard:
             if self._progress.state != RUNNING:
@@ -461,7 +472,8 @@ class Duplicates:
             if run is not None and run != self._progress.run:
                 raise SuspectError(409, "Another duplicate search is running")
             self._stop.set()
-        return self.document()
+            shown = self._snapshot()
+        return self._counted(shown)
 
     def join(self, timeout: float | None = None) -> None:
         """Wait for the latest search's thread, which the app's shutdown does within its deadline."""
