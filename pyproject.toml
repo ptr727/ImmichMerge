@@ -57,6 +57,7 @@ mypy_path = ["src", "tests", "scripts"]
 explicit_package_bases = true
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 testpaths = ["tests"]
 pythonpath = ["scripts", "tests"]
 addopts = "--strict-markers --cov=immich_merge --cov-report=term-missing"
