@@ -1,5 +1,6 @@
 import { useCallback, useId, useRef, useState } from "react";
-import { ApiError, faceUrl, getJson, messageOf, postJson, readCurrentRun } from "./api";
+import { ApiError, faceUrl, getJson, isLostAnswer, messageOf, postJson, readCurrentRun } from "./api";
+import { followStart } from "./lostStart";
 import { TILE, TileSheet } from "./ContactSheet";
 import { FaceRunProgress, Headline, HoldingMayExist, MoveTarget, RunError, RunName, UnnamedPerson, unnamed, useRunName, WriteList } from "./faceRunParts";
 import { useDebounced, useHere, useJson } from "./hooks";
@@ -11,7 +12,7 @@ import { newer } from "./moveRuns";
 import MoveUndoDialog from "./MoveUndoDialog";
 import { flightText } from "./undo";
 import { peopleUrl, SEARCH_DEBOUNCE_MS } from "./people";
-import type { FaceMoveRun, FaceMoveUndoRun, OutlierFace, PeoplePage, Person, Status } from "./types";
+import type { ActiveRun, FaceMoveRun, FaceMoveUndoRun, OutlierFace, PeoplePage, Person, Status } from "./types";
 import { SteadyLabel } from "./ui";
 
 const SEARCH_LIMIT = 20;
@@ -42,6 +43,8 @@ export interface RunOwner {
 }
 
 const nameOf = (person: Person): string => person.name || unnamed(person.id);
+
+const holdsOffMoves = (run: ActiveRun): string => `${activeRunName(run)} is active, so no faces can move until it ends.`;
 
 const faceKey = (face: OutlierFace): string => face.id;
 const faceTile = (face: OutlierFace) => <img src={faceUrl(face.id, 160)} alt="Face to move" width={TILE} height={TILE} decoding="async" draggable={false} className="block h-full w-full object-cover" />;
@@ -107,20 +110,25 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
       face_ids: faces.map(faceKey),
       ...(target.kind === "person" ? { target_id: target.id } : target.kind === "new" ? { new_person: { name: newName.trim() === "" ? null : newName.trim() } } : { unassign: true }),
     };
-    const sent = postJson<FaceMoveRun>("/api/face-moves", body);
+    const asked = (run: ActiveRun): boolean => {
+      if (run.kind !== "face_move" || run.person_id !== person.id) return false;
+      if (target.kind === "person") return run.target_id === target.id;
+      return target.kind === "none" ? run.unassign === true : run.new_person != null;
+    };
+    const sent = followStart(postJson<FaceMoveRun>("/api/face-moves", body), "the move", asked, holdsOffMoves);
     owner?.send(sent);
     sent.then(onStarted, (error: unknown) => {
       setSending(false);
       const detail = error instanceof ApiError ? error.detail : messageOf(error);
       setRefusal(detail);
-      if (!here.current) owner?.refuse(`The move did not start: ${detail}`);
+      if (!here.current) owner?.refuse(isLostAnswer(error) ? detail : `The move did not start: ${detail}`);
       if (!(error instanceof ApiError)) return;
       if (error.status === 503) onNotReady?.();
       // A held run slot is named, since its refusal does not say what holds it.
       if (error.status === 409) {
         readCurrentRun().then(
           (run) => {
-            if (run !== null) setRefusal(`${detail}. ${activeRunName(run)} is active, so no faces can move until it ends.`);
+            if (run !== null) setRefusal(`${detail}. ${holdsOffMoves(run)}`);
           },
           () => undefined,
         );

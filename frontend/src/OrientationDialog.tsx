@@ -4,6 +4,7 @@ import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImage
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
+import { followStart, UnknownStart } from "./lostStart";
 import { DETECTION_UNREAD, DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, readsQueue, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { useStoppableRun } from "./RunParts";
@@ -219,7 +220,11 @@ export function EditConfirm({ request, status, turns, onStarted, onCancel }: Con
   const send = () => {
     setSending(true);
     setRefusal(null);
-    const started = turns.settled().then(() => postJson<OrientationRun>(`/api/orientation/${request.kind}`, requestBody(request)));
+    const ids = new Set(requestIds(request));
+    const asked = (run: ActiveRun): boolean => isOrientationRun(run) && run.kind === request.kind && run.items.length === ids.size && run.items.every((item) => ids.has(item.asset_id));
+    const started = turns
+      .settled()
+      .then(() => followStart(postJson<OrientationRun>(`/api/orientation/${request.kind}`, requestBody(request)), `the ${request.kind} run`, asked, (run) => slotRefusal(run, onStarted).text));
     started.then(onStarted, (error: unknown) => {
       void turns.read();
       if (error instanceof ApiError && error.status === 409) {
@@ -230,7 +235,8 @@ export function EditConfirm({ request, status, turns, onStarted, onCancel }: Con
         return;
       }
       setSending(false);
-      setRefusal({ text: messageOf(error), attach: null, held: false });
+      const active = error instanceof UnknownStart ? error.active : null;
+      setRefusal({ text: messageOf(error), attach: active === null ? null : slotRefusal(active, onStarted).attach, held: false });
     });
   };
   const sheet: { suspect: Suspect; turn: 0 | Turn }[] = apply

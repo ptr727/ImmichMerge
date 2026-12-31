@@ -3,6 +3,7 @@ import { ApiError, faceUrl, getJson, isAbort, messageOf, postJson, readCurrentRu
 import ContactSheet from "./ContactSheet";
 import { CheckIcon, WarnIcon } from "./icons";
 import { useCurrentRunPolling, usePersonName } from "./hooks";
+import { followStart } from "./lostStart";
 import {
   buildRequest,
   changeText,
@@ -90,7 +91,8 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     setSending(true);
     setRefusal(null);
     setHeld(false);
-    postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode, info.change, info.foundBy)).then(onStarted, (error: unknown) => {
+    const sent = postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode, info.change, info.foundBy));
+    followStart(sent, "the merge", (run) => run.kind === "merge" && run.anchor_id === info.anchorId, otherRunText).then(onStarted, (error: unknown) => {
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });
       if (error instanceof ApiError && error.status === 503) onNotReady?.();

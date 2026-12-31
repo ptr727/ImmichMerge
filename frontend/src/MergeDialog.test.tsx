@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { faceUrl } from "./api";
 import MergeDialog, { type ConfirmInfo } from "./MergeDialog";
-import { IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver, PROXY_REPLIES, proxied } from "./testStubs";
 import type { Candidate, MergeRun } from "./types";
 
 beforeEach(() => {
@@ -85,7 +85,7 @@ describe("MergeDialog", () => {
     const stopped = { ...running };
     vi.stubGlobal(
       "fetch",
-      vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(stopped)), json: () => Promise.resolve(stopped), url })),
+      vi.fn((url: string) => Promise.resolve({ headers: FROM_APP, ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(stopped)), json: () => Promise.resolve(stopped), url })),
     );
     const onClose = vi.fn();
     render(<MergeDialog confirm={null} initialRun={running} lookup={new Map()} onClose={onClose} />);
@@ -100,7 +100,7 @@ describe("MergeDialog", () => {
   it("shows the refusal and leaves Cancel available, offering the running merge on a 409", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A merge is already running" })) })),
+      vi.fn(() => Promise.resolve({ headers: FROM_APP, ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A merge is already running" })) })),
     );
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
     const mergeButton = await screen.findByRole("button", { name: "Merge 1 person" });
@@ -115,8 +115,8 @@ describe("MergeDialog", () => {
       "fetch",
       vi.fn((url: string) =>
         url === "/api/merge/current"
-          ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(apply), text: () => Promise.resolve(JSON.stringify(apply)) })
-          : Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "An apply run is active" })) }),
+          ? Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(apply), text: () => Promise.resolve(JSON.stringify(apply)) })
+          : Promise.resolve({ headers: FROM_APP, ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "An apply run is active" })) }),
       ),
     );
     const onClose = vi.fn();
@@ -131,13 +131,59 @@ describe("MergeDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it.each(PROXY_REPLIES)("says after %s that it is not known whether the stop arrived", async (_name, reply, reason) => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    proxied((url) => url.endsWith("/stop"), reply);
+    render(<MergeDialog confirm={null} initialRun={running} lookup={new Map()} onClose={vi.fn()} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop after this chunk" })));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain(`Not known whether the stop arrived: ${reason}.`));
+  });
+
+  describe("after a start whose answer is lost", () => {
+    const current = (run: MergeRun | null) =>
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string) => {
+          if (url !== "/api/merge/current" || run === null) return Promise.resolve({ headers: FROM_APP, ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run"}') });
+          return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(run), text: () => Promise.resolve(JSON.stringify(run)) });
+        }),
+      );
+    const start = async (reply: () => Response) => {
+      proxied((url) => url === "/api/merge", reply);
+      render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+      const button = await screen.findByRole("button", { name: "Merge 1 person" });
+      await act(async () => fireEvent.click(button));
+    };
+
+    it.each(PROXY_REPLIES)("follows the merge asked for after %s", async (_name, reply) => {
+      current(running);
+      await start(reply);
+      await waitFor(() => expect(screen.getByTestId("merge-progress-text").textContent).toContain("Merging chunk 2 of 3"));
+      expect(screen.queryByTestId("merge-refusal")).toBeNull();
+    });
+
+    it.each(PROXY_REPLIES)("says after %s that it is not known whether the merge started", async (_name, reply, reason) => {
+      current(null);
+      await start(reply);
+      await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe(`Not known whether the merge started: ${reason}. Check the recent runs before you try again.`));
+    });
+
+    it("does not take another anchor's merge for the one asked for", async () => {
+      current({ ...running, anchor_id: "somebody else" });
+      await start(PROXY_REPLIES[0][1]);
+      await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toContain("Not known whether the merge started"));
+      expect(screen.getByTestId("merge-refusal").textContent).toContain("A workbench merge is active, so no merge can start until it ends.");
+      expect(screen.queryByTestId("merge-progress-text")).toBeNull();
+    });
+  });
+
   it("warns while a face detection may still run in Immich, and not otherwise", async () => {
     let detection = { running: true, last_request_at: null, warn: true };
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) =>
         url === "/api/orientation/detection"
-          ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(detection), text: () => Promise.resolve(JSON.stringify(detection)) })
+          ? Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(detection), text: () => Promise.resolve(JSON.stringify(detection)) })
           : new Promise(() => {}),
       ),
     );
@@ -173,9 +219,9 @@ describe("MergeDialog", () => {
       vi.fn((url: string) =>
         url === "/api/merge/current"
           ? freed
-            ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve(JSON.stringify({ detail: "No run is active" })) })
-            : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(held), text: () => Promise.resolve(JSON.stringify(held)) })
-          : Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A face detection request is active" })) }),
+            ? Promise.resolve({ headers: FROM_APP, ok: false, status: 404, text: () => Promise.resolve(JSON.stringify({ detail: "No run is active" })) })
+            : Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(held), text: () => Promise.resolve(JSON.stringify(held)) })
+          : Promise.resolve({ headers: FROM_APP, ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A face detection request is active" })) }),
       ),
     );
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
@@ -194,8 +240,8 @@ describe("MergeDialog", () => {
       "fetch",
       vi.fn((url: string) =>
         url === "/api/merge/current"
-          ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve(JSON.stringify({ detail: "No run is active" })) })
-          : Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A face detection request is active" })) }),
+          ? Promise.resolve({ headers: FROM_APP, ok: false, status: 404, text: () => Promise.resolve(JSON.stringify({ detail: "No run is active" })) })
+          : Promise.resolve({ headers: FROM_APP, ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A face detection request is active" })) }),
       ),
     );
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
