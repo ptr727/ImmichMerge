@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AcceptedEntry } from "./SuspectCard";
-import type { Suspect, SuspectQuery } from "./types";
+import type { Suspect } from "./types";
 import { advance, answered, arrive, closeReopen, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, noteQueued, removeSeen, reopenSeen, retryAnswer, search, searchFailed, ranShown, showSeen, stepBack, stepNext, stepToOpen, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
 
 const suspect = (n: number, patch: Partial<Suspect> = {}): Suspect => ({
@@ -213,28 +212,3 @@ describe("stepToOpen", () => {
     expect(stepToOpen(walk, () => false)).toMatchObject({ seek: "open", from: 0 });
   });
 });
-
-describe("walkProgress under the compared filter", () => {
-  const judged = [{ detector: "clip" }, { detector: "rotation" }] as unknown as Suspect["opinions"];
-  const many = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => suspect(from + n, { opinions: judged }));
-  const query: SuspectQuery = { source: null, status: "pending", faces: "any", compared: true };
-  const turns = (suspects: Suspect[]) => suspects.map((item) => ({ suspect: item, turn: 90 }) as unknown as AcceptedEntry);
-  // 300 compared cards on three pages, and one accepted card that both detectors judged and the filter does not list.
-  const listed = many(0, 300);
-  const stranger = suspect(999, { opinions: judged });
-  const pages = (...read: number[]): Pages => new Map(read.map((page) => [page, listed.slice(page * 100, (page + 1) * 100)]));
-
-  it("counts an accepted turn only where the card was read or seen, so what is left is never too low", () => {
-    const accepted = turns([...listed.slice(0, 299), stranger]);
-    expect(walkProgress(emptyWalk("k"), query, 300, pages(0), accepted)).toEqual({ answered: 100, left: 200 });
-    const seen = visitListed(emptyWalk("k"), pages(1), listed[150], 150);
-    expect(walkProgress(seen, query, 300, pages(0), accepted)).toEqual({ answered: 101, left: 199 });
-  });
-
-  it("is exact once every page is read", () => {
-    const accepted = turns([...listed.slice(0, 299), stranger]);
-    expect(walkProgress(emptyWalk("k"), query, 300, pages(0, 1, 2), accepted)).toEqual({ answered: 299, left: 1 });
-    expect(walkProgress(emptyWalk("k"), query, 300, pages(0, 1, 2), turns(listed))).toEqual({ answered: 300, left: 0 });
-  });
-});
-

@@ -126,7 +126,7 @@ test.describe("Orientation tab", () => {
     await expect(page.getByRole("radiogroup", { name: "Source" }).getByRole("radio", { name: `All ${all.total}` })).toBeChecked();
     await page.keyboard.press("Escape");
 
-    // The CLIP scan proposed a quarter turn for photo 1, and photo 4, found by the smart search, has none.
+    // The rotation model proposed a quarter turn for photo 1, and photo 4, found by the smart search, has none.
     await expect(suspectCard(page, 1).getByTestId("proposed-mark")).toHaveCount(1);
     await expect(suspectCard(page, 1).getByRole("button", { name: "Turn 90° clockwise (key 2)" }).getByTestId("proposed-mark")).toBeVisible();
     await expect(suspectCard(page, 4).getByTestId("proposed-mark")).toHaveCount(0);
@@ -375,40 +375,6 @@ test.describe("Orientation tab", () => {
     await expect(suspectCard(page, 1)).toHaveAttribute("data-status", "pending");
     await run.getByRole("button", { name: "Close" }).click();
     await expect(run).toHaveCount(0);
-  });
-
-  test("accepts CLIP proposals in bulk down to a threshold without opening the confirmation, and narrows with a higher one", async ({ page }) => {
-    await openOrientation(page, SMALL);
-    await orientationFilter(page, "Source", /^CLIP/);
-    await page.getByRole("button", { name: /^Accept all proposed turns at or above/ }).click();
-    const bulk = page.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
-    const accept = bulk.getByRole("button", { name: /^Accept all proposed turns at or above/ });
-    await expect(accept).toBeDisabled();
-    await bulk.getByRole("spinbutton", { name: /Lowest confidence/ }).fill("0.7");
-    await expect(accept).toHaveText("Accept all proposed turns at or above 70%");
-    await accept.click();
-
-    await expect(bulk).toHaveCount(0);
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Accepted 2 turns in bulk.");
-    const confirm = page.getByRole("dialog", { name: "Confirm turns" });
-    await page.getByRole("button", { name: "Apply 2 accepted" }).click();
-    await expect(confirm.getByTestId("edit-summary")).toHaveText("2 photos will be simulated as turned by the turn each card shows.");
-    await expect(confirm.getByTestId("contact-sheet")).toHaveAttribute("data-count", "2");
-    await expect(confirm.getByRole("img", { name: /turned 90° clockwise$/ })).toBeVisible();
-    await expect(confirm.getByRole("img", { name: /turned 180° clockwise$/ })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(confirm).toHaveCount(0);
-    await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
-
-    await page.getByRole("button", { name: /^Accept all proposed turns at or above/ }).click();
-    await bulk.getByRole("spinbutton", { name: /Lowest confidence/ }).fill("0.9");
-    await accept.click();
-    await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
-    await page.getByRole("button", { name: "Apply 1 accepted" }).click();
-    await expect(confirm.getByTestId("contact-sheet")).toHaveAttribute("data-count", "1");
-    await expect(confirm.getByRole("img", { name: /turned 90° clockwise$/ })).toBeVisible();
   });
 
   test("applies one card's turn from its own button, and selects cards to apply only the accepted turns on them", async ({ page }) => {
@@ -1018,7 +984,7 @@ test.describe("Orientation tab", () => {
     await page.route("**/api/orientation/turns", async (route) => {
       if (!ten || route.request().method() !== "GET") return route.continue();
       const listed = await (await page.request.get(`${SMALL}/api/orientation/suspects?status=pending&offset=0&limit=100`)).json();
-      const turns = Array.from({ length: 10 }, (_, n) => ({ turn: 90, bulk: false, suspect: { ...listed.suspects[1], asset_id: `not-listed-${n}` } }));
+      const turns = Array.from({ length: 10 }, (_, n) => ({ turn: 90, suspect: { ...listed.suspects[1], asset_id: `not-listed-${n}` } }));
       await route.fulfill({ json: { turns } });
     });
     const places = () =>
@@ -1068,22 +1034,13 @@ test.describe("Orientation tab", () => {
     await expect(page.getByRole("button", { name: "Import CSV" })).toHaveCount(0);
   });
 
-  test("the CLIP scan control shows its idle state and the reason a start is refused", async ({ page }) => {
+  test("the rotation scan control says why it cannot start where the model is missing", async ({ page }) => {
     await openOrientation(page, SMALL);
     await openFindPhotos(page);
     const rotation = page.getByTestId("rotation-scan");
     await expect(rotation.getByTestId("rotation-unavailable")).toContainText("IMMICHMERGE_ROTATION_MODEL is not set");
     await expect(rotation.getByRole("button", { name: "Start rotation scan" })).toBeDisabled();
     await expect(rotation.getByRole("button", { name: "Stop rotation scan" })).toHaveCount(0);
-
-    const clip = page.getByTestId("clip-scan");
-    await expect(clip.getByTestId("clip-state")).toHaveText("Idle");
-    await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
-    await expect(clip.getByRole("button", { name: "Stop CLIP scan" })).toHaveCount(0);
-    await expect(clip.getByRole("alert")).toHaveCount(0);
-    await clip.getByRole("button", { name: "Start CLIP scan" }).click();
-    await expect(clip.getByTestId("clip-request-error")).toContainText("Starting the CLIP scan failed: No database URL is configured");
-    await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
   });
 
   test("the automatic scans area shows the schedule beside the manual actions", async ({ page }) => {
@@ -1211,9 +1168,9 @@ test.describe("Orientation tab", () => {
 
   test("keeps a scan's failure readable on the closed line at every width, whatever else runs", async ({ page }) => {
     const run = { run: "1", state: "running", done: 4200, total: 100000, added: 0, updated: 0, kept: 0, unscored: 0, error: null, note: null, started_at: "2026-01-01T00:00:00+00:00", ended_at: null };
-    await page.route("**/api/orientation/clip", (route) => route.fulfill({ json: { ...run, phase: "scoring", started_by: "person", classifier: null, model_check: null } }));
-    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ json: { ...run, state: "error", error: "Starting the machine learning service failed", phase: "library", started_by: "schedule", unavailable: null } }));
-    await page.route("**/api/orientation/schedule", (route) => route.fulfill({ json: { interval_hours: 6, next_run_at: null, running: true, last: null } }));
+    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ json: { ...run, phase: "library", started_by: "schedule", unavailable: null } }));
+    const last = { started_at: run.started_at, finished_at: run.started_at, outcome: "failed", reason: "Starting the machine learning service failed", busy_check: null, steps: {} };
+    await page.route("**/api/orientation/schedule", (route) => route.fulfill({ json: { interval_hours: 6, next_run_at: null, running: true, last } }));
     await openOrientation(page, SMALL);
     const failure = page.getByTestId("find-failure");
     for (const width of [640, 700, 768, 900, 1024, 1280]) {
@@ -1230,19 +1187,12 @@ test.describe("Orientation tab", () => {
   });
 
   test("keeps the Filters menu in the window where its button wraps to the row's start", async ({ page }) => {
-    await page.route("**/api/orientation/suspects?**", async (route) => {
-      const answer = await route.fetch();
-      const page_ = await answer.json();
-      await route.fulfill({ json: { ...page_, counts: { ...page_.counts, compared: 1 } } });
-    });
     await openOrientation(page, SMALL);
     for (const width of [640, 660, 700, 768]) {
       await page.setViewportSize({ width, height: 720 });
       await page.getByRole("button", { name: /^Filters/ }).click();
       const dialog = page.getByRole("dialog", { name: "Filters" });
-      const compared = dialog.getByRole("switch", { name: /Both detectors judged it/ });
-      if ((await compared.getAttribute("aria-checked")) !== "true") await compared.click();
-      await expect(compared).toHaveAttribute("aria-checked", "true");
+      await dialog.getByRole("radio", { name: "At most one" }).check();
       const box = (await dialog.boundingBox())!;
       expect(box.x, `at ${width}`).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width, `at ${width}`).toBeLessThanOrEqual(width);
@@ -1251,21 +1201,14 @@ test.describe("Orientation tab", () => {
   });
 
   test("keeps the Filters menu where it opened while a filter in it is pressed", async ({ page }) => {
-    await page.route("**/api/orientation/suspects?**", async (route) => {
-      const answer = await route.fetch();
-      const page_ = await answer.json();
-      await route.fulfill({ json: { ...page_, counts: { ...page_.counts, compared: 1 } } });
-    });
     await openOrientation(page, SMALL);
     for (const width of [640, 1024, 1280]) {
       await page.setViewportSize({ width, height: 720 });
       await page.getByRole("button", { name: /^Filters/ }).click();
       const dialog = page.getByRole("dialog", { name: "Filters" });
-      const compared = dialog.getByRole("switch", { name: /Both detectors judged it/ });
       const opened = (await dialog.boundingBox())!;
-      for (const state of ["true", "false"]) {
-        await compared.click();
-        await expect(compared).toHaveAttribute("aria-checked", state);
+      for (const faces of ["At most one", "Any"]) {
+        await dialog.getByRole("radio", { name: faces }).check();
         const box = (await dialog.boundingBox())!;
         expect([box.x, box.y], `at ${width}`).toEqual([opened.x, opened.y]);
         expect(box.width, `at ${width}`).toBe(opened.width);

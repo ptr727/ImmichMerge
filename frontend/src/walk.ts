@@ -30,8 +30,8 @@ export interface Failure {
 }
 
 // What a failure says, with what the photo shows now where that has changed since.
-export function failureNow({ text, from }: { text: string; from: SuspectStatus | null }, now: SuspectStatus | undefined): string {
-  if (from === null || now === undefined || now === from) return text;
+export function failureNow({ text, from }: { text: string; from: SuspectStatus }, now: SuspectStatus | undefined): string {
+  if (now === undefined || now === from) return text;
   return `${text}${/[.!?]$/.test(text) ? "" : "."} It shows ${statusLabel(now).toLowerCase()} now.`;
 }
 
@@ -363,12 +363,7 @@ function matches(suspect: Suspect, query: SuspectQuery): boolean {
 
 // An accepted turn is an answer, and so is a dismissal made in this visit, from the moment it is sent.
 export function walkProgress(walk: Walk, query: SuspectQuery, total: number, pages: Pages, accepted: readonly AcceptedEntry[]): { answered: number; left: number } {
-  const whole = [...pages.values()].reduce((sum, page) => sum + page.length, 0) === total;
-  // Which cards are compared only the listing says.
-  // While part of it is unread, a card seen in it counts too.
-  // So the count left may be too high until then, and is never too low.
-  const compared = (suspect: Suspect) => listedIndex(pages, suspect.asset_id) !== null || (!whole && walk.trail.some((entry) => entry.suspect.asset_id === suspect.asset_id));
-  const turned = accepted.filter((entry) => matches(entry.suspect, query) && (query.compared !== true || compared(entry.suspect)));
+  const turned = accepted.filter((entry) => matches(entry.suspect, query));
   const queued = turned.length;
   // A dismissal is shown before the read that drops its card lands.
   const listed = [...pages.values()].flat();

@@ -46,20 +46,18 @@ interface Server {
   refuse: boolean;
   // What `GET /api/merge/current` and the run's own read answer, and 404 while it is null.
   run: ActiveRun | null;
-  clip: Record<string, unknown>;
   rotation: object;
   schedule: Record<string, unknown>;
   turns: TurnsServer;
 }
 
-const IDLE_CLIP = { run: null, state: "idle", phase: null, done: 0, total: 0, added: 0, updated: 0, kept: 0, unscored: 0, error: null, classifier: null, model_check: null };
 const IDLE_SCHEDULE = { interval_hours: 6, next_run_at: null, running: false, last: null };
 
 // The server's own words where a correction finds that its photo moved on.
 const MOVED_ON = "The photo's answer was not changed, since the photo moved on.";
 
 function serve(queue: Suspect[]): Server {
-  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, clip: IDLE_CLIP, rotation: ROTATION_IDLE, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
+  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, rotation: ROTATION_IDLE, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
   const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
@@ -79,7 +77,7 @@ function serve(queue: Suspect[]): Server {
             }
             const status: SuspectStatus = typeof next === "number" ? "pending" : "dismissed";
             server.queue = server.queue.map((item) => (item.asset_id === asset_id ? { ...item, status, dismiss_answer: typeof next === "number" ? null : next } : item));
-            if (typeof next === "number") server.turns.held.push({ item: { asset_id, turn: next, edits_fingerprint }, bulk: false });
+            if (typeof next === "number") server.turns.held.push({ asset_id, turn: next, edits_fingerprint });
             return answer({ asset_id, answer: next });
           };
           return server.postGate === null ? correct() : server.postGate.then(correct);
@@ -106,9 +104,6 @@ function serve(queue: Suspect[]): Server {
         return server.run === null ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
       }
       if (parsed.pathname === "/api/orientation/fixed") return answer({ total: 0, assets: [] });
-      if (parsed.pathname === "/api/orientation/clip") {
-        return answer(server.clip);
-      }
       if (parsed.pathname === "/api/orientation/rotation") return answer(server.rotation);
       if (parsed.pathname === "/api/orientation/schedule") return answer(server.schedule);
       server.gets.push(parsed);
@@ -123,8 +118,7 @@ function serve(queue: Suspect[]): Server {
     if (server.failReads !== null) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve(JSON.stringify({ detail: server.failReads })) });
     const status = parsed.searchParams.get("status");
     const source = parsed.searchParams.get("source");
-    const judged = (item: Suspect) => item.status === "pending" && item.opinions.length >= 2;
-    const chosen = server.queue.filter((item) => (status === null || item.status === status) && (source === null || item.source === source) && (parsed.searchParams.get("compared") !== "true" || judged(item)));
+    const chosen = server.queue.filter((item) => (status === null || item.status === status) && (source === null || item.source === source));
     const offset = Number(parsed.searchParams.get("offset"));
     const limit = Number(parsed.searchParams.get("limit"));
     const count = <K extends string>(names: K[], of: (item: Suspect) => K) =>
@@ -134,7 +128,6 @@ function serve(queue: Suspect[]): Server {
       counts: {
         source: count<SuspectSource>(["duplicates", "clip", "rotation", "import", "search", "flag"], (item) => item.source),
         status: count<SuspectStatus>(["pending", "dismissed", "fixed", "partner fixed"], (item) => item.status),
-        compared: server.queue.filter(judged).length,
       },
       suspects: chosen.slice(offset, offset + limit),
     });
@@ -340,7 +333,7 @@ describe("OrientationPage", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const server = serve([suspect(1)]);
-      server.clip = { ...IDLE_CLIP, run: "run-1", state: "running", phase: "scoring", model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0 } };
+      server.rotation = { ...ROTATION_IDLE, run: "run-1", state: "running", phase: "library" };
       // The 30 seconds are counted on a clock only the test moves, since a loaded machine adds real time to the fake one.
       let now = Date.now();
       vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -349,7 +342,7 @@ describe("OrientationPage", () => {
         await act(() => vi.advanceTimersByTimeAsync(ms));
       };
       render(<Harness />);
-      await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring"));
+      await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library"));
       const reads = () => server.gets.filter((url) => url.searchParams.get("offset") === "0").length;
       await waitFor(() => expect(reads()).toBe(1));
       await pass(10_000);
@@ -360,7 +353,7 @@ describe("OrientationPage", () => {
       expect(reads()).toBe(2);
       await pass(6000);
       await waitFor(() => expect(reads()).toBe(3));
-      server.clip = { ...server.clip, state: "finished", phase: "confirming" };
+      server.rotation = { ...ROTATION_IDLE, run: "run-1", state: "finished" };
       await pass(2100);
       await waitFor(() => expect(reads()).toBe(4));
     } finally {
@@ -388,12 +381,12 @@ describe("OrientationPage", () => {
     expect(within(card(1)).getByRole("link", { name: "Open in Immich" }).getAttribute("href")).toBe(`http://immich.example.invalid/photos/${suspect(1).asset_id}`);
   });
 
-  it("marks the turn a detector gives beside the proposed one on its own tile", async () => {
-    serve([suspect(1, { source: "duplicates", opinions: [{ detector: "clip", turn: 180, confidence: 0.6 }] })]);
+  it("marks the turn the rotation model gives beside the proposed one on its own tile", async () => {
+    serve([suspect(1, { source: "duplicates", opinions: [{ detector: "rotation", turn: 180, confidence: 0.6 }] })]);
     render(<Harness />);
     await waitFor(() => expect(card(1)).toBeTruthy());
     const mark = within(card(1)).getByTestId("other-mark");
-    expect(mark.textContent).toBe("CLIP says");
+    expect(mark.textContent).toBe("Model says");
     expect(within(card(1)).getByRole("button", { name: "Turn 180° clockwise (key 3)" }).contains(mark)).toBe(true);
     expect(within(card(1)).getAllByTestId("proposed-mark")).toHaveLength(1);
   });
@@ -488,6 +481,13 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
     press(1, "Enter");
     await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/restore", body: { asset_ids: [suspect(1).asset_id] } }]));
+  });
+
+  it("marks no turn for an opinion the removed CLIP scan left", async () => {
+    serve([suspect(1, { source: "duplicates", opinions: [{ detector: "clip", turn: 180, confidence: 0.6 }] })]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    expect(within(card(1)).queryByTestId("other-mark")).toBeNull();
   });
 
   it.each(["the button", "x", "X"])("dismisses as Can't tell with %s, and the dismissed card says so", async (how) => {
@@ -975,24 +975,24 @@ describe("OrientationPage", () => {
     });
 
     it("counts selected cards the filter hides apart from the shown ones", async () => {
-      serve([suspect(1, { source: "clip" }), suspect(2, { source: "duplicates" })]);
+      serve([suspect(1, { source: "rotation" }), suspect(2, { source: "duplicates" })]);
       render(<Harness />);
       await waitFor(() => expect(card(2)).toBeTruthy());
       press(1, " ");
       press(2, " ");
       expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
-      filterBy(/^CLIP/);
+      filterBy(/^Rotation model/);
       await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("2 selected, 1 hidden by the filter"));
     });
 
     it("starts a Shift click's range at the focused card after the filter changed", async () => {
-      serve([suspect(1), suspect(2, { source: "clip" }), suspect(3, { source: "clip" }), suspect(4, { source: "clip" })]);
+      serve([suspect(1), suspect(2, { source: "rotation" }), suspect(3, { source: "rotation" }), suspect(4, { source: "rotation" })]);
       render(<Harness />);
       await waitFor(() => expect(card(4)).toBeTruthy());
       press(3, " ");
-      filterBy(/^CLIP/);
+      filterBy(/^Rotation model/);
       await waitFor(() => expect(card(1)).toBeNull());
-      fireEvent.click(within(card(3)).getByText("CLIP"), { shiftKey: true });
+      fireEvent.click(within(card(3)).getByText("Rotation model"), { shiftKey: true });
       expect(selected()).toEqual([2, 3]);
     });
 
@@ -1036,240 +1036,6 @@ describe("OrientationPage", () => {
       expect((onApply.mock.calls[1][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(3).asset_id, suspect(1).asset_id, suspect(4).asset_id]);
     });
   });
-
-  describe("accepting in bulk", () => {
-    const openBulk = async (threshold: string) => {
-      filterBy(/^CLIP/);
-      fireEvent.click(await screen.findByRole("button", { name: /^Accept all proposed turns at or above/ }));
-      const dialog = screen.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
-      fireEvent.change(within(dialog).getByRole("spinbutton", { name: /Lowest confidence/ }), { target: { value: threshold } });
-      return dialog;
-    };
-    const accept = (dialog: HTMLElement) => within(dialog).getByRole<HTMLButtonElement>("button", { name: /^Accept all proposed turns at or above/ });
-    // Bulk accept only queues, so its turns reach the confirmation through the apply action.
-    const applied = async (onApply: ReturnType<typeof vi.fn>, count: number) => {
-      const apply = await screen.findByRole("button", { name: `Apply ${count} accepted` });
-      await waitFor(() => expect((apply as HTMLButtonElement).disabled).toBe(false));
-      expect(onApply).not.toHaveBeenCalled();
-      fireEvent.click(apply);
-      return onApply.mock.calls[0][0] as ReviewEntry[];
-    };
-
-    it("offers the action only while the CLIP source is chosen", async () => {
-      serve([suspect(1, { source: "clip" }), suspect(2, { source: "duplicates" })]);
-      render(<Harness />);
-      await waitFor(() => expect(card(1)).toBeTruthy());
-      expect(screen.queryByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeNull();
-      filterBy(/^Duplicates/);
-      expect(screen.queryByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeNull();
-      filterBy(/^CLIP/);
-      expect(screen.getByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeTruthy();
-    });
-
-    it("takes the source's proposals down to the threshold and only queues them, leaving the apply to the apply action", async () => {
-      const server = serve([
-        suspect(5, { source: "import", confidence: 0.99 }),
-        suspect(1, { source: "clip", confidence: 0.95, proposed_turn: 180 }),
-        suspect(2, { source: "clip", confidence: 0.9, paired: true }),
-        suspect(3, { source: "clip", confidence: 0.9 }),
-        suspect(4, { source: "clip", confidence: 0.89 }),
-      ]);
-      const onApply = vi.fn();
-      render(<Harness onApply={onApply} />);
-      await waitFor(() => expect(card(5)).toBeTruthy());
-      press(5, "4");
-      press(5, "Enter");
-      const dialog = await openBulk("0.9");
-      expect(accept(dialog).textContent).toBe("Accept all proposed turns at or above 90%");
-      fireEvent.click(accept(dialog));
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(onApply).not.toHaveBeenCalled();
-      const entries = await applied(onApply, 3);
-      expect(entries.map((entry) => [entry.suspect.asset_id, entry.turn])).toEqual([
-        [suspect(5).asset_id, 270],
-        [suspect(1).asset_id, 180],
-        [suspect(3).asset_id, 90],
-      ]);
-      expect(screen.getByTestId("accepted-count").textContent).toBe("3 turns accepted");
-      expect(screen.getByTestId("orientation-note").textContent).toBe("Accepted 2 turns in bulk. Skipped 1 in a duplicate pair.");
-      const read = server.gets.filter((url) => url.searchParams.get("limit") === "500");
-      expect(read.map((url) => [url.searchParams.get("source"), url.searchParams.get("status"), url.searchParams.get("offset")])).toEqual([["clip", "pending", "0"]]);
-      expect(server.posts).toEqual([]);
-    });
-
-    it("leaves a card whose current picture the user picked", async () => {
-      serve([suspect(1, { source: "clip", confidence: 0.95 }), suspect(3, { source: "clip", confidence: 0.9 })]);
-      const onApply = vi.fn();
-      render(<Harness onApply={onApply} />);
-      filterBy(/^CLIP/);
-      await waitFor(() => expect(card(1)).toBeTruthy());
-      press(1, "1");
-      const dialog = await openBulk("0.9");
-      fireEvent.click(accept(dialog));
-      expect((await applied(onApply, 1)).map((entry) => entry.suspect.asset_id)).toEqual([suspect(3).asset_id]);
-      expect(card(1).dataset.shownTurn).toBe("0");
-      expect(card(1).dataset.accepted).toBe("false");
-    });
-
-    it("reads page after page until a suspect falls below the threshold", async () => {
-      const many = Array.from({ length: 1100 }, (_, index) => suspect(index + 1, { source: "clip", confidence: 1 - index / 2000 }));
-      const server = serve(many);
-      const onApply = vi.fn();
-      render(<Harness onApply={onApply} />);
-      const dialog = await openBulk("0.7");
-      fireEvent.click(accept(dialog));
-      expect((await applied(onApply, 611)).length).toBe(611);
-      expect(server.gets.filter((url) => url.searchParams.get("limit") === "500").map((url) => url.searchParams.get("offset"))).toEqual(["0", "500"]);
-    });
-
-    it("refuses a threshold that is empty or outside 0 to 1, and keeps the one typed", async () => {
-      serve([suspect(1, { source: "clip" })]);
-      render(<Harness />);
-      const dialog = await openBulk("");
-      expect(accept(dialog).disabled).toBe(true);
-      const field = within(dialog).getByRole<HTMLInputElement>("spinbutton");
-      fireEvent.change(field, { target: { value: "1.5" } });
-      expect(accept(dialog).disabled).toBe(true);
-      fireEvent.change(field, { target: { value: "0.8" } });
-      expect(accept(dialog).disabled).toBe(false);
-      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-      fireEvent.click(screen.getByRole("button", { name: /^Accept all proposed turns at or above/ }));
-      expect(screen.getByRole<HTMLInputElement>("spinbutton").value).toBe("0.8");
-    });
-
-    it("marks a card as a pair where only the partner's row links the two, which bulk accept skips", async () => {
-      serve([suspect(1, { source: "clip", confidence: 0.9, paired: true }), suspect(2, { source: "clip", confidence: 0.9 })]);
-      render(<Harness />);
-      await waitFor(() => expect(card(1).textContent).toContain("0.90 pair"));
-      expect(card(2).textContent).not.toContain("pair");
-    });
-
-    it("holds the threshold against the confidence each card shows", async () => {
-      serve([suspect(1, { source: "clip", confidence: 0.936 }), suspect(2, { source: "clip", confidence: 0.934 })]);
-      const onApply = vi.fn();
-      render(<Harness onApply={onApply} />);
-      fireEvent.click(accept(await openBulk("0.94")));
-      expect((await applied(onApply, 1)).map((entry) => entry.suspect.asset_id)).toEqual([suspect(1).asset_id]);
-    });
-
-    it("counts a suspect once when a scan shifts it onto the next page between two reads", async () => {
-      const many = Array.from({ length: 600 }, (_, index) => suspect(index + 1, { source: "clip", confidence: 0.9, paired: index === 499 }));
-      const server = serve(many);
-      const onApply = vi.fn();
-      render(<Harness onApply={onApply} />);
-      const dialog = await openBulk("0.5");
-      const real = globalThis.fetch;
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        if (url.includes("limit=500") && url.includes("offset=500")) server.queue = [suspect(9000, { source: "clip", confidence: 1 }), ...many];
-        return real(url, init);
-      });
-      fireEvent.click(accept(dialog));
-      await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("599 turns accepted"));
-      expect(onApply).not.toHaveBeenCalled();
-      expect(screen.getByTestId("orientation-note").textContent).toBe("Accepted 599 turns in bulk. Skipped 1 in a duplicate pair.");
-    });
-
-    it("keeps what a refresh changed while the proposals were read", async () => {
-      const server = serve([suspect(1), suspect(2, { source: "clip" })]);
-      const onApply = vi.fn();
-      render(<Harness onApply={onApply} />);
-      await waitFor(() => expect(card(1)).toBeTruthy());
-      press(1, "2");
-      press(1, "Enter");
-      const dialog = await openBulk("0.5");
-      let open = () => {};
-      server.gate = new Promise((resolve) => (open = resolve));
-      fireEvent.click(accept(dialog));
-      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-      await act(async () => {
-        open();
-        await server.gate;
-      });
-      expect((await applied(onApply, 1)).map((entry) => entry.suspect.asset_id)).toEqual([suspect(2).asset_id]);
-    });
-
-    it("stays open and says why when nothing was accepted or the read failed", async () => {
-      const server = serve([suspect(1, { source: "clip", proposal_current: false })]);
-      const onApply = vi.fn();
-      render(<Harness onApply={onApply} />);
-      const dialog = await openBulk("0.5");
-      fireEvent.click(accept(dialog));
-      await waitFor(() =>
-        expect(within(dialog).getByTestId("bulk-note").textContent).toBe("No turn was accepted at 0.5 or above. Skipped 1 not known to match the photo's current edits."),
-      );
-      server.failReads = "the database is away";
-      fireEvent.click(accept(dialog));
-      await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("The proposals could not be read: the database is away"));
-      expect(onApply).not.toHaveBeenCalled();
-    });
-
-    it("stays open and says why when the turns could not be stored", async () => {
-      const server = serve([suspect(1, { source: "clip" })]);
-      render(<Harness />);
-      const dialog = await openBulk("0.5");
-      server.turns.refuse = "the database is away";
-      fireEvent.click(accept(dialog));
-      await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("The turns could not be accepted: the database is away"));
-      expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
-    });
-
-    it("cannot be cancelled while the turns are saved, and can be closed once that failed", async () => {
-      const server = serve([suspect(1, { source: "clip" })]);
-      render(<Harness />);
-      const dialog = await openBulk("0.5");
-      let open = () => {};
-      server.turns.gate = new Promise((resolve) => (open = resolve));
-      server.turns.refuse = "the database is away";
-      fireEvent.click(accept(dialog));
-      await waitFor(() => expect(within(dialog).getByTestId("busy").textContent).toBe("Saving the accepted turns, which cannot be cancelled"));
-      const cancel = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" });
-      expect([cancel.disabled, accept(dialog).disabled]).toEqual([true, true]);
-      fireEvent.keyDown(document, { key: "Escape" });
-      expect(screen.getByRole("dialog")).toBe(dialog);
-      await act(async () => open());
-      await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("The turns could not be accepted: the database is away"));
-      expect(cancel.disabled).toBe(false);
-      fireEvent.keyDown(document, { key: "Escape" });
-      expect(screen.queryByRole("dialog")).toBeNull();
-    });
-
-    it("says on the page that a bulk accept failed after the tab was left, until it is dismissed", async () => {
-      const server = serve([suspect(1, { source: "clip" })]);
-      render(<Toggle />);
-      const dialog = await openBulk("0.5");
-      let open = () => {};
-      server.turns.gate = new Promise((resolve) => (open = resolve));
-      server.turns.refuse = "the database is away";
-      fireEvent.click(accept(dialog));
-      await within(dialog).findByText(/^Saving the accepted turns/);
-      fireEvent.click(screen.getByRole("button", { name: "toggle" }));
-      await act(async () => open());
-      fireEvent.click(screen.getByRole("button", { name: "toggle" }));
-      const message = await screen.findByTestId("turns-failed");
-      expect(message.textContent).toContain("The turns of the last bulk accept could not be saved: the database is away");
-      fireEvent.click(within(message).getByRole("button", { name: "Dismiss" }));
-      expect(screen.queryByTestId("turns-failed")).toBeNull();
-    });
-
-    it("accepts nothing when it is closed while the proposals are read", async () => {
-      const server = serve([suspect(1, { source: "clip" })]);
-      const onApply = vi.fn();
-      render(<Harness onApply={onApply} />);
-      const dialog = await openBulk("0.5");
-      let open = () => {};
-      server.gate = new Promise((resolve) => (open = resolve));
-      fireEvent.click(accept(dialog));
-      fireEvent.keyDown(document, { key: "Escape" });
-      expect(screen.queryByRole("dialog")).toBeNull();
-      await act(async () => {
-        open();
-        await server.gate;
-      });
-      expect(onApply).not.toHaveBeenCalled();
-      expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
-    });
-  });
-
   it("offers undo on a fixed card, and unpairs a partner-fixed card", async () => {
     const server = serve([
       suspect(1, { status: "fixed", undo: { change_id: 4 } }),
@@ -1512,12 +1278,12 @@ describe("a run started elsewhere while the Orientation page is open", () => {
   const mergeText = "A workbench merge is active, so no photo can be turned until it ends.";
   const turnText = "An Orientation tab apply run is active, so no photo can be turned until it ends.";
 
-  // Two CLIP suspects, the first with an accepted turn and selected, and a fixed photo, all listed.
+  // Two rotation suspects, the first with an accepted turn and selected, and a fixed photo, all listed.
   async function open(props: Parameters<typeof Harness>[0] = {}) {
-    const server = serve([suspect(1, { source: "clip" }), suspect(2, { source: "clip" }), suspect(3, { source: "clip", status: "fixed", undo: { change_id: 4 } })]);
+    const server = serve([suspect(1, { source: "rotation" }), suspect(2, { source: "rotation" }), suspect(3, { source: "rotation", status: "fixed", undo: { change_id: 4 } })]);
     const view = render(<Harness {...props} />);
     fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
-    filterBy(/^CLIP/);
+    filterBy(/^Rotation model/);
     await waitFor(() => expect(card(3)).toBeTruthy());
     press(1, "2");
     press(1, "Enter");
@@ -1525,7 +1291,6 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     return { server, view };
   }
   const writes = () => [button("Apply 1 accepted"), button("Apply 1 selected"), within(card(1)).getByRole<HTMLButtonElement>("button", { name: "Apply this turn" }), within(card(3)).getByRole<HTMLButtonElement>("button", { name: "Undo fix" })];
-  const bulk = () => button(/^Accept all proposed turns at or above/);
 
   it("turns off every action that takes the run slot and names the run, and lets go when it ends", async () => {
     const { server } = await open();
@@ -1537,8 +1302,6 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     await waitFor(() => expect(note()?.textContent).toBe(mergeText));
     expect(writes().map((item) => item.disabled)).toEqual([true, true, true, true]);
     expect(writes().map((item) => item.title)).toEqual([mergeText, mergeText, mergeText, mergeText]);
-    // A bulk accept sends nothing to Immich, so a merge leaves it on.
-    expect(bulk().disabled).toBe(false);
     expect(screen.queryByTestId("orientation-run")).toBeNull();
 
     server.run = null;
@@ -1558,14 +1321,13 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     expect(button("Detect faces again").title).toBe(text);
   });
 
-  it("holds off a bulk accept during a turn run it only names, and reads the queue again when that run ends", async () => {
+  it("names a turn run it did not start, and reads the queue again when that run ends", async () => {
     const { server } = await open();
     server.run = turning;
     await comeBack();
     await waitFor(() => expect(note()?.textContent).toContain(turnText));
     expect(screen.queryByTestId("orientation-run")).toBeNull();
-    expect(bulk().disabled).toBe(true);
-    expect(bulk().title).toBe("An apply or undo run is active");
+    expect(writes().map((item) => item.disabled)).toEqual([true, true, true, true]);
 
     const reads = server.gets.length;
     server.queue = [{ ...server.queue[0], status: "fixed", undo: { change_id: 6 } }, server.queue[1], server.queue[2]];
@@ -1573,7 +1335,6 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     await comeBack();
     await waitFor(() => expect(card(1).dataset.status).toBe("fixed"));
     expect(server.gets.length).toBeGreaterThan(reads);
-    expect(bulk().disabled).toBe(false);
   });
 
   it("does not read the queue again when a merge ends", async () => {
@@ -1665,7 +1426,7 @@ describe("OrientationPage hover text", () => {
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("schedule-interval").textContent).toBe("every 6 hours"));
     openPanel();
-    for (const name of ["Scan duplicates", "Smart search", "Start CLIP scan", "Scan now"]) {
+    for (const name of ["Scan duplicates", "Smart search", "Start rotation scan", "Scan now"]) {
       expect(titleOf(name)).toContain("dry run does not apply");
     }
   });
@@ -1684,7 +1445,7 @@ describe("OrientationPage hover text", () => {
     expect(within(card(1)).getByRole("button", { name: "Apply this turn" }).getAttribute("title")).toContain("The confirmation says whether dry run applies.");
   });
 
-  it("says only a pending suspect can be turned on the tiles and the accept button of a fixed card, and names the empty bulk buttons", async () => {
+  it("says only a pending suspect can be turned on the tiles and the accept button of a fixed card, and names the empty apply bar buttons", async () => {
     serve([suspect(1, { status: "fixed" })]);
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
@@ -1828,7 +1589,7 @@ describe("one photo at a time", () => {
     expect(shown()).toBe(id(4));
     await waitFor(() => expect(server.posts).toHaveLength(2));
     expect(server.posts.map((post) => post.body)).toEqual([{ asset_ids: [id(1)] }, { asset_ids: [id(3)], answer: "unclear" }]);
-    await waitFor(() => expect(server.turns.held.map((turn) => turn.item.asset_id)).toEqual([id(2)]));
+    await waitFor(() => expect(server.turns.held.map((turn) => turn.asset_id)).toEqual([id(2)]));
   });
 
   it("goes on with a picked turn only once Enter queues it, and not when Remove answer takes it back", async () => {
@@ -2729,7 +2490,7 @@ describe("one photo at a time", () => {
   });
 
   const dismissal = (n: number) => ({ url: "/api/orientation/dismiss", body: { asset_ids: [id(n)] } });
-  const held = (server: ReturnType<typeof serve>) => server.turns.held.map(({ item }) => [item.asset_id, item.turn]);
+  const held = (server: ReturnType<typeof serve>) => server.turns.held.map((item) => [item.asset_id, item.turn]);
   const note = () => screen.queryByTestId("orientation-note")?.textContent;
   const next = () => arrow("Next photo");
   const tile = (name: string) => screen.getByRole("button", { name });
@@ -3066,7 +2827,7 @@ describe("one photo at a time", () => {
 describe("the Find photos panel", () => {
   const toggle = () => screen.getByRole("button", { name: "Find photos" });
   const expanded = () => toggle().getAttribute("aria-expanded");
-  const running = { ...IDLE_CLIP, run: "1", state: "running", phase: "scoring", done: 5, total: 10 };
+  const running = { ...ROTATION_IDLE, run: "1", state: "running", phase: "library", done: 5, total: 10 };
   const listed = () => waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toMatch(/^\d+ suspects?$/));
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -3116,19 +2877,19 @@ describe("the Find photos panel", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const server = serve([suspect(1)]);
-      server.clip = running;
+      server.rotation = running;
       render(<Harness />);
-      await waitFor(() => expect(screen.getByTestId("find-running").textContent).toContain("CLIP scan"));
+      await waitFor(() => expect(screen.getByTestId("find-running").textContent).toContain("Rotation model"));
       expect(expanded()).toBe("false");
-      expect(screen.getByTestId("find-status").textContent).toBe("Running: CLIP scan");
+      expect(screen.getByTestId("find-status").textContent).toBe("Running: Rotation model");
       await waitFor(() => expect(card(1)).toBeTruthy());
 
       const reads = server.gets.length;
-      server.clip = { ...IDLE_CLIP, run: "1", state: "error", error: "Machine learning is away" };
+      server.rotation = { ...ROTATION_IDLE, run: "1", state: "failed", error: "The rotation model failed" };
       await wait(SCAN_POLL_MS);
-      await waitFor(() => expect(screen.getByTestId("find-failure").textContent).toContain("Machine learning is away"));
+      await waitFor(() => expect(screen.getByTestId("find-failure").textContent).toContain("The rotation model failed"));
       expect(screen.queryByTestId("find-running")).toBeNull();
-      expect(screen.getByTestId("find-status").textContent).toBe("Ended: CLIP scan");
+      expect(screen.getByTestId("find-status").textContent).toBe("Ended: Rotation model");
       expect(server.gets).toHaveLength(reads + 1);
     } finally {
       vi.useRealTimers();
@@ -3153,30 +2914,27 @@ describe("the Find photos panel", () => {
   it("makes the other rows read at once when one of them starts a scan", async () => {
     const server = serve([suspect(1)]);
     const real = globalThis.fetch;
-    let rotationReads = 0;
+    let scheduleReads = 0;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      if (url === "/api/orientation/rotation") rotationReads += 1;
-      if (url === "/api/orientation/clip" && init?.method === "POST") {
-        server.clip = running;
+      if (url === "/api/orientation/schedule") scheduleReads += 1;
+      if (url === "/api/orientation/rotation" && init?.method === "POST") {
+        server.rotation = running;
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(running), text: () => Promise.resolve(JSON.stringify(running)) });
       }
       return real(url, init);
     });
     render(<Harness />);
     await waitFor(() => expect(card(1)).toBeTruthy());
-    await waitFor(() => expect(rotationReads).toBe(1));
+    await waitFor(() => expect(scheduleReads).toBe(1));
     fireEvent.click(toggle());
-    fireEvent.click(screen.getByRole("button", { name: "Start CLIP scan" }));
-    await waitFor(() => expect(rotationReads).toBeGreaterThan(1));
+    fireEvent.click(screen.getByRole("button", { name: "Start rotation scan" }));
+    await waitFor(() => expect(scheduleReads).toBeGreaterThan(1));
   });
 });
 
 describe("the Filters menu", () => {
   const button = () => screen.getByRole("button", { name: /^Filters/ });
   const dialog = () => screen.queryByRole("dialog", { name: "Filters" });
-  const judged = [{ source: "clip" }, { source: "rotation" }] as unknown as Suspect["opinions"];
-  const compared = () => screen.getByRole("switch", { name: /Both detectors judged it/ });
-  const lastRead = (server: Server) => server.gets[server.gets.length - 1].searchParams;
 
   async function open(queue: Suspect[]) {
     const server = serve(queue);
@@ -3200,10 +2958,10 @@ describe("the Filters menu", () => {
   });
 
   it("names the filters set beside the count, keeps its own label, and clears them all with one press", async () => {
-    await open([suspect(1, { source: "clip", face_count: 0 }), suspect(2, { source: "search" })]);
+    await open([suspect(1, { source: "rotation", face_count: 0 }), suspect(2, { source: "search" })]);
     expect(button().textContent).toBe("Filters");
-    filterBy(/^CLIP/);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Clear the filter: CLIP" })).toBeTruthy());
+    filterBy(/^Rotation model/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clear the filter: Rotation model" })).toBeTruthy());
     expect(button().textContent).toBe("Filters");
     openFilters();
     fireEvent.click(screen.getByRole("radio", { name: "None" }));
@@ -3212,23 +2970,18 @@ describe("the Filters menu", () => {
     expect(screen.queryByTestId("filter-chips")).toBeNull();
   });
 
-  it("asks only for the cards both detectors judged, under Pending, until another status is chosen", async () => {
-    const server = await open([suspect(1, { opinions: judged }), suspect(2), suspect(3, { status: "dismissed" })]);
-    fireEvent.click(screen.getByRole("radio", { name: /^All 3/ }));
-    await waitFor(() => expect(card(3)).toBeTruthy());
-    openFilters();
-    await waitFor(() => expect(screen.getByTestId("compared-count").textContent).toBe("1"));
-    fireEvent.click(compared());
+  it("offers the removed CLIP scan's source last, and only while a card still has it", async () => {
+    await open([suspect(1, { source: "search" })]);
+    const sources = () => within(within(openFilters()).getByRole("radiogroup", { name: "Source" })).getAllByRole("radio").map((radio) => radio.closest("label")!.textContent);
+    expect(sources().join()).not.toContain("CLIP");
+    cleanup();
+    await open([suspect(1, { source: "search" }), suspect(2, { source: "clip" })]);
+    expect(sources().at(-1)).toBe("CLIP scan (removed) 1");
+    fireEvent.click(screen.getByRole("radio", { name: "CLIP scan (removed) 1" }));
     closeFilters();
-    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(lastRead(server).get("compared")).toBe("true");
-    expect(lastRead(server).get("status")).toBe("pending");
-    expect(screen.getByRole("button", { name: "Clear the filter: Both detectors judged it" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("radio", { name: /^Dismissed/ }));
-    await waitFor(() => expect(card(3)).toBeTruthy());
-    expect(lastRead(server).get("compared")).toBeNull();
-    expect(screen.queryByTestId("filter-chips")).toBeNull();
+    expect(screen.getByRole("button", { name: "Clear the filter: CLIP scan (removed)" })).toBeTruthy();
+    await waitFor(() => expect(card(1)).toBeNull());
+    expect(within(card(2)).getByText("CLIP scan (removed)")).toBeTruthy();
   });
 });
 
@@ -3327,7 +3080,6 @@ describe("what a read or a late reply may change", () => {
   const count = (text: string) => waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe(text));
   const status = (name: RegExp) => fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name }));
   const failures = () => screen.queryAllByTestId("answer-failure");
-  const judged = [{ source: "clip" }, { source: "rotation" }] as unknown as Suspect["opinions"];
   const many = (n: number, patch: Partial<Suspect> = {}) => Array.from({ length: n }, (_, at) => suspect(at + 1, patch));
 
   async function grid(queue: Suspect[]) {
@@ -3453,9 +3205,9 @@ describe("what a read or a late reply may change", () => {
   });
 
   it("counts a selected card the loaded pages do not hold", async () => {
-    await grid([suspect(1, { source: "search" }), ...Array.from({ length: 149 }, (_, n) => suspect(n + 2, { source: "clip" }))]);
+    await grid([suspect(1, { source: "search" }), ...Array.from({ length: 149 }, (_, n) => suspect(n + 2, { source: "rotation" }))]);
     press(1, " ");
-    filterBy(/^CLIP/);
+    filterBy(/^Rotation model/);
     await count("149 suspects");
     expect(screen.getByTestId("selected-count").textContent).toBe("1 selected, 1 not in the loaded list");
   });
@@ -3564,62 +3316,6 @@ describe("what a read or a late reply may change", () => {
     for (const name of ["ArrowRight", "d", "x"]) key(name, close);
     expect(shown()).toBe(id(1));
     expect(server.posts).toEqual([]);
-  });
-
-  it("asks for the cards both detectors judged from the Pending status it starts on", async () => {
-    const server = await grid([suspect(1, { opinions: judged }), suspect(2)]);
-    openFilters();
-    const toggle = screen.getByRole("switch", { name: /Both detectors judged it/ });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    closeFilters();
-    await count("1 suspect");
-    expect(server.gets[server.gets.length - 1].searchParams.get("compared")).toBe("true");
-    expect(card(2)).toBeNull();
-  });
-
-  it("offers no bulk accept while only the compared cards are listed", async () => {
-    await grid([suspect(1, { source: "clip", opinions: judged })]);
-    filterBy(/^CLIP/);
-    expect(await screen.findByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeTruthy();
-    fireEvent.click(within(openFilters()).getByRole("switch", { name: /Both detectors judged it/ }));
-    expect(screen.queryByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeNull();
-  });
-
-  it("keeps a bulk accept's unstored photos named, adds a second's, and ends each with its saved turn", async () => {
-    const server = await grid([suspect(1, { source: "clip" }), suspect(2, { source: "clip" })]);
-    const real = globalThis.fetch;
-    let drop = [id(1)];
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      if (!url.endsWith("/turns/bulk")) return real(url, init);
-      const items = (JSON.parse(String(init?.body)) as { items: { asset_id: string }[] }).items.filter((item) => !drop.includes(item.asset_id));
-      return real(url, { ...init, body: JSON.stringify({ items }) });
-    });
-    filterBy(/^CLIP/);
-    const bulk = async () => {
-      fireEvent.click(await screen.findByRole("button", { name: /^Accept all proposed turns at or above/ }));
-      const dialog = screen.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
-      fireEvent.change(within(dialog).getByRole("spinbutton"), { target: { value: "0.5" } });
-      fireEvent.click(within(dialog).getByRole("button", { name: /^Accept all proposed turns/ }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    };
-    await bulk();
-    await waitFor(() => expect(failureText()).toContain("turn of Photo 000001,"));
-    server.queue = [...server.queue, suspect(3, { source: "clip" })];
-    refreshNow();
-    await waitFor(() => expect(card(3)).toBeTruthy());
-    // A card the user has picked is left alone, so the second failure is the new photo's only.
-    press(1, "1");
-    drop = [id(3)];
-    await bulk();
-    await waitFor(() => expect(failureText()).toContain("turn of Photo 000001, Photo 000003,"));
-    for (const n of [1, 3]) {
-      press(n, "2");
-      press(n, "Enter");
-    }
-    await waitFor(() => expect(failures()).toHaveLength(0));
-    expect(server.turns.held).toHaveLength(3);
   });
 
   it("keeps Next on after a saved retry of the last photo seen, while an earlier one waits", async () => {
@@ -3817,8 +3513,7 @@ describe("what a read or a late reply may change", () => {
 });
 
 describe("the filters in the address", () => {
-  const judged = [{ source: "clip" }, { source: "rotation" }] as unknown as Suspect["opinions"];
-  const queue = () => [suspect(1, { source: "rotation", opinions: judged, face_count: 0 }), suspect(2, { source: "search" }), suspect(3, { source: "rotation", status: "dismissed" })];
+  const queue = () => [suspect(1, { source: "rotation", face_count: 0 }), suspect(2, { source: "search" }), suspect(3, { source: "rotation", status: "dismissed" })];
   const chip = (name: string) => screen.queryByRole("button", { name: `Clear the filter: ${name}` });
   const chips = () => screen.queryByTestId("filter-chips");
   const lastRead = (server: Server) => server.gets[server.gets.length - 1].searchParams;
@@ -3847,7 +3542,6 @@ describe("the filters in the address", () => {
   it.each([
     ["source=rotation", "source", "rotation", "Rotation model"],
     ["faces=none", "faces", "none", "No face"],
-    ["compared=true", "compared", "true", "Both detectors judged it"],
     ["status=dismissed", "status", "dismissed", null],
   ])("opens with %s on after a reload, and names it", async (search, name, value, label) => {
     const server = await open(`#/orientation?${search}`);
@@ -3858,14 +3552,21 @@ describe("the filters in the address", () => {
     expect(window.location.hash).toBe(`#/orientation?${search}`);
   });
 
-  it("opens with the default for an unknown value, and with pending where compared contradicts the status", async () => {
+  it("opens with the default for an unknown value", async () => {
     const server = await open("#/orientation?source=nothing");
     expect(lastRead(server).get("source")).toBeNull();
     expect(window.location.hash).toBe("#/orientation");
-    visit("#/orientation?compared=true&status=dismissed");
-    await waitFor(() => expect(lastRead(server).get("compared")).toBe("true"));
-    expect(lastRead(server).get("status")).toBe("pending");
-    expect(window.location.hash).toBe("#/orientation?compared=true");
+  });
+
+  it.each([
+    ["compared=true", "#/orientation"],
+    ["compared=true&status=dismissed", "#/orientation?status=dismissed"],
+  ])("ignores the removed filter in an old address, %s", async (search, written) => {
+    const server = await open(`#/orientation?${search}`);
+    expect(lastRead(server).get("compared")).toBeNull();
+    expect(chips()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(window.location.hash).toBe(written);
   });
 
   it("writes a change into the address with no history entry, and follows an address changed while open", async () => {
@@ -3883,31 +3584,31 @@ describe("the filters in the address", () => {
   });
 
   it("keeps the filters over a visit to another page and over the header's link", async () => {
-    const server = await open("#/orientation?compared=true");
+    const server = await open("#/orientation?faces=none");
     window.history.replaceState(null, "", "#/status");
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
     window.history.replaceState(null, "", "#/orientation");
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
-    await waitFor(() => expect(chip("Both detectors judged it")).toBeTruthy());
-    expect(window.location.hash).toBe("#/orientation?compared=true");
+    await waitFor(() => expect(chip("No face")).toBeTruthy());
+    expect(window.location.hash).toBe("#/orientation?faces=none");
     visit("#/orientation");
-    expect(window.location.hash).toBe("#/orientation?compared=true");
-    expect(chip("Both detectors judged it")).toBeTruthy();
-    expect(lastRead(server).get("compared")).toBe("true");
+    expect(window.location.hash).toBe("#/orientation?faces=none");
+    expect(chip("No face")).toBeTruthy();
+    expect(lastRead(server).get("faces")).toBe("none");
   });
 
   it.each<["grid" | "single"]>([["grid"], ["single"]])("clears one filter at a press and keeps the others, in the %s layout", async (layout) => {
-    const server = await open("#/orientation?compared=true&source=rotation", layout);
+    const server = await open("#/orientation?faces=none&source=rotation", layout);
     const home = layout === "single" ? () => screen.getByTestId("answer-bar") : () => screen.getByTestId("review-bar");
     expect(home().contains(chip("Rotation model"))).toBe(true);
     act(() => chip("Rotation model")!.focus());
     fireEvent.click(chip("Rotation model")!, { detail: 1 });
-    await waitFor(() => expect(window.location.hash).toBe("#/orientation?compared=true"));
+    await waitFor(() => expect(window.location.hash).toBe("#/orientation?faces=none"));
     expect(chip("Rotation model")).toBeNull();
-    expect(chip("Both detectors judged it")).toBeTruthy();
+    expect(chip("No face")).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(layout === "single" ? screen.getByTestId("single-view") : card(1)));
     expect(lastRead(server).get("source")).toBeNull();
-    fireEvent.click(chip("Both detectors judged it")!);
+    fireEvent.click(chip("No face")!);
     await waitFor(() => expect(chips()).toBeNull());
     expect(window.location.hash).toBe("#/orientation");
     expect(server.posts).toEqual([]);
@@ -3942,7 +3643,7 @@ describe("correcting an answer one at a time", () => {
   const removed = "Photo 000001: Its answer is removed, and it is unanswered again.";
   const note = () => screen.getByTestId("orientation-note").textContent;
   const posts = (server: Server) => server.posts.map((post) => [post.url.replace("/api/orientation/", ""), post.body]);
-  const stored = (server: Server) => server.turns.held.map((turn) => [turn.item.asset_id, turn.item.turn]);
+  const stored = (server: Server) => server.turns.held.map((turn) => [turn.asset_id, turn.turn]);
 
   type Kind = "upright" | "unclear" | "turn";
   type By = "mouse" | "key";
@@ -4320,16 +4021,6 @@ describe("correcting an answer one at a time", () => {
     await waitFor(() => expect(stored(server)).toEqual([[id(1), 180]]));
   });
 
-  it("does not count a turn a bulk accept holds as the correction's own", async () => {
-    const server = await answeredAs("upright");
-    failing(false);
-    pickByMouse(2);
-    server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, status: "pending", dismiss_answer: null } : item));
-    server.turns.held.push({ item: { asset_id: id(1), turn: 90, edits_fingerprint: suspect(1).edits_fingerprint }, bulk: true });
-    next();
-    await waitFor(() => expect(unsaved()).toContain("Photo 000001 was not saved. Correction failed: Lost. The new answer was not saved."));
-  });
-
   it("tells of a failed correction in the grid too", async () => {
     await answeredAs("upright");
     failing(false);
@@ -4514,7 +4205,7 @@ describe("a double click on a picture, one at a time", () => {
     click(number, 2);
   };
   const posts = (server: Server) => server.posts.map((post) => post.url.replace("/api/orientation/", ""));
-  const stored = (server: Server) => server.turns.held.map((turn) => [turn.item.asset_id, turn.item.turn]);
+  const stored = (server: Server) => server.turns.held.map((turn) => [turn.asset_id, turn.turn]);
   const quiet = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
 
   async function open(count = 3) {

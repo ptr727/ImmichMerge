@@ -1,34 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AutomaticScans from "./AutomaticScans";
-import ClipScan from "./ClipScan";
 import DuplicatesPage from "./DuplicatesPage";
 import PhotoAnalysis from "./PhotoAnalysis";
 import RotationScan from "./RotationScan";
 import { SETTLE_MS } from "./ScanControls";
 import { ANALYSIS_IDLE, ROTATION_IDLE, sizedObserver } from "./testStubs";
-import type { ClipScanState } from "./types";
+import type { RotationScanState } from "./types";
 import { ACTION_TIMEOUT_MS, SCAN_POLL_MS, START_TIMEOUT_MS } from "./useScanPoll";
 
-const IDLE: ClipScanState = {
-  run: null,
-  state: "idle",
-  phase: null,
-  done: 0,
-  total: 0,
-  added: 0,
-  updated: 0,
-  kept: 0,
-  unscored: 0,
-  error: null,
-  note: null,
-  started_at: null,
-  ended_at: null,
-  started_by: null,
-  classifier: null,
-  model_check: null,
-};
-const RUNNING: ClipScanState = { ...IDLE, run: "one", state: "running", phase: "scoring", done: 0, total: 1000, started_by: "person" };
+const IDLE: RotationScanState = ROTATION_IDLE;
+const RUNNING: RotationScanState = { ...IDLE, run: "one", state: "running", phase: "library", done: 0, total: 1000, started_by: "person" };
 
 function serve(initial: object) {
   const server = {
@@ -72,16 +54,15 @@ const SCHEDULE = { interval_hours: 6, next_run_at: null, running: false, last: n
 
 // Every row that has a button: what it draws, the document it reads, its press, and how long that press may take.
 const ROWS = [
-  ["CLIP scan", () => <ClipScan onChanged={vi.fn()} />, IDLE, "Start CLIP scan", START_TIMEOUT_MS],
   ["rotation scan", () => <RotationScan onChanged={vi.fn()} />, ROTATION_IDLE, "Start rotation scan", START_TIMEOUT_MS],
   ["photo analysis", () => <PhotoAnalysis />, ANALYSIS_IDLE, "Start photo analysis", START_TIMEOUT_MS],
   ["duplicate search", () => <DuplicatesPage externalUrl={null} />, DUPLICATES, "Find pairs", START_TIMEOUT_MS],
   ["automatic scans", () => <AutomaticScans onChanged={vi.fn()} />, SCHEDULE, "Scan now", ACTION_TIMEOUT_MS],
 ] as const;
 
-const button = () => screen.getByRole("button", { name: /(Start|Stop) CLIP scan/ });
+const button = () => screen.getByRole("button", { name: /(Start|Stop) rotation scan/ });
 // The accessible name leaves out the other label, which the button holds unseen to keep its width.
-const named = (name: "Start CLIP scan" | "Stop CLIP scan") => screen.queryByRole("button", { name }) !== null;
+const named = (name: "Start rotation scan" | "Stop rotation scan") => screen.queryByRole("button", { name }) !== null;
 const off = () => button().getAttribute("aria-disabled") === "true";
 const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -98,15 +79,15 @@ afterEach(() => {
 
 async function idle() {
   const server = serve(IDLE);
-  render(<ClipScan onChanged={vi.fn()} />);
-  await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("Idle"));
+  render(<RotationScan onChanged={vi.fn()} />);
+  await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Idle"));
   return server;
 }
 
 async function running() {
   const server = serve(RUNNING);
-  render(<ClipScan onChanged={vi.fn()} />);
-  await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring"));
+  render(<RotationScan onChanged={vi.fn()} />);
+  await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library"));
   await later(SETTLE_MS);
   return server;
 }
@@ -119,19 +100,19 @@ describe("the scan row's button", () => {
     fireEvent.click(own);
     expect(off()).toBe(true);
     fireEvent.click(own);
-    await waitFor(() => expect(named("Stop CLIP scan")).toBe(true));
+    await waitFor(() => expect(named("Stop rotation scan")).toBe(true));
     fireEvent.click(own);
-    expect(server.posts).toEqual(["/api/orientation/clip"]);
+    expect(server.posts).toEqual(["/api/orientation/rotation"]);
     expect(off()).toBe(true);
     expect(own.title).toContain("only just changed");
     expect(screen.getByTestId("scan-spinner")).toBeTruthy();
-    expect(screen.getByRole<HTMLProgressElement>("progressbar", { name: "CLIP scan progress" }).max).toBe(1000);
+    expect(screen.getByRole<HTMLProgressElement>("progressbar", { name: "Rotation scan progress" }).max).toBe(1000);
     await later(SETTLE_MS);
     expect(off()).toBe(false);
     fireEvent.click(own);
-    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("Stopping"));
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping"));
     fireEvent.click(own);
-    expect(server.posts).toEqual(["/api/orientation/clip", "/api/orientation/clip/stop"]);
+    expect(server.posts).toEqual(["/api/orientation/rotation", "/api/orientation/rotation/stop"]);
     expect(button()).toBe(own);
     expect(document.activeElement).toBe(own);
   });
@@ -149,22 +130,22 @@ describe("the scan row's button", () => {
     const server = await running();
     server.document = { ...IDLE, run: "one", state: "stopped" };
     fireEvent.click(button());
-    await waitFor(() => expect(named("Start CLIP scan")).toBe(true));
+    await waitFor(() => expect(named("Start rotation scan")).toBe(true));
     await later(150);
     fireEvent.click(button());
-    expect(server.posts).toEqual(["/api/orientation/clip/stop"]);
+    expect(server.posts).toEqual(["/api/orientation/rotation/stop"]);
   });
 
   it("takes no press as a poll turns it from Stop into Start, then takes one", async () => {
     const server = await running();
     server.document = { ...IDLE, run: "one", state: "finished" };
-    await waitFor(() => expect(named("Start CLIP scan")).toBe(true), { timeout: SCAN_POLL_MS * 2 });
+    await waitFor(() => expect(named("Start rotation scan")).toBe(true), { timeout: SCAN_POLL_MS * 2 });
     expect(off()).toBe(true);
     fireEvent.click(button());
     expect(server.posts).toEqual([]);
     await later(SETTLE_MS);
     fireEvent.click(button());
-    expect(server.posts).toEqual(["/api/orientation/clip"]);
+    expect(server.posts).toEqual(["/api/orientation/rotation"]);
   });
 
   it("names the run it shows in a stop", async () => {
@@ -181,15 +162,15 @@ describe("the scan row's button", () => {
     expect(off()).toBe(true);
     await later(1000);
     expect(server.signals[0].aborted).toBe(true);
-    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("Stopping the CLIP scan failed: the server did not answer"));
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe("Stopping the rotation scan failed: the server did not answer"));
     expect(off()).toBe(false);
-    expect(named("Stop CLIP scan")).toBe(true);
+    expect(named("Stop rotation scan")).toBe(true);
     await act(async () => server.late?.(RUNNING));
-    expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring");
+    expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library");
     server.document = { ...IDLE, run: "one", state: "stopped" };
     await later(SCAN_POLL_MS);
-    expect(screen.getByTestId("clip-state").textContent).toBe("stopped");
-    expect(screen.queryByTestId("clip-request-error")).toBeNull();
+    expect(screen.getByTestId("rotation-state").textContent).toBe("stopped");
+    expect(screen.queryByTestId("rotation-request-error")).toBeNull();
   });
 
   it("gives up a start that gets no answer, and follows what the next read says", async () => {
@@ -198,11 +179,11 @@ describe("the scan row's button", () => {
     fireEvent.click(button());
     server.document = RUNNING;
     await later(START_TIMEOUT_MS);
-    await waitFor(() => expect(named("Stop CLIP scan")).toBe(true));
-    expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring");
-    expect(screen.queryByTestId("clip-request-error")).toBeNull();
+    await waitFor(() => expect(named("Stop rotation scan")).toBe(true));
+    expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library");
+    expect(screen.queryByTestId("rotation-request-error")).toBeNull();
     await act(async () => server.late?.(IDLE));
-    expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring");
+    expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library");
   });
 
   it.each(ROWS)("gives up a press on the %s row that gets no answer, and keeps saying so", async (_row, draw, document, name, limit) => {
@@ -239,23 +220,23 @@ describe("the scan row's button", () => {
   it("fails a read that never answers, so the estimate goes and the error shows, and reads again", async () => {
     const server = await running();
     await timed(server, RUNNING);
-    expect(screen.queryByTestId("clip-left")).not.toBeNull();
+    expect(screen.queryByTestId("rotation-left")).not.toBeNull();
     server.reads = "hung";
     await later(SCAN_POLL_MS);
     await later(ACTION_TIMEOUT_MS);
-    expect(screen.getByTestId("clip-poll-error").textContent).toBe("the server did not answer");
-    expect(screen.queryByTestId("clip-left")).toBeNull();
+    expect(screen.getByTestId("rotation-poll-error").textContent).toBe("the server did not answer");
+    expect(screen.queryByTestId("rotation-left")).toBeNull();
     server.reads = "answered";
     await later(SCAN_POLL_MS);
-    expect(screen.queryByTestId("clip-poll-error")).toBeNull();
+    expect(screen.queryByTestId("rotation-poll-error")).toBeNull();
   });
 
   it("shows why a start was lost and gives the button back", async () => {
     const server = await idle();
     server.refusal = "lost";
     fireEvent.click(button());
-    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toContain("Failed to fetch"));
-    expect(named("Start CLIP scan")).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toContain("Failed to fetch"));
+    expect(named("Start rotation scan")).toBe(true);
     expect(off()).toBe(false);
   });
 
@@ -263,29 +244,29 @@ describe("the scan row's button", () => {
     const server = await running();
     server.refusal = "lost";
     fireEvent.click(button());
-    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toContain("Failed to fetch"));
-    expect(named("Stop CLIP scan")).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toContain("Failed to fetch"));
+    expect(named("Stop rotation scan")).toBe(true);
     expect(off()).toBe(false);
   });
 
   it.each([
-    ["Start CLIP scan", IDLE, "A CLIP scan is already running", RUNNING],
-    ["Stop CLIP scan", RUNNING, "No CLIP scan is running", { ...IDLE, run: "one", state: "finished" }],
+    ["Start rotation scan", IDLE, "A rotation scan is already running", RUNNING],
+    ["Stop rotation scan", RUNNING, "No rotation scan is running", { ...IDLE, run: "one", state: "finished" }],
   ] as const)("notes why a press of %s was refused, with no alert, until the next read", async (name, first, why, then) => {
     const server = serve(first);
-    render(<ClipScan onChanged={vi.fn()} />);
+    render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(named(name)).toBe(true));
     await later(SETTLE_MS);
     server.refusal = { status: 409, detail: why };
     server.reads = "hung";
     fireEvent.click(button());
-    await waitFor(() => expect(screen.getByTestId("clip-request-note").textContent).toBe(why));
+    await waitFor(() => expect(screen.getByTestId("rotation-request-note").textContent).toBe(why));
     expect(screen.queryByRole("alert")).toBeNull();
     cleanup();
     server.reads = "answered";
     server.refusal = null;
     server.document = first;
-    render(<ClipScan onChanged={vi.fn()} />);
+    render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(named(name)).toBe(true));
     await later(SETTLE_MS);
     server.refusal = { status: 409, detail: why };
@@ -295,23 +276,23 @@ describe("the scan row's button", () => {
     // The poll loop that the refusal restarts is set up as the first wait ends.
     await later(SCAN_POLL_MS);
     expect(server.posts).toHaveLength(2);
-    expect(screen.queryByTestId("clip-request-note")).toBeNull();
+    expect(screen.queryByTestId("rotation-request-note")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps the note of a stop refused for another run for as long as that run is read running", async () => {
     const server = await running();
-    server.refusal = { status: 409, detail: "Another CLIP scan is running" };
+    server.refusal = { status: 409, detail: "Another rotation scan is running" };
     server.document = { ...RUNNING, run: "two" };
     fireEvent.click(button());
     await later(SCAN_POLL_MS);
     // The poll loop that the refusal restarts is set up as the first wait ends.
     await later(SCAN_POLL_MS);
-    expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring");
-    expect(screen.getByTestId("clip-request-note").textContent).toBe("Another CLIP scan is running");
+    expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library");
+    expect(screen.getByTestId("rotation-request-note").textContent).toBe("Another rotation scan is running");
     server.document = { ...IDLE, run: "two", state: "finished" };
     await later(SCAN_POLL_MS);
-    expect(screen.queryByTestId("clip-request-note")).toBeNull();
+    expect(screen.queryByTestId("rotation-request-note")).toBeNull();
   });
 });
 
@@ -326,20 +307,20 @@ describe("the scan row's time left", () => {
   it("goes while the stop is being finished", async () => {
     const server = await running();
     await timed(server, RUNNING);
-    expect(screen.queryByTestId("clip-left")).not.toBeNull();
+    expect(screen.queryByTestId("rotation-left")).not.toBeNull();
     fireEvent.click(button());
-    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("Stopping"));
-    expect(screen.queryByTestId("clip-left")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping"));
+    expect(screen.queryByTestId("rotation-left")).toBeNull();
   });
 
   it("goes while the polls fail", async () => {
     const server = await running();
     await timed(server, RUNNING);
-    expect(screen.queryByTestId("clip-left")).not.toBeNull();
+    expect(screen.queryByTestId("rotation-left")).not.toBeNull();
     server.reads = "lost";
     await later(SCAN_POLL_MS);
-    expect(screen.getByTestId("clip-poll-error")).toBeTruthy();
-    expect(screen.queryByTestId("clip-left")).toBeNull();
+    expect(screen.getByTestId("rotation-poll-error")).toBeTruthy();
+    expect(screen.queryByTestId("rotation-left")).toBeNull();
   });
 
   it("shows for the rotation scan", async () => {
@@ -364,31 +345,31 @@ describe("the scan row's time left", () => {
 describe("the scan row's words", () => {
   it("shows a scan that was running as the page opened, who started it, and its time left", async () => {
     const server = serve({ ...RUNNING, started_by: "schedule" });
-    render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-by").textContent).toBe("Started automatically"));
-    expect(named("Stop CLIP scan")).toBe(true);
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-by").textContent).toBe("Started automatically"));
+    expect(named("Stop rotation scan")).toBe(true);
     expect(screen.getByTestId("scan-spinner")).toBeTruthy();
-    expect(screen.queryByTestId("clip-left")).toBeNull();
+    expect(screen.queryByTestId("rotation-left")).toBeNull();
     for (let poll = 1; poll <= 15; poll += 1) {
       server.document = { ...RUNNING, started_by: "schedule", done: poll * 2 };
       await later(SCAN_POLL_MS);
     }
-    expect(screen.getByTestId("clip-left").textContent).toBe("about 15 minutes left in this step");
+    expect(screen.getByTestId("rotation-left").textContent).toBe("about 15 minutes left");
   });
 
   it("names no one for a scan a person started", async () => {
     serve(RUNNING);
-    render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring"));
-    expect(screen.queryByTestId("clip-by")).toBeNull();
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library"));
+    expect(screen.queryByTestId("rotation-by")).toBeNull();
   });
 
   it.each(["finished", "stopped", "failed"] as const)("says how long ago a %s run ended", async (state) => {
     const ended = new Date(Date.now() - 12.5 * 60_000).toISOString();
     serve({ ...IDLE, run: "one", state, ended_at: ended, error: state === "failed" ? "Immich failed" : null });
-    render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-ended").textContent).toBe("12 minutes ago"));
-    expect(screen.getByTestId("clip-state").textContent).toBe(state);
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-ended").textContent).toBe("12 minutes ago"));
+    expect(screen.getByTestId("rotation-state").textContent).toBe(state);
     expect(screen.queryByTestId("scan-spinner")).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
@@ -396,8 +377,8 @@ describe("the scan row's words", () => {
   it("shows a finished scan's note with no alert, and a failed one with an alert", async () => {
     const note = "Nothing to score.";
     serve({ ...IDLE, run: "one", state: "finished", note });
-    render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-note").textContent).toBe(note));
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-note").textContent).toBe(note));
     expect(screen.queryByRole("alert")).toBeNull();
     cleanup();
     serve({ ...ROTATION_IDLE, run: "two", state: "failed", error: "Immich failed: refused" });

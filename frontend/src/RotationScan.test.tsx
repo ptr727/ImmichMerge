@@ -1,8 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RotationScan from "./RotationScan";
+import { SETTLE_MS } from "./ScanControls";
 import { ROTATION_IDLE } from "./testStubs";
 import type { RotationScanState } from "./types";
+import { SCAN_IDLE_POLL_MS, SCAN_POLL_MS, START_TIMEOUT_MS } from "./useScanPoll";
 
 function serve(initial: RotationScanState) {
   const calls: string[] = [];
@@ -132,5 +134,274 @@ describe("RotationScan", () => {
     await waitFor(() => expect(off(button("Start rotation scan"))).toBe(false));
     fireEvent.click(button("Start rotation scan"));
     await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toContain("could not be loaded"));
+  });
+});
+
+function document(patch: Partial<RotationScanState> = {}): RotationScanState {
+  return { ...ROTATION_IDLE, run: patch.state === undefined || patch.state === "idle" ? null : "run-1", ...patch };
+}
+
+function holding(initial: RotationScanState) {
+  let current = initial;
+  let refusal: { status: number; detail: string | null } | null = null;
+  const calls: string[] = [];
+  const bodies: string[] = [];
+  let holding = false;
+  let holdingPost = false;
+  let releasePost: ((refused?: { status: number; detail: string }) => void) | null = null;
+  let release: ((late: RotationScanState) => void) | null = null;
+  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url}`);
+      if (method === "POST") bodies.push(String(init?.body));
+      if (method === "POST" && holdingPost) {
+        holdingPost = false;
+        return new Promise((resolve) => {
+          releasePost = (refused) => resolve(refused === undefined ? answer(200, document({ state: "running", phase: "queued" })) : answer(refused.status, { detail: refused.detail }));
+        });
+      }
+      if (method === "POST" && refusal !== null) {
+        if (refusal.detail !== null) return answer(refusal.status, { detail: refusal.detail });
+        return Promise.resolve({ ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
+      }
+      if (method === "POST" && !url.endsWith("/stop")) {
+        current = { ...current, state: "running", phase: current.phase ?? "queued" };
+        return answer(200, document({ state: "running", phase: "queued" }));
+      }
+      if (method === "GET" && holding) {
+        holding = false;
+        return new Promise((resolve) => {
+          release = (late) => resolve(answer(200, late));
+        });
+      }
+      return answer(200, current);
+    }),
+  );
+  return {
+    calls,
+    bodies,
+    hold: () => {
+      holding = true;
+    },
+    holdPost: () => {
+      holdingPost = true;
+    },
+    landPost: (refused?: { status: number; detail: string }) => releasePost?.(refused),
+    land: (late: RotationScanState) => release?.(late),
+    set: (next: RotationScanState) => {
+      current = next;
+    },
+    refuse: (status: number, detail: string | null) => {
+      refusal = { status, detail };
+    },
+  };
+}
+
+describe("the rotation row's requests and reads", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("starts a scan with an empty body and shows its state, phase, progress, and counts", async () => {
+    const server = holding(document());
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/rotation"]));
+    expect(screen.queryByRole("button", { name: "Stop rotation scan" })).toBeNull();
+    server.set(document({ state: "running", phase: "library", done: 40, total: 100, added: 3, updated: 1, kept: 2, unscored: 4 }));
+    fireEvent.click(button("Start rotation scan"));
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toContain("running, the library"));
+    expect(screen.getByTestId("rotation-counts").textContent).toBe("3 added, 1 updated, 2 kept, 4 unscored");
+    expect(server.calls).toContain("POST /api/orientation/rotation");
+    expect(server.bodies).toEqual(["{}"]);
+    await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
+  });
+
+  it("shows Starting and disables Start while a start is pending, so a second click sends nothing", async () => {
+    const server = holding(document());
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(server.calls.length).toBe(1));
+    server.holdPost();
+    const region = screen.getByRole("status");
+    fireEvent.click(button("Start rotation scan"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Starting"));
+    expect(screen.getByRole("status")).toBe(region);
+    expect(off(button("Start rotation scan"))).toBe(true);
+    fireEvent.click(button("Start rotation scan"));
+    expect(server.bodies).toEqual(["{}"]);
+    server.set(document({ state: "running", phase: "queued" }));
+    await act(async () => server.landPost());
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).not.toBe("Starting"));
+    expect(screen.getByRole("status")).toBe(region);
+    expect(screen.getByTestId("rotation-state").textContent).toContain("running");
+  });
+
+  it("shows a scan a tick started as running at once where a start is refused with 409, and polls at the running cadence", async () => {
+    const server = holding(document());
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(server.calls.length).toBe(1));
+    server.set(document({ state: "running", phase: "library" }));
+    server.refuse(409, "A rotation scan is already running");
+    fireEvent.click(button("Start rotation scan"));
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toContain("running"));
+    expect(button("Stop rotation scan")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    server.set(document({ state: "running", phase: "library", done: 3, total: 9 }));
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS + 10));
+    expect(screen.getByTestId("rotation-progress").textContent).toContain("3 of 9");
+  });
+
+  it("keeps a failed stop's message across a poll that still shows the scan running", async () => {
+    const server = holding(document({ state: "running", phase: "library" }));
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
+    server.refuse(500, null);
+    fireEvent.click(button("Stop rotation scan"));
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe("Stopping the rotation scan failed: The server answered HTTP 500"));
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS + 10));
+    expect(screen.getByTestId("rotation-request-error").textContent).toBe("Stopping the rotation scan failed: The server answered HTTP 500");
+    expect(off(button("Stop rotation scan"))).toBe(false);
+  });
+
+  it("treats a stop refused with 409 as no scan running, so a scan started later shows no Stopping", async () => {
+    const server = holding(document({ state: "running", phase: "library" }));
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
+    server.refuse(409, "No rotation scan is running");
+    fireEvent.click(button("Stop rotation scan"));
+    await waitFor(() => expect(server.bodies).toEqual(['{"run":"run-1"}']));
+    server.set(document({ state: "running", phase: "queued" }));
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS + 10));
+    expect(screen.getByTestId("rotation-state").textContent).toBe("running, queued photos");
+    expect(screen.getByTestId("rotation-state").textContent).not.toBe("Stopping");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("rotation-request-note")).toBeNull();
+    expect(off(button("Stop rotation scan"))).toBe(false);
+  });
+
+  it("stops a running scan", async () => {
+    const server = holding(document({ state: "running", phase: "library" }));
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
+    fireEvent.click(button("Stop rotation scan"));
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping"));
+    expect(server.calls).toContain("POST /api/orientation/rotation/stop");
+    expect(server.bodies).toEqual(['{"run":"run-1"}']);
+    expect(off(button("Stop rotation scan"))).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS));
+    expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping");
+    server.set(document({ state: "stopped", phase: "library" }));
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS));
+    expect(screen.getByTestId("rotation-state").textContent).not.toBe("Stopping");
+    expect(screen.getByTestId("rotation-state").textContent).toContain("stopped");
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS));
+    expect(off(button("Start rotation scan"))).toBe(false);
+  });
+
+  it("shows no Stopping for a scan that started before any poll saw the stopped one end", async () => {
+    const server = holding(document({ state: "running", phase: "library" }));
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
+    fireEvent.click(button("Stop rotation scan"));
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping"));
+    server.set(document({ run: "run-2", state: "running", phase: "queued" }));
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS + 10));
+    expect(screen.getByTestId("rotation-state").textContent).toBe("running, queued photos");
+    expect(off(button("Stop rotation scan"))).toBe(false);
+  });
+
+  it("ignores a poll answer that lands after a stop's answer", async () => {
+    const server = holding(document({ state: "running", phase: "library" }));
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
+    server.hold();
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS));
+    fireEvent.click(button("Stop rotation scan"));
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping"));
+    await act(async () => server.land(document({ state: "finished", phase: "library", done: 5, total: 5 })));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping");
+    expect(off(button("Stop rotation scan"))).toBe(true);
+    expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping");
+  });
+
+  it("pauses polling while an action is pending, so a poll answer cannot land before the action's", async () => {
+    const server = holding(document({ state: "running", phase: "library" }));
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
+    server.hold();
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS));
+    server.holdPost();
+    fireEvent.click(button("Stop rotation scan"));
+    await act(async () => server.land(document({ state: "finished", phase: "library", done: 5, total: 5 })));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping");
+    await act(async () => server.landPost());
+    expect(screen.getByTestId("rotation-state").textContent).toBe("Stopping");
+  });
+
+  it("sends no read while a start is pending, resumes after it, and fires no end after a refusal", async () => {
+    const server = holding(document());
+    const onChanged = vi.fn();
+    render(<RotationScan onChanged={onChanged} />);
+    await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/rotation"]));
+    server.holdPost();
+    fireEvent.click(button("Start rotation scan"));
+    await act(() => vi.advanceTimersByTimeAsync(START_TIMEOUT_MS - 1000));
+    expect(server.calls).toEqual(["GET /api/orientation/rotation", "POST /api/orientation/rotation"]);
+    await act(async () => server.landPost({ status: 503, detail: "The admin API key is missing" }));
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe("Starting the rotation scan failed: The admin API key is missing"));
+    await waitFor(() => expect(server.calls.filter((call) => call.startsWith("GET")).length).toBe(2));
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("polls while running, and refreshes the grid when the scan ends", async () => {
+    const server = holding(document({ state: "running", phase: "library", done: 1, total: 10 }));
+    const onChanged = vi.fn();
+    render(<RotationScan onChanged={onChanged} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-progress")).toBeTruthy());
+    server.set(document({ state: "running", phase: "library", done: 5, total: 10 }));
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS));
+    expect(screen.getByTestId("rotation-progress").textContent).toContain("5 of 10");
+    expect(onChanged.mock.calls.every(([kind]) => kind === "running")).toBe(true);
+    server.set(document({ state: "finished", phase: "library", done: 10, total: 10, added: 2 }));
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS));
+    expect(onChanged.mock.calls.filter(([kind]) => kind === "ended")).toHaveLength(1);
+    const reads = server.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS * 5));
+    expect(server.calls.length).toBe(reads);
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_IDLE_POLL_MS));
+    expect(server.calls.length).toBe(reads + 1);
+  });
+
+  it("asks for a running refresh on every poll while a scan runs", async () => {
+    holding(document({ state: "running", phase: "library", done: 1, total: 10 }));
+    const onChanged = vi.fn();
+    render(<RotationScan onChanged={onChanged} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-progress")).toBeTruthy());
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS * 3 + 10));
+    expect(onChanged.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(onChanged.mock.calls.every(([kind]) => kind === "running")).toBe(true);
+  });
+
+  it("shows the reason of a refused start, which names what is missing", async () => {
+    const server = holding(document());
+    render(<RotationScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(server.calls.length).toBe(1));
+    server.refuse(503, "The rotation model could not be loaded");
+    fireEvent.click(button("Start rotation scan"));
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe("Starting the rotation scan failed: The rotation model could not be loaded"));
+    expect(off(button("Start rotation scan"))).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_IDLE_POLL_MS));
+    expect(screen.getByTestId("rotation-request-error").textContent).toContain("could not be loaded");
+    server.set(document({ state: "running", phase: "queued" }));
+    await act(() => vi.advanceTimersByTimeAsync(SCAN_IDLE_POLL_MS));
+    expect(screen.queryByTestId("rotation-request-error")).toBeNull();
   });
 });

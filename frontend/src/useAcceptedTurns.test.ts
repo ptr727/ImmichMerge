@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acceptProposals, acceptedEntries, clearAccepted, pick, toggleAccept } from "./SuspectCard";
+import { acceptedEntries, clearAccepted, pick, toggleAccept } from "./SuspectCard";
 import { TurnsServer } from "./testStubs";
 import type { Suspect, Turn } from "./types";
 import { useAcceptedTurns, type AcceptedTurns } from "./useAcceptedTurns";
@@ -44,8 +44,8 @@ const accept = (at: Browser, item: Suspect, turn: Turn) =>
 const toggle = (at: Browser, item: Suspect) => act(() => at.current.edit([item.asset_id], (review) => toggleAccept(review, item)));
 const settle = (at: Browser) => act(() => at.current.settled());
 const read = (at: Browser) => act(() => at.current.read());
-const shown = (turns: AcceptedTurns) => acceptedEntries(turns.review).map((entry) => [entry.suspect.asset_id, entry.turn, entry.bulk === true]);
-const held = () => server.held.map(({ item, bulk }) => [item.asset_id, item.turn, bulk]);
+const shown = (turns: AcceptedTurns) => acceptedEntries(turns.review).map((entry) => [entry.suspect.asset_id, entry.turn]);
+const held = () => server.held.map((item) => [item.asset_id, item.turn]);
 
 function gate(): () => void {
   let open = () => {};
@@ -77,8 +77,8 @@ describe("useAcceptedTurns", () => {
     toggle(at, b);
     accept(at, b, 270);
     expect(shown(at.current)).toEqual([
-      ["a", 90, false],
-      ["b", 270, false],
+      ["a", 90],
+      ["b", 270],
     ]);
     await act(async () => Promise.resolve());
     expect(server.writes).toHaveLength(1);
@@ -105,9 +105,9 @@ describe("useAcceptedTurns", () => {
     await settle(second);
     expect(shown(first.current)).toHaveLength(2);
     await read(first);
-    expect(shown(first.current)).toEqual([["a", 90, false]]);
+    expect(shown(first.current)).toEqual([["a", 90]]);
     expect(dropped).toEqual(["b"]);
-    expect(held()).toEqual([["a", 90, false]]);
+    expect(held()).toEqual([["a", 90]]);
   });
 
   it("keeps a pick that is not accepted through a read, and never sends it", async () => {
@@ -130,7 +130,7 @@ describe("useAcceptedTurns", () => {
     toggle(at, a);
     await settle(at);
     await waitFor(() => expect(at.current.failed.size).toBe(0));
-    expect(held()).toEqual([["a", 90, false]]);
+    expect(held()).toEqual([["a", 90]]);
   });
 
   it("shows a turn accepted again where its removal was refused", async () => {
@@ -142,7 +142,7 @@ describe("useAcceptedTurns", () => {
     act(() => at.current.edit(["a"], clearAccepted));
     expect(shown(at.current)).toEqual([]);
     await settle(at);
-    await waitFor(() => expect(shown(at.current)).toEqual([["a", 90, false]]));
+    await waitFor(() => expect(shown(at.current)).toEqual([["a", 90]]));
     await waitFor(() => expect(at.current.readError).toBe("away"));
   });
 
@@ -154,8 +154,8 @@ describe("useAcceptedTurns", () => {
     act(() => at.current.edit(["a"], (review) => pick(review, a, 180)));
     toggle(at, a);
     await settle(at);
-    expect(shown(at.current)).toEqual([["a", 180, false]]);
-    expect(held()).toEqual([["a", 180, false]]);
+    expect(shown(at.current)).toEqual([["a", 180]]);
+    expect(held()).toEqual([["a", 180]]);
     expect(at.current.failed.size).toBe(0);
   });
 
@@ -176,7 +176,7 @@ describe("useAcceptedTurns", () => {
     accept(at, a, 90);
     await settle(at);
     await waitFor(() => expect(at.current.failed.size).toBe(0));
-    expect(shown(at.current)).toEqual([["a", 90, false]]);
+    expect(shown(at.current)).toEqual([["a", 90]]);
     act(() => at.current.edit(["a"], clearAccepted));
     await settle(at);
     await waitFor(() => expect(at.current.readError).toBeNull());
@@ -186,7 +186,7 @@ describe("useAcceptedTurns", () => {
   });
 
   it("keeps a failure where a read that started before the write lands late, or shows another turn", async () => {
-    server.held = [{ item: { asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }, bulk: false }];
+    server.held = [{ asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }];
     const early = await server.answer("/api/orientation/turns");
     server.held = [];
     const at = browser();
@@ -207,10 +207,10 @@ describe("useAcceptedTurns", () => {
     });
     expect(at.current.failed.get("a")).toBe("away");
     server.failReads = null;
-    server.held = [{ item: { asset_id: "a", turn: 180, edits_fingerprint: a.edits_fingerprint }, bulk: false }];
+    server.held = [{ asset_id: "a", turn: 180, edits_fingerprint: a.edits_fingerprint }];
     await read(at);
     expect(at.current.failed.get("a")).toBe("away");
-    server.held = [{ item: { asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }, bulk: false }];
+    server.held = [{ asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }];
     await read(at);
     expect(at.current.failed.size).toBe(0);
   });
@@ -233,7 +233,7 @@ describe("useAcceptedTurns", () => {
   });
 
   it("ignores what a read started before a change says about that card", async () => {
-    server.held = [a, b].map((item) => ({ item: { asset_id: item.asset_id, turn: 90, edits_fingerprint: item.edits_fingerprint }, bulk: false }));
+    server.held = [a, b].map((item) => ({ asset_id: item.asset_id, turn: 90 as const, edits_fingerprint: item.edits_fingerprint }));
     const at = browser();
     await read(at);
     let open = () => {};
@@ -249,41 +249,7 @@ describe("useAcceptedTurns", () => {
       open();
       await reading;
     });
-    expect(shown(at.current)).toEqual([["c", 270, false]]);
-  });
-
-  it("narrows only its own turns when a bulk accept runs again after a reload", async () => {
-    const first = browser();
-    accept(first, a, 270);
-    await act(() => first.current.storeBulk(acceptProposals(first.current.current(), [a, b, c])).then(() => undefined));
-    expect(shown(first.current)).toEqual([
-      ["a", 270, false],
-      ["b", 90, true],
-      ["c", 90, true],
-    ]);
-    act(() => first.current.edit(["b"], (review) => pick(review, b, 90)));
-    await settle(first);
-    const second = browser();
-    await read(second);
-    const again = await act(() => second.current.storeBulk(acceptProposals(second.current.current(), [])));
-    expect(again.accepted).toBe(0);
-    expect(shown(second.current).map(([id]) => id).sort()).toEqual(["a", "b"]);
-    expect(held()).toEqual(shown(second.current));
-  });
-
-  it("counts what the server passed over in a bulk accept, and changes nothing where it fails", async () => {
-    const other = browser();
-    accept(other, a, 180);
-    await settle(other);
-    const at = browser();
-    const taken = await act(() => at.current.storeBulk(acceptProposals(at.current.current(), [a, b])));
-    expect(taken).toMatchObject({ accepted: 1, skipped: { picked: 1, changed: 0 } });
-    server.refuse = "away";
-    await act(() => expect(at.current.storeBulk(acceptProposals(at.current.current(), []))).rejects.toThrow("away"));
-    expect(shown(at.current)).toEqual([
-      ["a", 180, false],
-      ["b", 90, true],
-    ]);
+    expect(shown(at.current)).toEqual([["c", 270]]);
   });
 
   it("asks before the page is left only while a write is unanswered", async () => {

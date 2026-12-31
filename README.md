@@ -390,7 +390,7 @@ The tab reads from top to bottom: **Find photos**, the review row, the photos, a
 **Find photos** holds every way of finding photos, one row each.
 When you arrive on the tab, it is open if no photo waits for an answer, and after that only your press changes it.
 Closed, it still shows what runs, with its progress, and any scan that failed.
-The review row chooses what is shown, and **Filters** holds the source, the faces, and the detectors.
+The review row chooses what is shown, and **Filters** holds the source and the faces.
 In the grid, **S**, **M**, and **L** set the card size, and the browser keeps the choice.
 
 ### Automatic Scans
@@ -403,7 +403,6 @@ The rotation scan is the last step, and it runs to the end of your library.
 The first one of a large library takes hours, and the next automatic scan waits for it to end.
 The **Stop rotation scan** button stops it only until the next automatic scan.
 A rotation scan that cannot start, or that fails, is shown in its own line and never fails the scan.
-The CLIP scan runs only when you start it.
 The searches only look at photos Immich added since the last scan that ran with no failed step.
 Each search keeps its 200 best matches among them.
 A lower-ranked new photo is not searched again by a later scan.
@@ -434,32 +433,6 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
   Type a prompt, or pick "a photo rotated sideways" or "an upside-down photo", with up to 1000 results.
   It proposes no turn, so you pick one on each card.
   It is weak and noisy, and it needs Immich's smart search and machine learning to be on.
-- **CLIP detector.**
-  It finds mis-rotated photos that have no duplicate and match no search prompt.
-  It scores the CLIP embeddings Immich stored for smart search, then confirms each candidate through Immich's machine-learning service.
-  A scan confirms up to 500 candidates.
-  A confirmed candidate that needs a turn joins the queue with its proposed turn and a confidence.
-  One that is already upright is left out.
-  A photo already in the queue with a proposed turn keeps it.
-  An asset with no stored embedding, or with an edit, is not scored.
-  A photo with no clear up gets a low confidence or none.
-  A mis-rotated photo whose stored embedding already looks upright is never checked further.
-  It needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
-  The CLIP scan has its own row, with one button that reads Start CLIP scan or Stop CLIP scan.
-  While a scan runs, the row shows its phase, which is checking, training, scoring, or confirming, and how far it has got.
-  Training a classifier can take over an hour on a large library.
-  It repeats after each Immich upgrade or model change.
-  It also repeats whenever a check at the start of a scan finds the machine-learning service's model files changed.
-  It also shows how many photos the scan added, updated, and kept, and how many it could not score.
-  The grid refreshes about every 30 seconds while a scan runs, and once more when it ends.
-  The tab shows the held-out accuracy of the classifier the scan used, and keeps showing the latest one after a restart.
-  A scan that cannot start says what is missing.
-  That can be the admin key, `adminConfig.read`, the `smart_search` grant, or a setting that is off in Immich.
-  A scan first compares a sample of Immich's stored embeddings with the machine-learning service's answers.
-  Where the latest model check found some of them differ, the tab shows that share.
-  It also shows Immich's remedy, which is running smart search again on all assets.
-  It keeps showing them until the app restarts or a new scan starts.
-  A scan that fails on a model mismatch shows that remedy in its error too.
 - **Rotation model.**
   A ready-made model in the image looks at each photo's unedited thumbnail, without the admin key, smart search, or machine learning.
   Automatic scans run it, and its row's button, Start rotation scan or Stop rotation scan, runs it by hand.
@@ -476,11 +449,13 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
   Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.
   They then show under the Fixed, Dismissed, or All status filter.
   Nothing adds new ones.
+- **CLIP scan (removed).**
+  A card that an earlier version's CLIP scan queued keeps that source, where you dismissed it or accepted its turn.
+  **Filters** lists the source last, and only while a card has it.
 - **Flagged from the workbench.**
   "Photo is sideways" in the inspector queues that photo with no proposed turn.
 
 **Filters** narrows the photos by source and by face count, and the status filter stands in the review row.
-**Both detectors judged it** keeps only the pending cards that compare the two detectors.
 The page's address holds the filters and the status, so a reload keeps them, and a link can open them.
 Each filter that is on is named by the count, and a press on its name clears it.
 A sideways photo often has no detected faces, so the face count filter helps find them.
@@ -534,8 +509,7 @@ The page asks which way up the photo should be, and **Keys** beside that questio
 A slightly tilted photo is upright, so keep it as it is.
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
-A second mark, "CLIP says" or "Model says", shows another turn than the proposed one.
-It is the turn that the CLIP detector or the rotation model would make.
+A second mark, "Model says", shows the turn that the rotation model would make where it differs from the proposed one.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
@@ -543,7 +517,6 @@ With a turn picked or accepted, D records nothing.
 **Can't tell**, or X, is for a photo with no clear way up, such as a floor or the sky.
 The record keeps it as unclear, so it counts neither for nor against a detector.
 X also works on a card with a queued turn, which shows no button for it, and takes the turn out of the queue.
-A bulk accept can queue such a photo.
 With a turn picked, it queues the turn for apply.
 Enter is Accept.
 Queued turns are sent only when you apply.
@@ -564,18 +537,6 @@ Shift with the arrows or a click selects a range, and a click on a card's body t
 **Select visible**, in the apply bar or under **Filters**, selects the shown cards that the grid has read.
 Esc clears the selection.
 **Apply N selected** opens the confirmation over the accepted turns on the selected cards only, and leaves selected cards with no accepted turn alone.
-
-To accept many of the CLIP detector's turns at once, choose the CLIP source under **Filters**, then **Accept all proposed turns at or above...**.
-Set the lowest confidence to accept, and the turns join the accepted ones, with nothing sent to Immich.
-There is no default, so start high, and look over the contact sheet when you apply.
-Running it again replaces the turns it accepted before, so a higher confidence narrows them.
-Keep a photo as is to keep it out of every later run.
-Bulk accept skips these, which stay on the grid for you to review one by one:
-
-- A photo in a duplicate pair.
-- A proposal with no confidence.
-- A proposal not known to match the photo's current edits.
-- A card you already picked an option on.
 
 An apply or undo is a dry run, which sends nothing to Immich, in either of these cases:
 

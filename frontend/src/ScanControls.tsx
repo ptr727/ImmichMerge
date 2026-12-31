@@ -121,7 +121,6 @@ interface Props<T extends ScanDocument> {
   done?: (doc: T) => string;
   counts: (doc: T) => string;
   startedBy?: (doc: T) => string | null;
-  moreSteps?: (doc: T) => boolean;
   countsId?: string;
   progressLabel?: string;
   className?: string;
@@ -147,7 +146,6 @@ export default function ScanControls<T extends ScanDocument>({
   done = doneOfTotal,
   counts,
   startedBy,
-  moreSteps,
   countsId = `${id}-counts`,
   progressLabel = `${capitalized(name)} progress`,
   className,
@@ -159,7 +157,7 @@ export default function ScanControls<T extends ScanDocument>({
   const stopLabel = `Stop ${name}`;
   const waiting = starting ? `The ${name} is being started` : stopping ? `The stop was requested and the ${name} is finishing its current step` : running ? null : blocked;
   const figures = running && doc !== null && shown !== null
-    ? [done(shown), !stopping && pollError === null && secondsLeft !== null ? `${aboutLeft(secondsLeft)} left${moreSteps?.(shown) === true ? " in this step" : ""}` : ""]
+    ? [done(shown), !stopping && pollError === null && secondsLeft !== null ? `${aboutLeft(secondsLeft)} left` : ""]
     : [];
   useScanRow(
     id,
@@ -205,7 +203,7 @@ export default function ScanControls<T extends ScanDocument>({
           <span data-testid={`${id}-done`}>{done(shown)}</span>
           {running && !stopping && pollError === null && secondsLeft !== null && (
             <span className="ml-2" data-testid={`${id}-left`}>
-              {aboutLeft(secondsLeft)} left{moreSteps?.(shown) === true ? " in this step" : ""}
+              {aboutLeft(secondsLeft)} left
             </span>
           )}
           <span className="ml-2" data-testid={countsId}>

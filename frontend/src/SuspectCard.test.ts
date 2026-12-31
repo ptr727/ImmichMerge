@@ -3,7 +3,6 @@ import {
   EMPTY_REVIEW,
   SOURCES,
   acceptPlan,
-  acceptProposals,
   acceptedEntries,
   angleForKey,
   clearAccepted,
@@ -138,63 +137,6 @@ describe("the review", () => {
   });
 });
 
-describe("a bulk accept", () => {
-  it("accepts each current proposal of an unpaired pending suspect and counts why it passed the rest over", () => {
-    const suspects = [
-      suspect("turned", { proposed_turn: 270 }),
-      suspect("paired", { paired: true }),
-      suspect("paired-and-changed", { paired: true, proposal_current: false }),
-      suspect("changed", { proposal_current: false }),
-      suspect("unscored", { confidence: null }),
-      suspect("unproposed", { proposed_turn: null }),
-      suspect("dismissed", { status: "dismissed" }),
-    ];
-    const result = acceptProposals(EMPTY_REVIEW, suspects);
-    expect(acceptedEntries(result.review).map((entry) => [entry.suspect.asset_id, entry.turn])).toEqual([["turned", 270]]);
-    expect(result.accepted).toBe(1);
-    expect(result.skipped).toEqual({ paired: 2, changed: 1, picked: 0 });
-  });
-
-  it("keeps the turn the user picked, accepted or not, over the proposed one", () => {
-    const review = toggleAccept(pick(pick(EMPTY_REVIEW, a, 180), b, 270), b);
-    const result = acceptProposals(review, [a, b]);
-    expect(result.accepted).toBe(0);
-    expect(result.skipped.picked).toBe(2);
-    expect(result.review.get("a")).toMatchObject({ turn: 180, accepted: false });
-    expect(result.review.get("b")).toMatchObject({ turn: 270, accepted: true });
-  });
-
-  it("replaces the turns an earlier bulk accept took, and keeps one the user has touched since", () => {
-    const low = acceptProposals(EMPTY_REVIEW, [a, b, suspect("c")]).review;
-    const takenBack = toggleAccept(low, b);
-    // Taken back counts as no pick, so only a new pick can be accepted.
-    expect(toggleAccept(takenBack, b)).toBe(takenBack);
-    const touched = toggleAccept(pick(takenBack, b, low.get("b")!.turn), b);
-    const result = acceptProposals(touched, [a, b]);
-    expect(acceptedEntries(result.review).map((entry) => entry.suspect.asset_id)).toEqual(["b", "a"]);
-    expect(result).toMatchObject({ accepted: 1, skipped: { picked: 1 } });
-  });
-
-  it("keeps a bulk turn the user picked again, and leaves a card the user picked the current picture on", () => {
-    const low = acceptProposals(EMPTY_REVIEW, [a, b]).review;
-    const touched = pick(pick(low, a, 90), b, 0);
-    expect(touched.get("a")).toMatchObject({ turn: 90, accepted: true });
-    expect(acceptedEntries(acceptProposals(touched, []).review).map((entry) => entry.suspect.asset_id)).toEqual(["a"]);
-    const again = acceptProposals(touched, [a, b]);
-    expect(acceptedEntries(again.review).map((entry) => entry.suspect.asset_id)).toEqual(["a"]);
-    expect(again.review.get("b")).toMatchObject({ turn: 0, accepted: false });
-    expect(again.skipped.picked).toBe(2);
-    const fresh = acceptProposals(pick(EMPTY_REVIEW, b, 0), [a, b]);
-    expect(fresh).toMatchObject({ accepted: 1, skipped: { picked: 1 } });
-  });
-
-  it("drops a pick made against edits that changed, then takes the proposal", () => {
-    const review = pick(EMPTY_REVIEW, a, 180);
-    const result = acceptProposals(review, [suspect("a", { edits_fingerprint: "new" })]);
-    expect(result.review.get("a")).toMatchObject({ turn: 90, accepted: true });
-  });
-});
-
 describe("descriptions", () => {
   it("names the other edits in their order", () => {
     expect(
@@ -214,27 +156,25 @@ describe("descriptions", () => {
     );
   });
 
-  it("describes a CLIP suspect and lists the rotation model first", () => {
+  it("names a suspect the removed CLIP scan queued, and lists that source last", () => {
     expect(describeSuspect(suspect("c", { source: "clip", proposed_turn: 270 }), undefined)).toBe(
-      "Photo c, from clip, confidence 0.80, proposed turn 270°, 0 faces",
+      "Photo c, from clip scan (removed), confidence 0.80, proposed turn 270°, 0 faces",
     );
-    expect(sourceLabel("clip")).toBe("CLIP");
-    expect(SOURCES.slice(0, 3)).toEqual(["rotation", "duplicates", "clip"]);
+    expect(sourceLabel("clip")).toBe("CLIP scan (removed)");
+    expect(SOURCES[0]).toBe("rotation");
+    expect(SOURCES.at(-1)).toBe("clip");
   });
 
-  it("names a turn a detector gives beside the proposed one", () => {
+  it("names no turn the removed CLIP scan's opinion gives", () => {
     const opinions = [{ detector: "clip", turn: 180 as const, confidence: 0.6 }];
-    const both = suspect("d", { source: "duplicates", opinions });
-    expect([...otherTurns(both)]).toEqual([[180, "CLIP says"]]);
-    expect(describeSuspect(both, undefined)).toBe("Photo d, from duplicates, confidence 0.80, proposed turn 90°, CLIP says turn 180°, 0 faces");
-    expect([...otherTurns(suspect("e", { opinions: [...opinions, { detector: "other", turn: 180, confidence: null }] }))]).toEqual([[180, "CLIP and other say"]]);
+    expect(otherTurns(suspect("d", { source: "duplicates", opinions })).size).toBe(0);
   });
 
   it("names the rotation model as Model, and the source in full", () => {
     const opinions = [{ detector: "rotation", turn: 180 as const, confidence: 0.6 }];
     expect([...otherTurns(suspect("m", { opinions }))]).toEqual([[180, "Model says"]]);
-    const both = suspect("n", { source: "rotation", opinions: [{ detector: "clip", turn: 270, confidence: 1 }, { detector: "rotation", turn: 270, confidence: 1 }] });
-    expect([...otherTurns(both)]).toEqual([[270, "CLIP and Model say"]]);
+    const both = suspect("n", { source: "rotation", opinions: [{ detector: "rotation", turn: 270, confidence: 1 }] });
+    expect([...otherTurns(both)]).toEqual([[270, "Model says"]]);
     expect(describeSuspect(both, undefined)).toContain("from rotation model,");
     expect(sourceLabel("rotation")).toBe("Rotation model");
   });
@@ -244,6 +184,6 @@ describe("descriptions", () => {
     ["upright", 90 as const, 0 as const],
     ["a turn of a card with none proposed", null, 180 as const],
   ])("names nothing for an opinion of %s", (_case, proposed_turn, turn) => {
-    expect(otherTurns(suspect("f", { proposed_turn, opinions: [{ detector: "clip", turn, confidence: null }] })).size).toBe(0);
+    expect(otherTurns(suspect("f", { proposed_turn, opinions: [{ detector: "rotation", turn, confidence: null }] })).size).toBe(0);
   });
 });

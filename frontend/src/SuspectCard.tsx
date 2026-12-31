@@ -1,6 +1,6 @@
 // A suspect's card, and the review model its keys and controls change: the picked and accepted turns.
 import { memo } from "react";
-import { immichLink, suspectImageUrl, suspectsUrl } from "./api";
+import { immichLink, suspectImageUrl } from "./api";
 import type { Density } from "./CandidateGrid";
 import { CheckIcon } from "./icons";
 import { plural, shortId } from "./merge";
@@ -12,10 +12,10 @@ export const TURNS: readonly Turn[] = [90, 180, 270];
 export const ANGLES: readonly (0 | Turn)[] = [0, ...TURNS];
 export const DEFAULT_SUSPECT_QUERY: SuspectQuery = { source: null, status: "pending", faces: "any" };
 
-export const SOURCES: readonly SuspectSource[] = ["rotation", "duplicates", "clip", "import", "search", "flag"];
+export const SOURCES: readonly SuspectSource[] = ["rotation", "duplicates", "import", "search", "flag", "clip"];
 export const STATUSES: readonly SuspectStatus[] = ["pending", "dismissed", "fixed", "partner fixed"];
 
-const sourceLabels: Record<SuspectSource, string> = { duplicates: "Duplicates", clip: "CLIP", rotation: "Rotation model", import: "Imported", search: "Search", flag: "Flagged" };
+const sourceLabels: Record<SuspectSource, string> = { duplicates: "Duplicates", clip: "CLIP scan (removed)", rotation: "Rotation model", import: "Imported", search: "Search", flag: "Flagged" };
 const statusLabels: Record<SuspectStatus, string> = { pending: "Pending", dismissed: "Dismissed", fixed: "Fixed", "partner fixed": "Partner fixed" };
 export const FACE_FILTERS: { value: FaceFilter; label: string; title: string }[] = [
   { value: "any", label: "Any", title: "Show suspects whatever the number of faces on the photo" },
@@ -37,10 +37,8 @@ export function angleForKey(key: string): 0 | Turn | null {
 export const keyForAngle = (angle: 0 | Turn): string => String(ANGLES.indexOf(angle) + 1);
 
 export function queryKey(query: SuspectQuery): string {
-  return JSON.stringify([query.source, query.status, query.faces, query.compared === true]);
+  return JSON.stringify([query.source, query.status, query.faces]);
 }
-
-export const listingUrl = (query: SuspectQuery, offset: number, limit: number): string => `${suspectsUrl(query, offset, limit)}${query.compared === true ? "&compared=true" : ""}`;
 
 export function describeEdit(edit: AssetEdit): string {
   const { action, parameters } = edit;
@@ -64,8 +62,6 @@ export interface ReviewEntry {
   suspect: Suspect;
   turn: 0 | Turn;
   accepted: boolean;
-  // Accepted by a bulk accept and not touched since, so the next bulk accept may drop it.
-  bulk?: boolean;
   // Accepted and then taken back, which counts as no pick until the user picks again.
   takenBack?: boolean;
 }
@@ -94,11 +90,11 @@ export const heldTurnHint = ({ turn, accepted }: { turn: Turn; accepted: boolean
   `Turn ${turn}° is ${accepted ? "accepted. Its button undoes it" : "picked. Enter accepts it"}, or pick 1.`;
 
 // Picks a turn, or with 0 the current picture, dropping any acceptance either way.
-// Picking the angle a card already shows keeps its acceptance, and makes a turn taken in bulk the user's own.
+// Picking the angle a card already shows keeps its acceptance.
 export function pick(review: Review, suspect: Suspect, angle: 0 | Turn): Review {
   if (!canTurn(suspect)) return review;
   const entry = review.get(suspect.asset_id);
-  if (entry?.turn === angle) return entry.bulk === true || entry.takenBack === true ? new Map(review).set(suspect.asset_id, { ...entry, bulk: false, takenBack: false }) : review;
+  if (entry?.turn === angle) return entry.takenBack === true ? new Map(review).set(suspect.asset_id, { ...entry, takenBack: false }) : review;
   return new Map(review).set(suspect.asset_id, { suspect, turn: angle, accepted: false });
 }
 
@@ -140,43 +136,6 @@ export function reconcile(review: Review, suspects: readonly Suspect[]): Review 
   return next ?? review;
 }
 
-// How many proposals a bulk accept passed over, by the first reason that held.
-export interface BulkSkips {
-  paired: number;
-  changed: number;
-  picked: number;
-}
-
-export interface BulkResult {
-  review: Review;
-  accepted: number;
-  skipped: BulkSkips;
-  // The photos whose turn the server passed over, once the turns are stored.
-  passed?: string[];
-}
-
-// Accepts the proposed turn of each suspect a bulk accept may take.
-// It never takes a copy in a duplicate pair, since nothing says which copy is wrong, nor a proposal whose edits are not
-// known to be the current ones, nor one with no confidence.
-// A card the user picked a turn on keeps that pick, accepted or not.
-// The turns an earlier bulk accept took are dropped first, so a higher threshold narrows what is accepted.
-export function acceptProposals(review: Review, suspects: readonly Suspect[]): BulkResult {
-  const next = new Map([...reconcile(review, suspects)].filter(([, entry]) => entry.bulk !== true));
-  const skipped: BulkSkips = { paired: 0, changed: 0, picked: 0 };
-  let accepted = 0;
-  for (const suspect of suspects) {
-    if (!canTurn(suspect) || suspect.proposed_turn === null || suspect.confidence === null) continue;
-    if (suspect.paired) skipped.paired += 1;
-    else if (!suspect.proposal_current) skipped.changed += 1;
-    else if (next.has(suspect.asset_id)) skipped.picked += 1;
-    else {
-      next.set(suspect.asset_id, { suspect, turn: suspect.proposed_turn, accepted: true, bulk: true });
-      accepted += 1;
-    }
-  }
-  return { review: next, accepted, skipped };
-}
-
 export const isAccepted = (entry: ReviewEntry): entry is AcceptedEntry => entry.accepted && entry.turn !== 0;
 
 export const acceptedEntries = (review: Review): AcceptedEntry[] => [...review.values()].filter(isAccepted);
@@ -205,18 +164,15 @@ export function acceptPlan(suspect: Suspect, held: ReviewEntry | undefined, queu
 // How a photo is named in text, by the tail of its id as the run's rows show it.
 export const photoLabel = (suspect: Pick<Suspect, "asset_id">): string => `Photo ${shortId(suspect.asset_id)}`;
 
-const detectorLabels: Record<string, string> = { clip: "CLIP", rotation: "Model" };
-const detectorLabel = (detector: string): string => detectorLabels[detector] ?? detector;
-
-// The turns a detector names beside the proposed one, each with what its mark says.
+// The turns the rotation model names beside the proposed one, each with what its mark says.
 // A card with no proposed turn marks none, since a flag or an unpair cleared the proposal on purpose.
 export function otherTurns(suspect: Suspect): Map<Turn, string> {
-  const named = new Map<Turn, string[]>();
+  const named = new Map<Turn, string>();
   for (const { detector, turn } of suspect.opinions) {
-    if (suspect.proposed_turn === null || turn === 0 || turn === suspect.proposed_turn) continue;
-    named.set(turn, [...(named.get(turn) ?? []), detectorLabel(detector)]);
+    if (detector !== "rotation" || suspect.proposed_turn === null || turn === 0 || turn === suspect.proposed_turn) continue;
+    named.set(turn, "Model says");
   }
-  return new Map([...named].map(([turn, names]) => [turn, `${names.join(" and ")} ${names.length === 1 ? "says" : "say"}`]));
+  return named;
 }
 
 export function describeSuspect(suspect: Suspect, entry: ReviewEntry | undefined): string {

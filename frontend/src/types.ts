@@ -638,7 +638,7 @@ export interface SuspectUndo {
 
 export interface SuspectsPage {
   total: number;
-  counts: { source: Record<SuspectSource, number>; status: Record<SuspectStatus, number>; compared?: number };
+  counts: { source: Record<SuspectSource, number>; status: Record<SuspectStatus, number> };
   suspects: Suspect[];
 }
 
@@ -646,7 +646,6 @@ export interface SuspectQuery {
   source: SuspectSource | null;
   status: SuspectStatus | null;
   faces: FaceFilter;
-  compared?: boolean;
 }
 
 export interface ScanResult {
@@ -676,44 +675,11 @@ export interface TickSteps {
   rotation?: RotationScanState | { skipped: string };
 }
 
-export type ClipState = "idle" | "running" | "finished" | "stopped" | "failed";
-
-export type ClipPhase = "checking" | "training" | "scoring" | "confirming";
-
-export interface ClipClassifier {
-  model: string;
-  version: string;
-  holdout_accuracy: number;
-}
-
-export interface ClipModelCheck {
-  answers: number;
-  median_cosine: number | null;
-  below_floor_share: number | null;
-}
-
-export interface ClipScanState {
-  run: string | null;
-  state: ClipState;
-  phase: ClipPhase | null;
-  done: number;
-  total: number;
-  added: number;
-  updated: number;
-  kept: number;
-  unscored: number;
-  error: string | null;
-  note: string | null;
-  started_at: string | null;
-  ended_at: string | null;
-  started_by: "schedule" | "person" | null;
-  classifier: ClipClassifier | null;
-  model_check: ClipModelCheck | null;
-}
+export type ScanState = "idle" | "running" | "finished" | "stopped" | "failed";
 
 export interface PhotoAnalysisState {
   run: string | null;
-  state: ClipState;
+  state: ScanState;
   done: number;
   total: number;
   unchanged: number | null;
@@ -726,7 +692,7 @@ export interface PhotoAnalysisState {
 
 export interface RotationScanState {
   run: string | null;
-  state: ClipState;
+  state: ScanState;
   phase: "queued" | "library" | null;
   done: number;
   total: number;
@@ -766,7 +732,6 @@ export interface StatusChange {
 // One accepted turn as the server stores it, with its suspect as a listing answers it.
 export interface StoredTurn {
   turn: Turn;
-  bulk: boolean;
   suspect: Suspect;
 }
 

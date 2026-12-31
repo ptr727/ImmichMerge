@@ -1,9 +1,8 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
 import { LayoutSwitch, useStoredLayout, type Layout } from "./answerParts";
-import { getJson, isAbort, messageOf, postJson, readTurns } from "./api";
+import { getJson, isAbort, messageOf, postJson, readTurns, suspectsUrl } from "./api";
 import ApplyBar from "./ApplyBar";
-import BulkAccept, { BULK_SOURCE, skipNote } from "./BulkAccept";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
 import { field, Segmented } from "./controls";
@@ -23,7 +22,6 @@ import { activeRunName, plural, scanNote, searchNote } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
 import AutomaticScans from "./AutomaticScans";
-import ClipScan from "./ClipScan";
 import RotationScan from "./RotationScan";
 import { RUNNING_REFRESH_MS, type ScanRefresh } from "./useScanPoll";
 import { RunPanel, isOrientationRun, outcomeLabel, runningRun, spentTurns } from "./OrientationDialog";
@@ -45,14 +43,12 @@ import SuspectCard, {
   heldTurnHint,
   shownPick,
   clearAccepted,
-  listingUrl,
   photoLabel,
   pick,
   queryKey,
   statusLabel,
   statusTitle,
   toggleAccept,
-  type BulkResult,
   type AcceptedEntry,
 } from "./SuspectCard";
 import { missingPages, pagesForRange } from "./people";
@@ -115,34 +111,23 @@ export type Asked = "answer" | "restore" | "unpair";
 // An answer that was not saved, and the status its photo showed when it was sent.
 export interface Unsaved {
   text: string;
-  from: SuspectStatus | null;
+  from: SuspectStatus;
   asked: Asked;
   retrying?: boolean;
   // The status a listing last showed the photo with, which the message keeps saying under a filter that leaves it out.
   shows?: SuspectStatus;
-  // The photos a bulk accept could not store, on its own message alone.
-  ids?: readonly string[];
 }
 
 const NO_UNSAVED: ReadonlyMap<string, Unsaved> = new Map();
-// The key of the message a bulk accept leaves, which is about no one photo.
-const BULK = "bulk";
 const UNANSWERED = "Its answer is removed, and it is unanswered again.";
 
-// What a saved answer takes away: its photo's message, and its photo from the bulk accept's.
+// What a saved answer takes away, which is its photo's message.
 // A restore or an unpair takes only its own failure.
 function withoutSaved(held: ReadonlyMap<string, Unsaved>, assetId: string, saved: Asked): ReadonlyMap<string, Unsaved> {
   const own = held.get(assetId);
-  const bulk = saved === "answer" ? held.get(BULK) : undefined;
-  const ends = own !== undefined && (saved === "answer" || own.asked === saved);
-  if (!ends && bulk?.ids?.includes(assetId) !== true) return held;
+  if (own === undefined || (saved !== "answer" && own.asked !== saved)) return held;
   const next = new Map(held);
-  if (ends) next.delete(assetId);
-  if (bulk?.ids?.includes(assetId) === true) {
-    const ids = bulk.ids.filter((id) => id !== assetId);
-    if (ids.length > 0) next.set(BULK, { ...bulk, ids });
-    else next.delete(BULK);
-  }
+  next.delete(assetId);
   return next;
 }
 
@@ -186,9 +171,6 @@ export interface OrientationSession {
   setRun: Dispatch<SetStateAction<OrientationRun | null>>;
   view: OrientationView;
   setView: (view: OrientationView) => void;
-  // The bulk accept threshold the user typed, empty until then.
-  threshold: string;
-  setThreshold: (text: string) => void;
   // The cards selected for "Apply N selected", by asset, kept like the review so a visit to another tab does not lose them.
   selected: ReadonlySet<string>;
   setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>;
@@ -203,7 +185,6 @@ export function useOrientationSession(): OrientationSession {
   const [focusIndex, setFocusIndex] = useState(0);
   const [run, setRun] = useState<OrientationRun | null>(null);
   const [view, setView] = useState<OrientationView>("suspects");
-  const [threshold, setThreshold] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
   const [unsaved, setUnsaved] = useState(NO_UNSAVED);
   const [panel, setPanel] = useState<boolean | null>(null);
@@ -234,9 +215,6 @@ export function useOrientationSession(): OrientationSession {
   const [layout, setLayout] = useStoredLayout("immichmerge.orientationLayout", "grid");
   const setQuery = useCallback((patch: Partial<SuspectQuery>) => {
     const next = { ...queryRef.current, ...patch };
-    // Only a pending card is compared, so the switch and the status follow each other.
-    if (patch.compared === true) next.status = "pending";
-    else if (patch.status !== undefined && patch.status !== "pending") next.compared = false;
     // A click on the option already checked changes nothing, so the place in the grid is kept.
     if (queryKey(next) === queryKey(queryRef.current)) return;
     queryRef.current = next;
@@ -260,7 +238,7 @@ export function useOrientationSession(): OrientationSession {
   // A removal that failed leaves no note to come back once the turn leaves for another reason.
   if (untrue && said?.accepted?.turn === null) setSaid(null);
   const note = said === null || untrue ? null : said.text;
-  return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, followAddress, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
+  return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, followAddress, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, selected, setSelected, layout, setLayout, walk, setWalk };
 }
 
 interface Listing {
@@ -311,7 +289,7 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
   });
 
   const isCurrent = (forKey: string, forVersion: number) => forKey === latest.current.key && forVersion === latest.current.version;
-  const readPage = (page: number, forQuery: SuspectQuery, signal: AbortSignal) => getJson<SuspectsPage>(listingUrl(forQuery, page * SUSPECTS_PAGE, SUSPECTS_PAGE), signal);
+  const readPage = (page: number, forQuery: SuspectQuery, signal: AbortSignal) => getJson<SuspectsPage>(suspectsUrl(forQuery, page * SUSPECTS_PAGE, SUSPECTS_PAGE), signal);
 
   const fail = useCallback((error: unknown, forKey: string, forVersion: number) => {
     if (isAbort(error) || !isCurrent(forKey, forVersion)) return;
@@ -640,7 +618,7 @@ async function storedSuspect(suspect: Suspect, status: "pending" | "dismissed"):
   const query: SuspectQuery = { source: suspect.source, status, faces: "any" };
   try {
     for (let offset = 0; ; offset += SUSPECTS_PAGE) {
-      const page = await getJson<SuspectsPage>(listingUrl(query, offset, SUSPECTS_PAGE));
+      const page = await getJson<SuspectsPage>(suspectsUrl(query, offset, SUSPECTS_PAGE));
       const found = page.suspects.find((item) => item.asset_id === suspect.asset_id);
       if (found !== undefined) return found;
       if (offset + SUSPECTS_PAGE >= page.total) return null;
@@ -658,7 +636,7 @@ async function pendingAmong(assetIds: readonly string[], query: SuspectQuery, si
   const wanted = new Set(assetIds);
   const found: Suspect[] = [];
   for (let offset = 0; wanted.size > 0; offset += LOOKUP_PAGE) {
-    const page = await getJson<SuspectsPage>(listingUrl({ ...query, status: "pending" }, offset, LOOKUP_PAGE), signal);
+    const page = await getJson<SuspectsPage>(suspectsUrl({ ...query, status: "pending" }, offset, LOOKUP_PAGE), signal);
     for (const suspect of page.suspects) if (wanted.delete(suspect.asset_id)) found.push(suspect);
     if (offset + LOOKUP_PAGE >= page.total) break;
   }
@@ -668,11 +646,11 @@ async function pendingAmong(assetIds: readonly string[], query: SuspectQuery, si
 const NONE_FOUND: { version: number; ids: ReadonlySet<string> } = { version: -1, ids: new Set() };
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
-  const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
+  const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
   const narrow = useNarrow();
   const filterKey = queryKey(query);
-  const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, send: sendTurnWrite, keep: keepTurn, failed, bulkFailed, retrying, dismissFailed, dropped, closeDropped } = turns;
+  const { review, current: currentReview, edit, match, forget, read: readStored, settled, send: sendTurnWrite, keep: keepTurn, failed, retrying, dismissFailed, dropped, closeDropped } = turns;
   const runActive = runningRun(run);
   // The run the panel follows is this page's own, whichever tab started it, and any other holds the actions off too.
   const { run: activeRun, error: slotError } = useRunWatch();
@@ -700,7 +678,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const { total, counts, pages, ensure, patch, readVersion } = listing;
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [help, setHelp] = useState(false);
-  const [bulk, setBulk] = useState(false);
   // The panel chooses once, on arrival: open while no photo waits under any filter.
   // After that only a press changes it, so a read never moves what lies under it.
   const [arrived, setArrived] = useState<boolean | null>(null);
@@ -1220,7 +1197,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           // Where the turns cannot be read, nothing tells whether this one is stored.
           const held = await readTurns().catch(() => null);
           if (held === null) return;
-          if (held.turns.some((each) => each.suspect.asset_id === id && each.turn === answer && !each.bulk)) return taken();
+          if (held.turns.some((each) => each.suspect.asset_id === id && each.turn === answer)) return taken();
         }
         const dismissed = await storedSuspect(suspect, "dismissed");
         if (dismissed !== null) {
@@ -1502,16 +1479,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       (listedIndex(pages, suspect.asset_id) !== null || (!whole && found.version === readVersion && found.ids.has(suspect.asset_id))),
     [currentReview, pages, whole, found, readVersion],
   );
-  // Bulk accept only queues, so the turns it takes join the accepted ones and the apply controls send them.
-  const onBulkResult = async (result: BulkResult) => {
-    const taken = await storeBulk(result);
-    if (result.accepted === 0) return;
-    setBulk(false);
-    setNote(`Accepted ${plural(taken.accepted, "turn", "turns")} in bulk.${skipNote(taken.skipped)}`);
-    const passed = taken.passed ?? [];
-    if (passed.length === 0) return;
-    setUnsaved((previous) => new Map(previous).set(BULK, { text: "", from: null, asked: "answer", ids: [...new Set([...(previous.get(BULK)?.ids ?? []), ...passed])] }));
-  };
   // One card's own apply, from its button, over the turn the card has accepted.
   const onApplyCard = useCallback(
     (suspect: Suspect) => {
@@ -1564,8 +1531,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
 
   const otherText = otherRun === null ? null : `${activeRunName(otherRun)} is active, so ${view === "fixed" ? "face detection cannot be requested" : "no photo can be turned"} until it ends.`;
   const runBlock = runActive ? "An apply or undo run is active" : otherText;
-  // A bulk accept sends nothing to Immich, so only a run that spends accepted turns holds it off.
-  const bulkBlock = runActive || otherTurnRun !== null ? "An apply or undo run is active" : busyIds.size > 0 ? "A card is still settling a dismiss, restore, or unpair" : null;
   const runNote = otherText !== null && !confirming && <OtherRunNote text={otherText} error={slotError} onShow={otherTurnRun === null ? null : () => setRun(otherTurnRun)} />;
 
   const select = {
@@ -1608,11 +1573,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         key: `unsaved-${id}`,
         failed: true,
         retrying: failure.retrying === true,
-        text:
-          failure.ids !== undefined
-            ? `The bulk accept did not store the turn of ${namesOf(failure.ids)}, since each changed while it was sent.`
-            : `${photoLabel({ asset_id: id })}: ${failureNow(failure, failure.shows)}`,
-        name: id === BULK ? "the bulk accept" : photoLabel({ asset_id: id }),
+        text: `${photoLabel({ asset_id: id })}: ${failureNow(failure, failure.shows)}`,
+        name: photoLabel({ asset_id: id }),
         close: () => {
           closeUnsaved(id);
           focusPage();
@@ -1633,16 +1595,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           },
         ]),
   ];
-  const turnsFailed = (failed.size > 0 || bulkFailed !== null) && (
+  const turnsFailed = failed.size > 0 && (
     <div data-testid="turns-failed" className="flex flex-wrap items-center gap-2 rounded bg-bad-bg px-2 py-1 text-sm text-bad-fg">
       <div role="alert" className="flex min-w-0 flex-wrap gap-x-2">
-        {failed.size > 0 && (
-          <span>
-            {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${namesOf([...failed.keys()])}`} could not be saved, so what shows is the server&apos;s last answer:{" "}
-            {[...failed.values()].pop()}
-          </span>
-        )}
-        {bulkFailed !== null && <span>The turns of the last bulk accept could not be saved: {bulkFailed}</span>}
+        <span>
+          {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${namesOf([...failed.keys()])}`} could not be saved, so what shows is the server&apos;s last answer:{" "}
+          {[...failed.values()].pop()}
+        </span>
       </div>
       {retrying.size > 0 && <span data-testid="retrying">Trying again...</span>}
       <button type="button" className={buttonClass} title="Hide this message" onClick={dismissFailure}>
@@ -1650,7 +1609,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       </button>
     </div>
   );
-  const anyFailed = failed.size > 0 || bulkFailed !== null;
   const clearTurns = () => edit(accepted.map((entry) => entry.suspect.asset_id), clearAccepted);
   const question = view === "suspects" && (
     <span className="flex min-w-0 items-center gap-2 text-sm">
@@ -1666,7 +1624,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       <div className="contents" onClick={focusView}>
         <FindPhotos open={panelOpen} onPress={setPanel} aside={question || undefined}>
           <OrientationSources onChanged={refresh} />
-          <ClipScan onChanged={refreshForScan} />
           <RotationScan onChanged={refreshForScan} />
           <AutomaticScans onChanged={refreshForScan} />
         </FindPhotos>
@@ -1721,18 +1678,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                 <button type="button" className={`${buttonClass} inline-flex h-8 items-center px-2`} aria-label="Refresh" title="Read the suspects again, to show what the scans and other sources added. Nothing is changed in Immich." onClick={refresh}>
                   <RefreshIcon />
                 </button>
-                {query.source === BULK_SOURCE && query.compared !== true && (
-                  // A card still settling a dismiss or restore could be read as pending, so the action waits for it.
-                  <button
-                    type="button"
-                    className={`${buttonClass} py-1`}
-                    disabled={bulkBlock !== null}
-                    title={bulkBlock ?? "Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."}
-                    onClick={() => setBulk(true)}
-                  >
-                    Accept all proposed turns at or above...
-                  </button>
-                )}
               </div>
               {single && <PageMessages messages={messages} />}
               {single && turnsFailed}
@@ -1802,7 +1747,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               }}
             />
           )}
-          {(messages.length > 0 || anyFailed) && (
+          {(messages.length > 0 || failed.size > 0) && (
             <div className="pointer-events-auto space-y-1 px-3 pb-1">
               <PageMessages messages={messages} />
               {turnsFailed}
@@ -1931,16 +1876,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       </div>
       )}
         </>
-      )}
-      {bulk && (
-        <BulkAccept
-          faces={query.faces}
-          threshold={threshold}
-          onThreshold={setThreshold}
-          review={currentReview}
-          onResult={onBulkResult}
-          onClose={() => setBulk(false)}
-        />
       )}
       {help && <ShortcutHelp orientation single={single} onClose={() => setHelp(false)} />}
     </div>
