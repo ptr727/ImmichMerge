@@ -1528,7 +1528,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     if (found === undefined && !whole) return "it changed elsewhere, or the photo is not in what has been read of the list";
     if (found === undefined) return "the photo is no longer listed here, so it was answered, edited, or taken out of the queue";
     if (found.status !== "pending") return `the photo shows ${statusLabel(found.status).toLowerCase()} now`;
-    return found.edits_fingerprint !== fingerprint ? "the photo's edits changed" : "the turn was taken back in another browser";
+    return found.edits_fingerprint !== fingerprint ? "the photo's edits changed" : "the turn was taken back in another browser, or a run used it";
   };
   // The one-at-a-time view alerts a failed answer on its own photo, and this list takes it over once that is left.
   const shownDrops = [...dropped].filter(([id]) => running?.has(id) !== true && readVersion === version);

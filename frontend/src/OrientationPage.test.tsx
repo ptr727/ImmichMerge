@@ -1384,12 +1384,14 @@ describe("a run started elsewhere while the Orientation page is open", () => {
       ["partner fixed", { status: "partner fixed" }, "the photo shows partner fixed now"],
       ["unknown", { status: "fixed", edits_fingerprint: "turned" }, "the photo shows fixed now"],
       ["interrupted", { status: "fixed", edits_fingerprint: "turned" }, "the photo shows fixed now"],
+      ["unknown", {}, "the turn was taken back in another browser, or a run used it"],
       ["not a suspect", null, "the photo is no longer listed here"],
     ];
     const verified: [string, Partial<Suspect> | null] = ["verified", { status: "fixed", edits_fingerprint: "turned" }];
     const end = async (server: Server, outcome: string, left: Partial<Suspect> | null) => {
       server.queue = [...(left === null ? [] : [{ ...server.queue[0], ...left }]), ...server.queue.slice(1)];
       server.run = null;
+      if (outcome === "unknown") server.turns.held.length = 0;
       server.ended = { ...turning, state: "done", outcome: "partial", done: 1, items: [{ ...turning.items[0], turn: 90, edits_fingerprint: suspect(1).edits_fingerprint, outcome }] };
       await comeBack();
       await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"), { timeout: 3000 });
