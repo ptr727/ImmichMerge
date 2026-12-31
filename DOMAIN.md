@@ -391,7 +391,8 @@ Reading a photo from Immich was not part of it, and the limit leaves about 747 m
 - **The bar** was [decided on 2026-12-29][trial-bar], before any answer was scored.
   The trial was to be decided from the first export with about 210 truly sideways photos compared.
   It could also be decided once the whole library was judged and no card waited.
-  The 210 was a guide, worked out for another sample as the count giving a separate test a 90% chance of a pass.
+  The 210 was a guide, worked out for another sample.
+  It is the count that gives a separate test's sideways measure a 90% chance of a pass, if the model were 10 points better.
   The export that decided the trial passed it.
 
 **Result.**
