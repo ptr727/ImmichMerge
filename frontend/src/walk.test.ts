@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Suspect } from "./types";
-import { advance, answered, arrive, closeReopen, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, noteQueued, removeSeen, reopenSeen, retryAnswer, search, searchFailed, ranShown, showSeen, stepBack, stepNext, stepToOpen, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
+import { advance, answered, arrive, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, removeSeen, retryAnswer, search, searchFailed, ranShown, showSeen, stepBack, stepNext, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
 
 const suspect = (n: number, patch: Partial<Suspect> = {}): Suspect => ({
   asset_id: `a${n}`,
@@ -51,10 +51,31 @@ describe("search", () => {
     expect(nextOf(walk, listing(suspect(9), a, c), 3)).toBe("a3");
   });
 
-  it("comes round to an unanswered photo, and never to an answered or a seen one", () => {
-    const pages = listing(a, suspect(2, { status: "dismissed" }), c);
-    expect(nextOf(walked(pages, 2), pages, 3)).toBe("a1");
-    expect(nextOf(walked(pages, 0, 2), pages, 3)).toBe("none");
+  it("comes round to a photo never seen, then to the waiting one shown longest ago, and never to an answered one", () => {
+    const pages = listing(a, suspect(2, { status: "dismissed" }), c, suspect(4));
+    expect(nextOf(walked(pages, 2, 3), pages, 4)).toBe("a1");
+    expect(nextOf(walked(pages, 3, 0, 2), pages, 4)).toBe("a4");
+    expect(nextOf(walked(pages, 0, 1), listing(a, suspect(2, { status: "dismissed" })), 2)).toBe("a1");
+    expect(nextOf(walked(pages, 1, 0), listing(a, suspect(2, { status: "dismissed" })), 2)).toBe("none");
+  });
+
+  it("goes back to the photo it left only where no other one waits, and to the one on screen never", () => {
+    const pages = listing(a, b);
+    const leaving = (walk: Walk): Walk => ({ ...walk, seek: "open" });
+    expect(nextOf(leaving(walked(pages, 0, 1)), pages, 2)).toBe("a1");
+    expect(nextOf(leaving(walked(listing(a), 0)), listing(a), 1)).toBe("a1");
+    expect(nextOf(walked(listing(a), 0), listing(a), 1)).toBe("none");
+  });
+
+  it("asks for a page that was let go before it takes a seen photo", () => {
+    const page = (n: number) => Array.from({ length: 100 }, (_, at) => suspect(n * 100 + at + 1));
+    const walk = { ...walked(listing(...page(0)), ...Array.from({ length: 100 }, (_, at) => at)), seek: "open" as const };
+    expect(search(walk, new Map([[0, page(0)], [2, [suspect(201)]]]), 201, (item) => item.asset_id === "a7", "open")).toEqual({ kind: "load", index: 100 });
+    expect(nextOf(walk, new Map([[0, page(0)], [1, page(1)]]), 200)).toBe("a101");
+  });
+
+  it("ends where a loaded page holds fewer photos than the total says", () => {
+    expect(nextOf(walked(listing(a), 0), listing(a), 3)).toBe("none");
   });
 
   it("asks for a page that is not loaded, and takes the photo there once it is", () => {
@@ -89,7 +110,8 @@ describe("the walk", () => {
   it("stays on its photo when a save fails, and offers that one first after the next answer", () => {
     const failed = failAnswer(walked(pages, 0, 1, 2), "a1", no);
     expect([failed.at, failed.errors.get("a1")]).toEqual([2, no]);
-    expect(advance(failed, () => false, "open").at).toBe(0);
+    const after = advance(failed, () => false, "open");
+    expect([ids(after), after.at]).toEqual([["a2", "a3", "a1"], 2]);
     expect(showSeen(failed, "a1").at).toBe(0);
     expect(failAnswer(failed, "a9", no)).toBe(failed);
   });
@@ -102,6 +124,9 @@ describe("the walk", () => {
     const failed = failAnswer(sent, "a2", no);
     expect(failed.again).toBeNull();
     expect(answered(failed, "a2", 5)).toBe(failed);
+    // Reached by going back, it becomes the last one, so Next does not go back over the trail.
+    const back = noteAgain(stepBack(start), "a1");
+    expect([ids(back), back.at]).toEqual([["a2", "a1"], 1]);
     expect(showSeen(sent, "a1").again).toBeNull();
     expect(failAnswer(sent, "a1", no).again).toEqual(sent.again);
   });
@@ -129,10 +154,10 @@ describe("the walk", () => {
     expect(kept.trail[0].suspect.status).toBe("fixed");
   });
 
-  it("goes from a photo a run changed to the first one still unanswered, else looks from the top", () => {
+  it("goes on from a photo a run changed the way it went back, else looks from the top", () => {
     const walk = removeSeen(stepBack(walked(pages, 0, 1, 2)), ["a2"], "open", fixed);
     const after = next(walk);
-    expect([ids(after), after.at, after.ran]).toEqual([["a1", "a3"], 0, null]);
+    expect([ids(after), after.at, after.ran, after.from]).toEqual([["a1", "a3"], 1, null, null]);
     const none = next(removeSeen(walked(pages, 1), ["a2"], "open", fixed));
     expect([ids(none), none.seek, none.from]).toEqual([[], "open", 0]);
     const back = stepBack(walk);
@@ -142,9 +167,9 @@ describe("the walk", () => {
   it("does not go back to a failed photo while it is tried again", () => {
     const pages = listing(suspect(1), suspect(2), suspect(3));
     const failed = failAnswer(walked(pages, 0, 1), "a1", no);
-    expect(advance(failed, open, "open").at).toBe(0);
+    expect(advance(failed, open, "open").seek).toBeNull();
     const again = retryAnswer(failed, "a1", true);
-    expect(advance(again, open, "open").at).not.toBe(0);
+    expect(advance(again, open, "open").seek).toBe("open");
   });
 });
 
@@ -170,44 +195,5 @@ describe("turned views", () => {
       const back = fromTurned(toTurned(view, angle), angle);
       expect([back.x.toFixed(6), back.y.toFixed(6)]).toEqual(["0.200000", "0.300000"]);
     }
-  });
-});
-
-describe("a photo to be offered again", () => {
-  const [a, b, c] = [suspect(1), suspect(2), suspect(3)];
-  const pages = listing(a, b, c);
-  // Photo 1 was accepted and left, so it counts as answered until a read drops its turn.
-  const accepted = () => noteQueued(walked(pages, 0, 1), "a1", true);
-
-  it("is unanswered again, once for each drop, and not where it was never seen", () => {
-    const walk = accepted();
-    const reopened = reopenSeen(walk, "a1", 1);
-    expect([walk.queued.has("a1"), reopened.queued.has("a1"), reopened.reopen.has("a1")]).toEqual([true, false, true]);
-    expect(reopenSeen(reopened, "a1", 1)).toBe(reopened);
-    expect(reopenSeen(walk, "a3", 1)).toBe(walk);
-  });
-
-  it("comes next after an answer, and no longer once it is accepted again or dismissed", () => {
-    const reopened = reopenSeen(accepted(), "a1", 1);
-    expect(advance(reopened, open, "open").at).toBe(0);
-    expect(noteQueued(reopened, "a1", true).reopen.size).toBe(0);
-    expect(noteDismissed(reopened, "a1", true).reopen.size).toBe(0);
-    expect(closeReopen(reopened, "a1").reopen.size).toBe(0);
-  });
-
-  it("is found by the search behind the photo shown, though it was seen", () => {
-    const walk = reopenSeen(noteQueued(walked(pages, 0, 1, 2), "a1", true), "a1", 1);
-    expect(nextOf(walk, pages, 3)).toBe("a1");
-  });
-});
-
-describe("stepToOpen", () => {
-  const [a, b, c] = [suspect(1), suspect(2), suspect(3)];
-
-  it("goes to the first photo seen with no answer, else looks in the listing from the top", () => {
-    const walk = walked(listing(a, b, c), 0, 1);
-    expect(stepToOpen(walk, open).at).toBe(0);
-    expect(stepToOpen(walk, (item) => item.asset_id === "a2").at).toBe(1);
-    expect(stepToOpen(walk, () => false)).toMatchObject({ seek: "open", from: 0 });
   });
 });

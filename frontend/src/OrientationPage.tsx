@@ -67,7 +67,7 @@ import type {
   Turn,
   UnpairResult,
 } from "./types";
-import { answered, clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, noteGone, noteQueued, noteRepicked, noteSending, ranShown, patchSeen, removeSeen, reopenSeen, suspectAt, visitListed, type RunResult, type Walk, failureNow, retryAnswer } from "./walk";
+import { answered, clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, noteQueued, noteRepicked, noteSending, patchSeen, removeSeen, suspectAt, visitListed, type RunResult, type Walk, failureNow, retryAnswer } from "./walk";
 
 const AHEAD = 40;
 // The room under the grid's last row for the apply bar, which a wrapped bar or a message can raise up to the second figure.
@@ -628,22 +628,7 @@ async function storedSuspect(suspect: Suspect, status: "pending" | "dismissed"):
   }
 }
 
-// The largest page the listing route answers.
-const LOOKUP_PAGE = 500;
-
-// Which of these photos the queue lists as pending under the query, from as many pages as it takes to find them.
-async function pendingAmong(assetIds: readonly string[], query: SuspectQuery, signal: AbortSignal): Promise<Suspect[]> {
-  const wanted = new Set(assetIds);
-  const found: Suspect[] = [];
-  for (let offset = 0; wanted.size > 0; offset += LOOKUP_PAGE) {
-    const page = await getJson<SuspectsPage>(suspectsUrl({ ...query, status: "pending" }, offset, LOOKUP_PAGE), signal);
-    for (const suspect of page.suspects) if (wanted.delete(suspect.asset_id)) found.push(suspect);
-    if (offset + LOOKUP_PAGE >= page.total) break;
-  }
-  return found;
-}
-
-const NONE_FOUND: { version: number; ids: ReadonlySet<string> } = { version: -1, ids: new Set() };
+const NO_PHOTOS: ReadonlySet<string> = new Set();
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
   const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, selected, setSelected, layout, setLayout, walk, setWalk } = session;
@@ -656,6 +641,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const { run: activeRun, error: slotError } = useRunWatch();
   const otherRun = runActive ? null : activeRun;
   const otherTurnRun = otherRun !== null && isOrientationRun(otherRun) ? otherRun : null;
+  const turnRun = runActive ? run : otherTurnRun;
+  const runningIds = useMemo(() => (turnRun === null || turnRun.mode === "dry_run" ? NO_PHOTOS : new Set(turnRun.items.map((item) => item.asset_id))), [turnRun]);
   const [version, setVersion] = useState(0);
   // The read the one-at-a-time view waits for after a run, counted like `version` and dropped with it.
   const [hold, setHold] = useState(0);
@@ -738,7 +725,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   useEffect(() => {
     const before = namedTurnRun.current;
     namedTurnRun.current = otherTurnRun?.run_id ?? null;
-    if (before !== null && before !== activeRun?.run_id) refresh();
+    if (before === null || before === activeRun?.run_id) return;
+    setHold(versionRef.current + 1);
+    refresh();
   }, [activeRun, otherTurnRun, refresh]);
 
   // A run that ends changed the queue, so the grid reads it again.
@@ -1263,10 +1252,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     }
   }, [walk.errors, failed, onWalk]);
 
-  useEffect(() => {
-    for (const [id, lost] of dropped) onWalk((previous) => reopenSeen(previous, id, lost.drop));
-  }, [dropped, walk.trail, onWalk]);
-
   const onCannotTell = useCallback((suspect: Suspect) => onDismiss(suspect, "unclear"), [onDismiss]);
 
   const onUpright = useCallback((suspect: Suspect) => onDismiss(suspect), [onDismiss]);
@@ -1443,41 +1428,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const whole = total !== null && listed.length === total;
   const hiddenSelected = selected.size - listed.filter((item) => selected.has(item.asset_id)).length;
 
-  // A photo to be offered again, or to be gone back to, that no loaded page holds is looked up once for each read.
-  const [found, setFound] = useState(NONE_FOUND);
-  const lookable = single && total !== null && !whole && readVersion === version && (query.status === null || query.status === "pending");
-  // Next goes back to a passed photo from one a run changed, or one answered again after a failure.
-  const goingBack = query.status === "pending" && (ranShown(walk) || (walk.again !== null && walk.again.id === currentSeen(walk)?.suspect.asset_id));
-  const passed = goingBack ? walk.trail.filter((entry) => entry.suspect.status === "pending").map((entry) => entry.suspect.asset_id) : [];
-  const unknown = lookable ? [...new Set([...walk.reopen, ...passed])].filter((id) => !walk.gone.has(id) && listedIndex(pages, id) === null).join() : "";
-  const lookedUnder = useRef(query);
-  useEffect(() => {
-    lookedUnder.current = query;
-  });
-  useEffect(() => {
-    if (unknown === "") return;
-    const controller = new AbortController();
-    pendingAmong(unknown.split(","), lookedUnder.current, controller.signal).then(
-      (held) => {
-        if (controller.signal.aborted) return;
-        const ids = new Set(held.map((suspect) => suspect.asset_id));
-        setFound({ version: readVersion, ids });
-        const missing = unknown.split(",").filter((id) => !ids.has(id));
-        setWalk((previous) => held.reduce((next, suspect) => patchSeen(next, suspect.asset_id, suspect), noteGone(previous, missing)));
-      },
-      // A photo nobody can say is pending is not offered.
-      () => undefined,
-    );
-    return () => controller.abort();
-  }, [unknown, readVersion, setWalk]);
-  // Open to the walk: pending, unanswered, and listed, or looked up as pending while part of the list is unread.
+  // Open to the walk: pending, unanswered, and on a loaded page.
   const isOpen = useCallback(
     (suspect: Suspect) =>
       suspect.status === "pending" &&
       !busyRef.current.has(suspect.asset_id) &&
       currentReview().get(suspect.asset_id)?.accepted !== true &&
-      (listedIndex(pages, suspect.asset_id) !== null || (!whole && found.version === readVersion && found.ids.has(suspect.asset_id))),
-    [currentReview, pages, whole, found, readVersion],
+      !runningIds.has(suspect.asset_id) &&
+      listedIndex(pages, suspect.asset_id) !== null,
+    [currentReview, pages, runningIds],
   );
   // One card's own apply, from its button, over the turn the card has accepted.
   const onApplyCard = useCallback(
@@ -1714,6 +1673,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             accepted={accepted}
             isOpen={isOpen}
             busyIds={busyIds}
+            runningIds={runningIds}
             runBlock={runBlock}
             externalUrl={externalUrl}
             note={note}

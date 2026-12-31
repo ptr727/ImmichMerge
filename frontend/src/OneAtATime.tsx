@@ -41,7 +41,6 @@ import {
   noteAgain,
   canStepBack,
   clearError,
-  closeReopen,
   noteRepicked,
   currentSeen,
   failureNow,
@@ -55,7 +54,6 @@ import {
   showSeen,
   stepBack,
   stepNext,
-  stepToOpen,
   toTurned,
   walkProgress,
   type Pages,
@@ -209,6 +207,8 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
   // Whether a photo still has no answer, read at the moment of the call.
   isOpen: (suspect: Suspect) => boolean;
   busyIds: ReadonlySet<string>;
+  // The photos of a run that is going, which wait for no answer.
+  runningIds: ReadonlySet<string>;
   runBlock: string | null;
   externalUrl: string | null;
   note: string | null;
@@ -232,7 +232,7 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
 const SAVED_WAIT = "The answer was only just saved, so it waits a moment";
 
 export default function OneAtATime(props: OneAtATimeProps) {
-  const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runBlock, externalUrl, note, chips, narrow } = props;
+  const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runningIds, runBlock, externalUrl, note, chips, narrow } = props;
   const { total, pages, readVersion, goodVersion, ensure } = listing;
   const mode: SeekMode = query.status === "pending" ? "open" : "any";
   const current = currentSeen(walk);
@@ -246,7 +246,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
 
   useEffect(() => setWalk((previous) => refreshSeen(previous, pages)), [pages, setWalk]);
 
-  const open = (item: Suspect) => item.status === "pending" && !busyIds.has(item.asset_id) && review.get(item.asset_id)?.accepted !== true;
+  const open = (item: Suspect) => item.status === "pending" && !busyIds.has(item.asset_id) && !runningIds.has(item.asset_id) && review.get(item.asset_id)?.accepted !== true;
   // A read that failed after a run leaves the pages as they were before it.
   const ready = total !== null && goodVersion >= hold;
   const found = walk.seek !== null && !walk.ended && ready ? search(walk, pages, total, open, walk.seek) : null;
@@ -460,14 +460,12 @@ export default function OneAtATime(props: OneAtATimeProps) {
   };
 
   const earliest = !canStepBack(walk);
-  // A photo answered again after a failure may be followed by ones answered already.
-  const retried = id !== null && walk.again?.id === id;
   const nothingAhead =
     walk.seek !== null
       ? !walk.ended || ahead === null || ahead.kind === "none"
-      : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none" && !(retried && mode === "open" && walk.trail.some((item) => isOpen(item.suspect))));
+      : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none");
   // Stepping off a photo says its error was seen, so an answer no longer comes back to it.
-  const leave = (previous: Walk) => (id === null ? previous : { ...closeReopen(clearError(previous, id), id), again: null });
+  const leave = (previous: Walk) => (id === null ? previous : { ...clearError(previous, id), again: null });
   const back = () => {
     if (earliest) return;
     setWalk((previous) => stepBack(leave(previous)));
@@ -480,7 +478,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
       return;
     }
     if (nothingAhead) return;
-    setWalk((previous) => (retried && mode === "open" ? stepToOpen(leave(previous), isOpen) : stepNext(leave(previous), isOpen, mode)));
+    setWalk((previous) => stepNext(leave(previous), isOpen, mode));
   };
   const zoom = () => {
     if (suspect !== null) setView(toggleZoom);
@@ -580,17 +578,15 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const emptyText =
     stuck
       ? `The next suspects could not be read: ${listing.error}`
-      : total === null || !walk.ended
+      : total === null || !walk.ended || ahead?.kind === "load"
         ? total === null
           ? "Reading the suspects..."
           : "Reading the next suspects..."
         : total === 0 && (mode === "any" || walk.trail.length === 0)
           ? "No suspect matches. Change the filters, or find suspects with a scan or a smart search."
           : !nothingAhead
-            ? "Another suspect is listed now: Next shows it."
-            : progress !== null && progress.left > 0
-              ? `Nothing further is left to answer. ${plural(progress.left, "suspect", "suspects")} passed over: Previous walks back.`
-              : "Nothing is left to answer.";
+            ? "There is another suspect now: Next shows it."
+            : "Nothing is left to answer.";
   const failure = id === null ? undefined : walk.errors.get(id);
   const error = failure === undefined ? undefined : failureNow(failure, suspect?.status);
   const unsaved = [...walk.errors].filter(([other]) => other !== id);
