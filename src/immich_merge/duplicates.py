@@ -182,9 +182,9 @@ def neighbor_pairs(
         best = np.take_along_axis(scores, keep, axis=1)
         best_ids = np.take_along_axis(ids, keep, axis=1)
     found: dict[PairKey, float] = {}
-    for row, column in zip(*np.nonzero(best >= CLIP_BANDS[0]), strict=True):
-        key = pair_key(query_ids[int(row)], str(best_ids[row, column]))
-        found[key] = min(float(best[row, column]), 1.0)
+    for query, rank in zip(*np.nonzero(best >= CLIP_BANDS[0]), strict=True):
+        key = pair_key(query_ids[int(query)], str(best_ids[query, rank]))
+        found[key] = min(float(best[query, rank]), 1.0)
     return found
 
 

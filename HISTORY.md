@@ -53,6 +53,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Shows Pipeline, Status, and Settings in one centered column, with each value beside its label.
   - Makes no text smaller than 13 px, and fits the header on a phone.
   - Adds a **System** theme that follows the browser's light or dark preference, and an app icon and favicon.
+  - Refuses to dismiss a photo on the Orientation tab that changed since its card showed it, and reads it again. A script's dismissal now names each photo's `edits_fingerprint`, in API version 24.
   - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 - Version 0.2:

@@ -291,9 +291,10 @@ class CandidateEngine:
         order = np.lexsort((rows, distance, groups))
         present, first = np.unique(groups[order], return_index=True)
         found: dict[tuple[Literal["person", "face"], str], Match] = {}
-        for group, best in zip(cast(list[int], present.tolist()), order[first].tolist(), strict=True):
+        bests: list[int] = order[first].tolist()
+        for group, best in zip(present.tolist(), bests, strict=True):
             face_id = store.face_ids[int(rows[best])]
-            anchor_face_id = store.face_ids[int(anchor_rows[matched[best]])]
+            anchor_face_id = store.face_ids[int(anchor_rows[int(matched[best])])]
             match = Match(float(distance[best]), face_id, anchor_face_id, others.get(group))
             if group < people_count:
                 found["person", store.people[group].id] = match
@@ -401,10 +402,10 @@ class CandidateEngine:
         faces = np.flatnonzero(np.isin(group_of_face, present))
         others = self._other_named(excluded, faces, group_of_face[faces])
         rounded = cast(list[float], np.round(distance.astype(np.float64), 4).tolist())
-        ends = [*cast(list[int], first.tolist()[1:]), len(rounded)]
+        ends = [*first.tolist()[1:], len(rounded)]
         people_count = len(store.people)
         found: list[Candidate] = []
-        for slot, group in enumerate(cast(list[int], present.tolist())):
+        for slot, group in enumerate(present.tolist()):
             row = int(rows[first[slot]])
             face_asset = store.assets[int(store.face_asset[row])]
             box = store.boxes[row]
@@ -425,7 +426,7 @@ class CandidateEngine:
                         asset_id=face_asset.id,
                         box=(int(box[0]), int(box[1]), int(box[2]), int(box[3])),
                     ),
-                    anchor_face_id=store.face_ids[int(anchor_rows[matched[first[slot]]])],
+                    anchor_face_id=store.face_ids[int(anchor_rows[int(matched[first[slot]])])],
                     in_cap_count=int(in_cap[slot]),
                     photo_date=face_asset.local_datetime,
                     co_occurrence=int(co_occurrence[slot]),
@@ -456,7 +457,8 @@ class CandidateEngine:
         order = matched[np.lexsort((rows[matched], distance[matched], groups[matched]))]
         present, first = np.unique(groups[order], return_index=True)
         found: dict[int, OtherNamed] = {}
-        for group, best in zip(cast(list[int], present.tolist()), order[first].tolist(), strict=True):
+        bests: list[int] = order[first].tolist()
+        for group, best in zip(present.tolist(), bests, strict=True):
             face = int(faces[best])
             person = store.people[int(store.face_person[face])]
             name = cast(str, person.name)

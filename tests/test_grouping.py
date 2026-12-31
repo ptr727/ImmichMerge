@@ -128,7 +128,7 @@ def brute_links(data: GroupingInput, cap: float) -> dict[tuple[int, int], float]
     owner = data.person_of_face
     best: dict[tuple[int, int], float] = {}
     for row, column in zip(*np.nonzero(distance <= cap), strict=True):
-        first, second = sorted((int(owner[row]), int(owner[column])))
+        first, second = sorted((int(owner[int(row)]), int(owner[int(column)])))
         if first != second:
             key = (first, second)
             best[key] = min(best.get(key, 2.0), float(distance[row, column]))

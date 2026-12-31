@@ -133,7 +133,8 @@ def test_answers_are_given_through_the_tool_and_exported(
     for item in items:
         call(tool, "POST", "/api/orientation/turns", json=item)
     done(tool, "/api/orientation/apply", {"items": items})
-    body = {"asset_ids": [tier2.assets[dismissed]], "answer": "unclear"}
+    item = {"asset_id": tier2.assets[dismissed], "edits_fingerprint": UNTURNED}
+    body = {"items": [item], "answer": "unclear"}
     assert call(tool, "POST", "/api/orientation/dismiss", json=body)["skipped"] == []
 
     call(tool, "POST", "/api/refresh", json={})

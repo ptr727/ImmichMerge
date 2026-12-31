@@ -31,6 +31,9 @@ function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
   };
 }
 
+// A dismiss body for the photos as their cards showed them.
+const carded = (...ns: number[]) => ({ items: ns.map((n) => ({ asset_id: suspect(n).asset_id, edits_fingerprint: suspect(n).edits_fingerprint })) });
+
 interface Server {
   queue: Suspect[];
   gets: URL[];
@@ -91,13 +94,15 @@ function serve(queue: Suspect[]): Server {
         }
         const answerPost = () => {
           const target: SuspectStatus = parsed.pathname.endsWith("/dismiss") ? "dismissed" : "pending";
-          if (server.refuse) {
-            const skipped = body.asset_ids.map((id) => ({ asset_id: id, status: server.queue.find((item) => item.asset_id === id)?.status ?? null }));
-            return answer({ changed: [], skipped });
-          }
-          const changed = body.asset_ids.filter((id) => server.queue.some((item) => item.asset_id === id));
+          // A dismissal names the edits each card showed, and one of other edits is skipped.
+          const items = (body as unknown as { items?: { asset_id: string; edits_fingerprint: string }[] }).items;
+          const ids = items?.map((item) => item.asset_id) ?? body.asset_ids;
+          const statusOf = (id: string) => ({ asset_id: id, status: server.queue.find((item) => item.asset_id === id)?.status ?? null });
+          if (server.refuse) return answer({ changed: [], skipped: ids.map(statusOf) });
+          const moved = (id: string) => items?.some((sent) => sent.asset_id === id && server.queue.some((item) => item.asset_id === id && item.edits_fingerprint !== sent.edits_fingerprint));
+          const changed = ids.filter((id) => server.queue.some((item) => item.asset_id === id) && !moved(id));
           server.queue = server.queue.map((item) => (changed.includes(item.asset_id) ? { ...item, status: target, dismiss_answer: target === "dismissed" ? (body.answer ?? "upright") : null } : item));
-          return answer({ changed, skipped: [] });
+          return answer({ changed, skipped: ids.filter((id) => !changed.includes(id)).map(statusOf) });
         };
         return server.postGate === null ? answerPost() : server.postGate.then(answerPost);
       }
@@ -449,14 +454,14 @@ describe("OrientationPage", () => {
     press(1, "1");
     press(1, "Enter");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id] } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(1) }]);
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
     expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it.");
 
     press(2, "1");
     fireEvent.click(within(card(2)).getByRole("button", { name: "Keep as is" }));
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
-    expect(server.posts[1]).toEqual({ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id] } });
+    expect(server.posts[1]).toEqual({ url: "/api/orientation/dismiss", body: carded(2) });
   });
 
   it.each(PROXY_REPLIES)("says after %s that a dismissal is not known to be saved, and reads the queue again", async (_name, reply, reason) => {
@@ -521,7 +526,7 @@ describe("OrientationPage", () => {
     if (how === "the button") fireEvent.click(button);
     else press(2, how);
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id], answer: "unclear" } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { ...carded(2), answer: "unclear" } }]);
 
     fireEvent.click(screen.getByRole("radio", { name: "Dismissed 1" }));
     await waitFor(() => expect(card(2)?.dataset.status).toBe("dismissed"));
@@ -542,7 +547,7 @@ describe("OrientationPage", () => {
     expect(within(card(1)).queryByRole("button", { name: "Can't tell" })).toBeNull();
     press(1, "x");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id], answer: "unclear" } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { ...carded(1), answer: "unclear" } }]);
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
     // The dismiss route drops the stored turn, so the page sends no removal of its own, which would record a second answer.
     expect(server.turns.writes.map((write) => write.url)).toEqual(["/api/orientation/turns"]);
@@ -571,7 +576,7 @@ describe("OrientationPage", () => {
     expect(picked()).toHaveLength(1);
     press(1, "1");
     press(1, "d");
-    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id] } }]));
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(1) }]));
   });
 
   it("dismisses with D with no turn picked, as a shortcut for Keep as is", async () => {
@@ -580,7 +585,7 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(card(2)).toBeTruthy());
     press(2, "d");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id] } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(2) }]);
   });
 
   it("dismisses with X, dropping the card's acceptance, and restores from the dismissed filter", async () => {
@@ -592,7 +597,7 @@ describe("OrientationPage", () => {
     expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
     press(1, "x");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id], answer: "unclear" } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { ...carded(1), answer: "unclear" } }]);
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
 
     fireEvent.click(screen.getByRole("radio", { name: "Dismissed 1" }));
@@ -691,10 +696,53 @@ describe("OrientationPage", () => {
     press(1, "d");
     await waitFor(() =>
       expect(failureText()).toBe(
-        "Photo 000001: Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again.",
+        "Photo 000001: Not saved: the photo or its pair partner changed. Answer again once it shows as it is now.",
       ),
     );
     await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
+  });
+
+  const changedPhoto = "Photo 000001: Not saved: the photo or its pair partner changed. Answer again once it shows as it is now.";
+  const dismissOf = (fingerprint: string) => ({ url: "/api/orientation/dismiss", body: { items: [{ asset_id: suspect(1).asset_id, edits_fingerprint: fingerprint }] } });
+
+  it("reads a photo again that changed since its card showed it, and dismisses it on the next press", async () => {
+    const server = serve([suspect(1), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, edits_fingerprint: "turned" } : item));
+    let openRead = () => {};
+    server.gate = new Promise<void>((resolve) => (openRead = resolve));
+    press(1, "d");
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    // Until the row is read back, the card takes no second press and no message shows.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    press(1, "d");
+    expect(server.posts).toHaveLength(1);
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    server.gate = null;
+    await act(async () => {
+      openRead();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(failureText()).toBe(changedPhoto));
+    await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
+    await waitFor(() => {
+      press(1, "d");
+      expect(server.posts).toEqual([dismissOf("fp-1"), dismissOf("turned")]);
+    });
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+  });
+
+  it("takes no stored answer for this one where the dismissed photo has other edits than its card", async () => {
+    const server = serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    server.queue = server.queue.map((item) => ({ ...item, status: "dismissed", dismiss_answer: "upright", edits_fingerprint: "turned" }));
+    press(1, "d");
+    await waitFor(() =>
+      expect(failureText()).toBe("Photo 000001: Not saved: the photo changed since its card showed it, and it was already dismissed as already upright. Enter or D restores it first."),
+    );
   });
 
   it("gives the focus on when a refused dismiss's read no longer lists the card", async () => {
@@ -744,7 +792,8 @@ describe("OrientationPage", () => {
     server.refuse = true;
     act(() => card(1).focus());
     press(1, "d");
-    await waitFor(() => expect(failureText()).toMatch(/^Photo 000001: Not changed/));
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     server.refuse = false;
     act(() => card(2).focus());
     press(2, "d");
@@ -1779,6 +1828,49 @@ describe("one photo at a time", () => {
     };
   };
 
+  it("reads a photo again that changed since its card showed it, and takes the answer on the next press", async () => {
+    const server = await open(queue(3));
+    server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, edits_fingerprint: "turned" } : item));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not saved: the photo or its pair partner changed."));
+    fireEvent.click(arrow("Previous photo"));
+    expect(shown()).toBe(id(1));
+    await waitFor(() => {
+      key("d");
+      expect(server.posts).toHaveLength(2);
+    });
+    expect(server.posts.map((post) => post.body)).toEqual(["fp-1", "turned"].map((edits_fingerprint) => ({ items: [{ asset_id: id(1), edits_fingerprint }] })));
+    await waitFor(() => expect(server.queue[0].status).toBe("dismissed"));
+  });
+
+  const ringed = () => screen.getByRole("button", { name: "Turn 90° clockwise (key 2)" }).getAttribute("aria-pressed");
+
+  it("reads back the row of a refused dismissal whose page no listing read covers any more, and drops its old pick", async () => {
+    const server = await open(queue(302));
+    const turned = { edits: [{ action: "rotate" as const, parameters: { angle: 90 } }], edits_fingerprint: "turned" };
+    key("2");
+    expect(ringed()).toBe("true");
+    // Changed, and listed pages away from the walk.
+    server.queue = [...server.queue.slice(1), { ...server.queue[0], ...turned }];
+    key("x");
+    await waitFor(() => expect(shown()).not.toBe(id(1)));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not saved: the photo or its pair partner changed."));
+    fireEvent.click(arrow("Previous photo"));
+    expect(shown()).toBe(id(1));
+    expect(photo()!.querySelector("img")!.getAttribute("src")).toContain("turned");
+    expect(ringed()).toBe("false");
+    key("Enter");
+    expect(shown()).toBe(id(1));
+    expect(server.posts).toHaveLength(1);
+    await waitFor(() => {
+      key("d");
+      expect(server.posts).toHaveLength(2);
+    });
+    expect(server.posts[1].body).toEqual({ items: [{ asset_id: id(1), edits_fingerprint: "turned" }] });
+    await waitFor(() => expect(server.queue[301].status).toBe("dismissed"));
+  });
+
   it("shows the grid until the layout is changed, keeps the choice, and keeps the photo in focus both ways", async () => {
     serve(queue(3));
     render(<Harness />);
@@ -1825,7 +1917,7 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
     expect(shown()).toBe(id(1));
     key("d");
-    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [id(1)] } }]));
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(1) }]));
     expect(shown()).toBe(id(2));
   });
 
@@ -1842,7 +1934,7 @@ describe("one photo at a time", () => {
     key("d", { repeat: true });
     expect(shown()).toBe(id(4));
     await waitFor(() => expect(server.posts).toHaveLength(2));
-    expect(server.posts.map((post) => post.body)).toEqual([{ asset_ids: [id(1)] }, { asset_ids: [id(3)], answer: "unclear" }]);
+    expect(server.posts.map((post) => post.body)).toEqual([carded(1), { ...carded(3), answer: "unclear" }]);
     await waitFor(() => expect(server.turns.held.map((turn) => turn.asset_id)).toEqual([id(2)]));
   });
 
@@ -2035,7 +2127,7 @@ describe("one photo at a time", () => {
     load();
     expect(off(/^1 is already upright/)).toBe(false);
     fireEvent.click(button(/^1 is already upright/));
-    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [id(1)] } }]));
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(1) }]));
     expect(shown()).toBe(id(2));
     expect(off(/^1 is already upright/)).toBe(true);
     press("d");
@@ -2743,7 +2835,7 @@ describe("one photo at a time", () => {
     expect(shown()).toBe(id(1));
   });
 
-  const dismissal = (n: number) => ({ url: "/api/orientation/dismiss", body: { asset_ids: [id(n)] } });
+  const dismissal = (n: number) => ({ url: "/api/orientation/dismiss", body: carded(n) });
   const held = (server: ReturnType<typeof serve>) => server.turns.held.map((item) => [item.asset_id, item.turn]);
   const note = () => screen.queryByTestId("orientation-note")?.textContent;
   const next = () => arrow("Next photo");
@@ -4308,7 +4400,7 @@ describe("correcting an answer one at a time", () => {
     const server = await answeredAs(from);
     answer(to, by, from === "turn" ? 3 : 2);
     const turn = from === "turn" ? 180 : 90;
-    const dismissal = ["dismiss", { asset_ids: [id(1)], ...(to === "unclear" && { answer: "unclear" }) }];
+    const dismissal = ["dismiss", { ...carded(1), ...(to === "unclear" && { answer: "unclear" }) }];
     const sent = from === "turn" ? (to === "turn" ? [] : [dismissal]) : [correction(to === "turn" ? turn : to)];
     await waitFor(() => expect(posts(server)).toEqual(sent));
     await waitFor(() => expect(stored(server)).toEqual(to === "turn" ? [[id(1), turn]] : []));

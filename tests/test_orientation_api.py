@@ -62,6 +62,12 @@ def make_client(
     return TestClient(create_app(deps))
 
 
+def dismissal(asset: str, answer: str | None = None) -> dict[str, Any]:
+    """The dismiss body for a card that showed the photo with no edit."""
+    body: dict[str, Any] = {"items": [{"asset_id": asset, "edits_fingerprint": edits_fingerprint([])}]}
+    return body if answer is None else {**body, "answer": answer}
+
+
 def test_the_routes_queue_list_dismiss_and_restore_while_the_store_is_not_ready(tmp_path: Path) -> None:
     stub = make_stub()
     client = make_client(tmp_path, stub)
@@ -71,7 +77,7 @@ def test_the_routes_queue_list_dismiss_and_restore_while_the_store_is_not_ready(
     listing = client.get("/api/orientation/suspects", params={"source": "duplicates", "status": "pending"}).json()
     assert listing["total"] == 2
     assert {(entry["asset_id"], entry["proposed_turn"]) for entry in listing["suspects"]} == {(A, 90), (B, 270)}
-    assert client.post("/api/orientation/dismiss", json={"asset_ids": [A]}).json() == {"changed": [A], "skipped": []}
+    assert client.post("/api/orientation/dismiss", json=dismissal(A)).json() == {"changed": [A], "skipped": []}
     assert client.get("/api/orientation/suspects", params={"status": "dismissed"}).json()["total"] == 1
     assert client.post("/api/orientation/restore", json={"asset_ids": [A]}).json() == {"changed": [A], "skipped": []}
     status = client.get("/api/orientation/suspects", params={"status": "partner fixed", "faces": "none"})
@@ -104,7 +110,12 @@ def test_the_listing_refuses_an_unknown_filter(tmp_path: Path, params: dict[str,
         ("/api/orientation/schedule/run", {"extra": 1}),
         ("/api/orientation/flags", {}),
         ("/api/orientation/flags", {"asset_id": "not-a-uuid"}),
-        ("/api/orientation/dismiss", {"asset_ids": []}),
+        ("/api/orientation/dismiss", {"items": []}),
+        ("/api/orientation/dismiss", {"asset_ids": [A]}),
+        ("/api/orientation/dismiss", {"items": [{"asset_id": A}]}),
+        ("/api/orientation/dismiss", {"items": [{"asset_id": A, "edits_fingerprint": ""}]}),
+        ("/api/orientation/dismiss", {"items": [{"asset_id": "nope", "edits_fingerprint": "f"}]}),
+        ("/api/orientation/dismiss", {"items": [{"asset_id": A, "edits_fingerprint": "f"}] * 2}),
         ("/api/orientation/restore", {"asset_ids": ["nope"]}),
         ("/api/orientation/correct", {"asset_id": A, "answer": 45, "edits_fingerprint": "f"}),
         ("/api/orientation/correct", {"asset_id": A, "answer": "dismissed", "edits_fingerprint": "f"}),
@@ -310,12 +321,12 @@ def test_a_dismissed_suspect_lists_the_newest_answer_its_record_holds(tmp_path: 
         return {row["asset_id"]: row["dismiss_answer"] for row in listing["suspects"]}
 
     assert answers() == {A: None, B: None}
-    client.post("/api/orientation/dismiss", json={"asset_ids": [A]})
-    client.post("/api/orientation/dismiss", json={"asset_ids": [B], "answer": "unclear"})
+    client.post("/api/orientation/dismiss", json=dismissal(A))
+    client.post("/api/orientation/dismiss", json=dismissal(B, "unclear"))
     assert answers() == {A: "upright", B: "unclear"}
     client.post("/api/orientation/restore", json={"asset_ids": [A]})
     assert answers() == {A: None, B: "unclear"}
-    client.post("/api/orientation/dismiss", json={"asset_ids": [A], "answer": "unclear"})
+    client.post("/api/orientation/dismiss", json=dismissal(A, "unclear"))
     assert answers() == {A: "unclear", B: "unclear"}
     # A suspect dismissed before the record existed has a record with no answer, or none at all.
     with closing(open_state(tmp_path / "cfg")) as conn, conn:
@@ -328,7 +339,7 @@ def test_a_cannot_tell_on_a_queued_photo_drops_its_turn_and_records_one_dismissa
     client.post("/api/orientation/flags", json={"asset_id": A})
     accept(client, A)
     before = client.get("/api/decisions").json()["newest"]
-    client.post("/api/orientation/dismiss", json={"asset_ids": [A], "answer": "unclear"})
+    client.post("/api/orientation/dismiss", json=dismissal(A, "unclear"))
     assert turns(client) == []
     made = client.get("/api/decisions", params={"after": before}).json()["decisions"]
     assert [(each["action"], each["detail"]["answer"]) for each in made] == [("dismiss", "unclear")]
@@ -338,7 +349,7 @@ def test_a_turn_is_refused_with_409_where_its_card_is_out_of_date(tmp_path: Path
     client = make_client(tmp_path, make_stub())
     client.post("/api/orientation/flags", json={"asset_id": A})
     client.post("/api/orientation/flags", json={"asset_id": B})
-    client.post("/api/orientation/dismiss", json={"asset_ids": [B]})
+    client.post("/api/orientation/dismiss", json=dismissal(B))
     for asset, fingerprint in ((A, "other-edits"), (B, edits_fingerprint([])), (C, edits_fingerprint([]))):
         refused = client.post(
             "/api/orientation/turns", json={"asset_id": asset, "turn": 90, "edits_fingerprint": fingerprint}
@@ -595,7 +606,7 @@ def test_each_deciding_route_records_who_sent_it(tmp_path: Path) -> None:
         ("flags", {"asset_id": A}),
         ("turns", turn),
         ("turns/remove", {"asset_ids": [A]}),
-        ("dismiss", {"asset_ids": [A]}),
+        ("dismiss", dismissal(A)),
         ("restore", {"asset_ids": [A]}),
     ):
         sender = {"ImmichMerge-Client": "page"}
@@ -624,7 +635,7 @@ def test_another_client_header_or_answer_is_refused_and_records_nothing(tmp_path
     headers = {"ImmichMerge-Client": sender}
     refused = client.post("/api/orientation/flags", json={"asset_id": A}, headers=headers)
     assert refused.status_code == 422
-    body = {"asset_ids": [A], "answer": "sideways"}
+    body = dismissal(A, "sideways")
     assert client.post("/api/orientation/dismiss", json=body).status_code == 422
     assert decisions(client)["newest"] == 0
 
@@ -638,7 +649,7 @@ def test_the_record_pages_after_the_last_id_read(tmp_path: Path) -> None:
     client = make_client(tmp_path, make_stub())
     for _ in range(2):
         client.post("/api/orientation/flags", json={"asset_id": A})
-        client.post("/api/orientation/dismiss", json={"asset_ids": [A]})
+        client.post("/api/orientation/dismiss", json=dismissal(A))
     first = decisions(client, limit=3)
     assert [each["id"] for each in first["decisions"]] == [1, 2, 3]
     assert first["newest"] == 4
@@ -647,7 +658,7 @@ def test_the_record_pages_after_the_last_id_read(tmp_path: Path) -> None:
 
 def answered_client(tmp_path: Path, stub: StubImmich, answer: str) -> TestClient:
     client = live_client(tmp_path, stub)
-    assert client.post("/api/orientation/dismiss", json={"asset_ids": [A], "answer": answer}).status_code == 200
+    assert client.post("/api/orientation/dismiss", json=dismissal(A, answer)).status_code == 200
     return client
 
 
@@ -725,7 +736,7 @@ def test_a_refused_correction_keeps_the_old_answer(
 def test_a_correction_of_a_fixed_photo_or_of_its_pair_is_refused_with_409(tmp_path: Path) -> None:
     client = live_client(tmp_path, make_stub())
     client.post("/api/orientation/scan", json={"source": "duplicates"})
-    client.post("/api/orientation/dismiss", json={"asset_ids": [B]})
+    client.post("/api/orientation/dismiss", json=dismissal(B))
     finished(client, client.post("/api/orientation/apply", json=accept(client, A)).json())
     newest = decisions(client)["newest"]
     listed = {row["asset_id"]: row["status"] for row in client.get("/api/orientation/suspects").json()["suspects"]}

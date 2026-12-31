@@ -12,7 +12,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -266,7 +266,7 @@ def group_majority(data: GroupingInput, links: Links, checkpoint: Callable[[], N
         if placed.size:
             ids, linked = np.unique(placed, return_counts=True)
             best = -1
-            for group, hits in zip(cast(list[int], ids.tolist()), cast(list[int], linked.tolist()), strict=True):
+            for group, hits in zip(ids.tolist(), linked.tolist(), strict=True):
                 if hits * 2 > len(groups[group]) and hits > best:
                     joined, best = group, hits
         if joined < 0:
