@@ -4714,17 +4714,6 @@
                         "title": "Kept",
                         "type": "integer"
                     },
-                    "note": {
-                        "anyOf": [
-                            {
-                                "type": "string"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Note"
-                    },
                     "phase": {
                         "anyOf": [
                             {
@@ -4815,7 +4804,6 @@
                     "kept",
                     "unscored",
                     "error",
-                    "note",
                     "started_at",
                     "ended_at",
                     "started_by",
@@ -6337,7 +6325,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "22"
+        "version": "23"
     },
     "openapi": "3.1.0",
     "paths": {

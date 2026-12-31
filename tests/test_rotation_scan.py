@@ -389,7 +389,6 @@ def test_an_immich_that_answers_nothing_ends_the_scan(library: Library) -> None:
     document = library.run()
     assert document["state"] == "failed"
     assert document["error"] == "Immich failed: refused"
-    assert document["note"] is None
     assert_timed(document)
     assert library.mark() == position(library.order[0])
 

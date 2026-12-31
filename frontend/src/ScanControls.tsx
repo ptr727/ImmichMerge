@@ -97,7 +97,6 @@ interface ScanDocument {
   done: number;
   total: number;
   error: string | null;
-  note?: string | null;
   ended_at: string | null;
 }
 
@@ -168,7 +167,7 @@ export default function ScanControls<T extends ScanDocument>({
       detail: [starting ? "starting" : stopping ? "stopping" : doc === null ? "" : phase(doc), ...figures].filter((part) => part !== "").join(", "),
       progress: running && doc !== null && doc.total > 0 ? { done: doc.done, total: doc.total } : null,
       failures: [shown?.error ?? null, actionError, pollError].flatMap((failure) => (failure === null ? [] : [`${label}: ${failure}`])),
-      notes: [shown?.note ?? null, note].flatMap((text) => (text === null ? [] : [`${label}: ${text}`])),
+      notes: note === null ? [] : [`${label}: ${note}`],
     },
     scan.refresh,
   );
@@ -217,11 +216,6 @@ export default function ScanControls<T extends ScanDocument>({
         </span>
       )}
       {children}
-      {shown?.note != null && (
-        <span className="text-sm" data-testid={`${id}-note`}>
-          {shown.note}
-        </span>
-      )}
       {shown !== null && shown.error !== null && (
         <p role="alert" className="text-sm text-bad-fg" data-testid={`${id}-error`}>
           {shown.error}

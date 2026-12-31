@@ -365,11 +365,10 @@ describe("the scan row's words", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
-  it("shows a finished scan's note with no alert, and a failed one with an alert", async () => {
-    const note = "Nothing to score.";
-    serve({ ...IDLE, run: "one", state: "finished", note });
+  it("shows a finished scan with no alert, and a failed one with an alert", async () => {
+    serve({ ...IDLE, run: "one", state: "finished" });
     render(<RotationScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("rotation-note").textContent).toBe(note));
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("finished"));
     expect(screen.queryByRole("alert")).toBeNull();
     cleanup();
     serve({ ...ROTATION_IDLE, run: "two", state: "failed", error: "Immich failed: refused" });

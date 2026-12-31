@@ -104,13 +104,6 @@ class ProposalProgress(Progress):
     updated: int = 0
     kept: int = 0
     unscored: int = 0
-    note: str | None = None
-
-    def end(self, outcome: str, message: str | None) -> None:
-        """A run that ended as planned says why in `note`, so `error` holds only a failure."""
-        failed = outcome == FAILED
-        super().end(outcome, message if failed else None)
-        self.note = None if failed else message
 
 
 class BackgroundScan[P: Plan, S: Progress]:

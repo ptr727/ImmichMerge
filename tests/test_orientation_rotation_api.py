@@ -79,7 +79,6 @@ def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
         "kept": 0,
         "unscored": 0,
         "error": None,
-        "note": None,
         "started_at": None,
         "ended_at": None,
         "started_by": None,
