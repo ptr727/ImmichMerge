@@ -298,6 +298,11 @@ def test_a_photo_with_malformed_exif_is_skipped(exif: bytes) -> None:
         bench.check_orientation(buffer.getvalue())
 
 
+def test_bytes_that_are_no_picture_are_skipped_by_the_orientation_check() -> None:
+    with pytest.raises(bench.AssetSkippedError):
+        bench.check_orientation(b"not an image")
+
+
 def test_answering_skips_a_photo_that_fails_alone_and_resumes(tmp_path: Path) -> None:
     images = {"a1": scene(), "a2": b"not an image", "a3": scene(exif=6), "a4": scene(exif=1)}
     photos = [photo(image_id) for image_id in images]
@@ -386,13 +391,14 @@ def test_the_report_scores_each_method() -> None:
 
 
 def test_the_classifier_measures_are_shares_of_each_group() -> None:
-    answers = sure(0, 0, 1, 2)
+    answers = sure(0, 0, 1, 2, 2)
     answers[1, 0] = [0.1, 0.7, 0.1, 0.1]
     answers[3, 0] = [0.5, 0.1, 0.3, 0.1]
-    needed = [photo("t1", 90), photo("t2", 270)]
+    answers[4, 0] = [0.3, 0.4, 0.2, 0.1]
+    needed = [photo("t1", 90), photo("t2", 270), photo("t3", 180)]
     sample = bench.Sample.of([photo("u1"), photo("u2"), *needed])
     row = bench.classifier_row("run", answers, sample, 0.25)
-    assert row.strip("| ").split(" | ")[1:] == ["87.5%", "100.0%", "100.0%", "50.0%", "50.0%", "50.0%"]
+    assert row.strip("| ").split(" | ")[1:] == ["87.5%", "100.0%", "100.0%", "50.0%", "33.3%", "66.7%"]
 
 
 def test_the_matched_row_allows_no_more_upright_photos_than_asked() -> None:
