@@ -104,24 +104,20 @@ See [Release History][history] for more detail and older versions.
 
 ## Getting Started
 
-ImmichMerge finds the people and loose faces that look like a person you choose, and merges the ones you select.
-It starts in dry run, so merges, face moves, photo turns, and detection requests are only simulated until you [turn dry run off][turn-off-dry-run].
-Two controls change Immich even in dry run.
-**Grant missing permissions** on the Status page changes your API key.
-The Settings page changes Immich's settings and your People preferences, once you allow that there.
+ImmichMerge finds people and loose faces that look like a chosen person, and merges those you select.
+It starts in dry run: merges, face moves, photo turns, and detection requests are simulated until you [turn dry run off][turn-off-dry-run].
+Two things change Immich even in dry run.
+**Grant missing permissions** changes your API key, and the Settings page can change Immich's settings and your People preferences.
 
-Immich cannot undo a merge, but the tool can undo its own live merges.
-It recreates each deleted person and moves its faces back.
-The recreated person has a new id, so a link or a share that points at the old one does not follow.
-A face you moved or deleted since the merge stays where it is.
+Immich cannot undo a merge, but the tool can undo its own live merges: it recreates each deleted person and moves its faces back.
+That person gets a new id, so old links and shares do not follow, and faces you since moved or deleted are not put back.
 
-**Install and start**, with each step in full under [Setup][setup]:
+**Install and start**, once you meet the [requirements][requirements], with each step in full under [Setup][setup]:
 
-1. Check the [requirements][requirements].
-2. [Create the read-only database role][create-database-role].
-3. [Create the API key][create-api-key].
-4. [Prepare the files][prepare-files].
-5. [Start it][start-it].
+1. [Create the read-only database role][create-database-role].
+2. [Create the API key][create-api-key].
+3. [Prepare the files][prepare-files].
+4. [Start it][start-it].
 
 The example publishes the port on loopback only, with [sign-in][sign-in] off.
 
@@ -129,21 +125,25 @@ The example publishes the port on loopback only, with [sign-in][sign-in] off.
 Under **Check setup**, fix each item marked **Fail**.
 The **Status** page lists every item, with a fix where one is known.
 
-**First merge**, rehearsed in dry run:
+**First merge**, in dry run:
 
 1. Open the **Workbench** and press a person's card.
 2. Check the candidates, and press each one that is the same person to select it.
-3. Press the **Merge** button, or M, and then **Simulate merge**.
-4. Read the **Merge report**.
-5. Fix sideways photos in the [Orientation tab][orientation-tab], since their face crops can group the wrong faces. Accept each turn, press **Apply N accepted**, and then **Simulate N turns**.
-6. Once the simulated turns and merges look right, [turn dry run off][turn-off-dry-run].
-7. Apply the turns again, have Immich [detect faces again][detecting-faces-again] on those photos, and then merge for real.
+3. Press the **Merge** button, or M, then **Simulate merge**, and read the **Merge report**.
+
+**Before you merge for real:**
+
+1. Open the [Orientation tab][orientation-tab], since faces from a sideways photo can be grouped with the wrong person. Under **Find photos**, press **Start rotation scan** unless it is running. A large library takes hours, and you can answer photos meanwhile.
+2. Accept a turn only where it makes the photo upright, and keep other photos as they are ([Turning Photos][turning-photos]). **Apply N accepted** can simulate first. With nothing to turn, go on.
+3. Once the simulated merges look right, [turn dry run off][turn-off-dry-run].
+4. Apply the accepted turns, then have Immich [detect faces again][detecting-faces-again] on those photos. Once Immich is done, press **Refresh** in the **Fixed photos** view. With no accepted turn, skip this step.
+5. Merge again, which now changes Immich.
 
 **The other pages:**
 
-- **Groups** finds unnamed people who resemble each other. It merges them, and can name or hide the one it keeps.
-- **Orientation** finds sideways and upside-down photos. It changes their rotate edits and can have Immich detect their faces again. [Turning Photos][turning-photos] says what each answer means.
-- **Duplicates** records whether two photos are copies, and changes nothing in Immich. [How to Answer][how-to-answer] gives the rules.
+- **Groups** finds unnamed people who look alike, merges them, and can name or hide the result.
+- **Orientation** turns sideways or upside-down photos, and can detect their faces again.
+- **Duplicates** records which photos are copies and changes nothing in Immich ([How to Answer][how-to-answer]).
 
 ## Setup
 
