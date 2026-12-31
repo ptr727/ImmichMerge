@@ -276,7 +276,6 @@ class Library:
     min_faces: int
     url: str
     database_url: str
-    ml_url: str
     api_key: str
     admin_password: str = ""
     assets: dict[str, str] = field(default_factory=lambda: {})
@@ -610,7 +609,6 @@ def suite_environment(library: Library, state_path: Path) -> dict[str, str]:
         "IMMICHMERGE_TEST_IMMICH_URL": library.url,
         "IMMICHMERGE_TEST_API_KEY": library.api_key,
         "IMMICHMERGE_TEST_DATABASE_URL": library.database_url,
-        "IMMICHMERGE_TEST_ML_URL": library.ml_url,
         "IMMICHMERGE_TEST_IMMICH_VERSION": library.version.reported,
         "IMMICHMERGE_TEST_MIN_FACES": str(library.min_faces),
         "IMMICHMERGE_TEST_CORPUS_STATE": str(state_path),
@@ -706,7 +704,7 @@ def one_run(
         if reported != spec.reported:
             raise HarnessError(f"the server reports {reported}, not {spec.reported}")
         library = Library(
-            spec, min_faces, immich_url, database_url, ml_url, create_key(immich, "tier2-tool", TOOL_KEY_PERMISSIONS)
+            spec, min_faces, immich_url, database_url, create_key(immich, "tier2-tool", TOOL_KEY_PERMISSIONS)
         )
         library.admin_password = admin_password
         library.owner_id = str(immich.get("/api/users/me")["id"])

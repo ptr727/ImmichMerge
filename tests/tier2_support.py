@@ -35,7 +35,6 @@ class Tier2:
     url: str
     api_key: str
     database_url: str
-    ml_url: str
     version: str
     min_faces: int
     state: dict[str, Any]

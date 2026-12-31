@@ -346,7 +346,7 @@ class FakeFaces(FakeStack):
 
 def split_library() -> tier2.Library:
     """Two identities, where `b` has the named person holding the most portrait faces."""
-    library = tier2.Library(tier2.VersionSpec("", "", "", "", ""), 3, "", "", "", "")
+    library = tier2.Library(tier2.VersionSpec("", "", "", "", ""), 3, "", "", "")
     library.assets = {"a1": "asset-a1", "b1": "asset-b1", "b2": "asset-b2", "group": "asset-group"}
     library.portraits = {"a1": "a", "b1": "b", "b2": "b"}
     library.identities = {"a": {"person_id": "person-a", "faces": 1}, "b": {"person_id": "person-b", "faces": 5}}
@@ -425,7 +425,7 @@ def test_a_proof_step_that_passed_has_written_its_result(
         return code
 
     monkeypatch.setattr(tier2, "run_pytest", pytest_run)
-    library = tier2.Library(tier2.load_versions()["4.0.1"], 1, "", "", "", "")
+    library = tier2.Library(tier2.load_versions()["4.0.1"], 1, "", "", "")
     step = ("tests/step.py", "STEP_VARIABLE", "result", library, tmp_path, tmp_path / "state.json", 1.0)
     if code == 0 and not written:
         with pytest.raises(tier2.HarnessError, match="did not run"):

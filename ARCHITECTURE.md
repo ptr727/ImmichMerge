@@ -4793,7 +4793,7 @@ The items are built from the `/api/status` reads plus the admin config.
 | `job.create` | Orientation | None |
 | `userPreference.read`, `userPreference.update` (People preferences) | None | None |
 | Database reachable and the schema check passing | Analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
-| `smart_search` readable | Orientation, duplicates | Duplicates |
+| `smart_search` readable | Duplicates | Duplicates |
 | Machine learning, CLIP, and face recognition enabled | Orientation | None |
 
 The last row reads the admin config with the admin key, and is unknown without it.

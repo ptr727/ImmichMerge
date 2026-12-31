@@ -607,7 +607,7 @@ MIGRATIONS: list[str] = [
             SELECT f.owner_id, json_extract(f.detail_json, '$.asset_id') FROM decisions f
             WHERE f.kind = 'turn' AND f.action = 'flag' AND NOT EXISTS (
                 SELECT 1 FROM decisions d
-                WHERE d.owner_id = f.owner_id AND d.id > f.id AND d.kind = 'turn' AND d.action = 'dismiss'
+                WHERE +d.owner_id = f.owner_id AND d.id > f.id AND d.kind = 'turn' AND d.action = 'dismiss'
                     AND json_extract(d.detail_json, '$.asset_id') = json_extract(f.detail_json, '$.asset_id')));
     CREATE TEMP TABLE unanswered_clip AS
     SELECT owner_id, asset_id FROM orientation_suspects

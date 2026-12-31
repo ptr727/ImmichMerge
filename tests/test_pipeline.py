@@ -458,6 +458,7 @@ def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -
     }
     for check in found.values():
         assert set(check["required_by"]) <= set(check["needed_by"]), check["key"]
+    assert found["smart_search"]["needed_by"] == ["duplicates"]
 
 
 @pytest.mark.parametrize(
