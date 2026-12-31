@@ -186,7 +186,9 @@ describe("the rotation row's requests and reads", () => {
     await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/rotation"]));
     expect(screen.queryByRole("button", { name: "Stop rotation scan" })).toBeNull();
     server.set(document({ state: "running", phase: "library", done: 40, total: 100, added: 3, updated: 1, kept: 2, unscored: 4 }));
+    server.holdPost();
     fireEvent.click(button("Start rotation scan"));
+    await act(async () => server.landPost());
     await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toContain("running, the library"));
     expect(screen.getByTestId("rotation-counts").textContent).toBe("3 added, 1 updated, 2 kept, 4 unscored");
     expect(server.calls).toContain("POST /api/orientation/rotation");
