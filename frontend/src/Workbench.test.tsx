@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearJsonCache } from "./hooks";
 import { workbenchHash } from "./people";
-import { IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver, PROXY_REPLIES, proxied } from "./testStubs";
 import type { ActiveRun, Candidate, CandidatesResponse, FaceMoveRun, MergeRun, OrientationRun, Person, Status, StoreStatus } from "./types";
 import Workbench, { useRoute } from "./Workbench";
 
@@ -153,7 +153,7 @@ const ORIENTATION_NOTE = "An Orientation tab apply run is active, so no merge ca
 
 // Each answer is a fresh copy, as a parsed response is, so a repeated search yields a new result object.
 const answer = (code: number, body: unknown) =>
-  Promise.resolve({ ok: code >= 200 && code < 300, status: code, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: code >= 200 && code < 300, status: code, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
 
 interface Server {
   people: Record<string, Person>;
@@ -828,6 +828,66 @@ describe("Stored dismissals", () => {
     expect((await screen.findByTestId("dismiss-note")).textContent).toContain("The dismissal could not be saved: state.db is read-only");
     counted("2 candidates");
     expect(chipLabel()).toBe("0 dismissed");
+  });
+
+  const lost = async (before: string[], stored: string[] | null, reply: () => Response) => {
+    const server: Server = { people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], before) } };
+    await open(server);
+    if (stored === null) delete server.candidates["anchor-a"];
+    else server.candidates["anchor-a"] = result("anchor-a", ["c0", "c1"], stored);
+    proxied((url) => url.startsWith("/api/dismissals") || (stored === null && url.startsWith("/api/candidates")), reply);
+  };
+  const dismissNote = async () => (await screen.findByTestId("dismiss-note")).textContent;
+
+  it.each(PROXY_REPLIES)("shows what is stored after %s answers a dismissal", async (_name, reply, reason) => {
+    await lost([], ["c0"], reply);
+    press("ArrowRight");
+    press("x");
+    expect(await dismissNote()).toContain(`The dismissal is not known to be saved: ${reason}.`);
+    counted("1 candidate");
+    expect(chipLabel()).toBe("1 dismissed");
+  });
+
+  it("puts the card back after a lost answer only where the read finds no dismissal", async () => {
+    await lost([], [], PROXY_REPLIES[0][1]);
+    press("ArrowRight");
+    press("x");
+    expect(await dismissNote()).toContain("is not known to be saved");
+    counted("2 candidates");
+    expect(chipLabel()).toBe("0 dismissed");
+  });
+
+  it("leaves the card as the press left it where neither the answer nor the read arrives", async () => {
+    await lost([], null, PROXY_REPLIES[0][1]);
+    press("ArrowRight");
+    press("x");
+    expect(await dismissNote()).toContain("is not known to be saved");
+    counted("1 candidate");
+    expect(chipLabel()).toBe("1 dismissed");
+  });
+
+  it.each([
+    ["cleared", [] as string[], "0 dismissed"],
+    ["kept", ["c0"], "1 dismissed"],
+  ])("shows the dismissal the server %s after a lost clear", async (_name, stored, chip) => {
+    await lost(["c0"], stored, PROXY_REPLIES[1][1]);
+    showChip();
+    press("ArrowRight");
+    press("x");
+    expect(await dismissNote()).toContain("The dismissal is not known to be cleared");
+    expect(chipLabel()).toBe(chip);
+  });
+
+  it.each([
+    ["cleared", [] as string[], "0 dismissed"],
+    ["kept", ["c0"], "1 dismissed"],
+  ])("shows what the server %s after a lost clear of them all", async (_name, stored, chip) => {
+    await lost(["c0"], stored, PROXY_REPLIES[0][1]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    expect(await dismissNote()).toContain("The dismissals are not known to be cleared");
+    expect(chipLabel()).toBe(chip);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("clears a stored dismissal with X on a shown dismissed card", async () => {

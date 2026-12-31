@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOVER_DWELL_MS } from "./cardMechanics";
 import { clearJsonCache } from "./hooks";
 import { workbenchHash } from "./people";
-import { groupsStatus, groupsStore, sizedObserver } from "./testStubs";
+import { FROM_APP, PROXY_REPLIES, groupsStatus, groupsStore, proxied, sizedObserver } from "./testStubs";
 import type { ActiveRun, Candidate, FaceMoveRun, FaceMoveUndoRun, MergeRun, OutlierFace, Person } from "./types";
 import Workbench from "./Workbench";
 
@@ -158,7 +158,7 @@ interface Posted {
 }
 
 const answer = (code: number, body: unknown) =>
-  Promise.resolve({ ok: code >= 200 && code < 300, status: code, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: code >= 200 && code < 300, status: code, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
 
 function serve(server: Server): { posted: Posted[]; reads: string[] } {
   const posted: Posted[] = [];
@@ -1803,5 +1803,95 @@ describe("a move to no person", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Stop after this group" }).getAttribute("title")).toBe(
       "Stop after the group of faces in progress. The run still tries to return the faces already sent to unassigned.",
     ));
+  });
+});
+
+describe("a confirmation whose answer is lost", () => {
+  it.each(PROXY_REPLIES)("does not say after %s that a refresh following a move did not happen", async (_name, reply, reason) => {
+    await open({ faces: FACES() });
+    proxied((url) => url === "/api/refresh", reply);
+    await move("f1");
+    await waitFor(() => expect(document.body.textContent).toContain(`Not known whether the refresh started: ${reason}.`));
+    expect(document.body.textContent).not.toContain("were not refreshed");
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that the answer is not known to be saved", async (_name, reply, reason) => {
+    await open({ faces: FACES() });
+    proxied((url) => url === "/api/confirmations", reply);
+    await act(async () => void press("c"));
+    await waitFor(() => expect(document.body.textContent).toContain(`The answer is not known to be saved: ${reason}.`));
+    expect(document.body.textContent).not.toContain("could not be stored");
+  });
+});
+
+describe("a start whose answer is lost", () => {
+  const startMove = async (current: ActiveRun | undefined, reply: () => Response) => {
+    const server: Server = { faces: FACES() };
+    await open(server);
+    fireEvent.click(card("f1"));
+    press("m");
+    choose();
+    server.current = current;
+    proxied((url) => url === "/api/face-moves", reply);
+    await sendMove();
+  };
+  const startUndo = async (current: ActiveRun | undefined, reply: () => Response) => {
+    const server: Server = { faces: FACES() };
+    await open(server);
+    await move("f1");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    server.current = current;
+    proxied((url) => url === "/api/face-moves/7/undo", reply);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+  };
+
+  it.each(PROXY_REPLIES)("follows the move asked for after %s", async (_name, reply) => {
+    await startMove(running(), reply);
+    await waitFor(() => expect(dialog().textContent).toContain("Moving faces"));
+    expect(screen.queryByTestId("move-refusal")).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that it is not known whether the move started", async (_name, reply, reason) => {
+    await startMove(undefined, reply);
+    await waitFor(() => expect(screen.getByTestId("move-refusal").textContent).toContain(`Not known whether the move started: ${reason}. Check the recent runs before you try again.`));
+  });
+
+  it("does not take a move to another person for the one asked for", async () => {
+    await startMove({ ...running(), target_id: "somebody else" } as FaceMoveRun, PROXY_REPLIES[0][1]);
+    await waitFor(() => expect(screen.getByTestId("move-refusal").textContent).toContain("Not known whether the move started"));
+    expect(screen.getByTestId("move-refusal").textContent).toContain("is active, so no faces can move until it ends.");
+  });
+
+  it.each(PROXY_REPLIES)("follows the undo asked for after %s", async (_name, reply) => {
+    await startUndo({ ...undoRun, state: "running", outcome: null }, reply);
+    await waitFor(() => expect(screen.queryByTestId("move-undo-summary")).toBeNull());
+    expect(screen.queryByTestId("move-undo-refusal")).toBeNull();
+    expect(dialog().textContent).toContain("Undoing");
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that it is not known whether the undo started", async (_name, reply, reason) => {
+    await startUndo(undefined, reply);
+    await waitFor(() => expect(screen.getByTestId("move-undo-refusal").textContent).toContain(`Not known whether the undo started: ${reason}. Check the recent runs before you try again.`));
+  });
+
+  it("does not take the undo of another move for the one asked for", async () => {
+    await startUndo({ ...undoRun, state: "running", outcome: null, move_id: 6 }, PROXY_REPLIES[0][1]);
+    await waitFor(() => expect(screen.getByTestId("move-undo-refusal").textContent).toContain("Not known whether the undo started"));
+  });
+
+  it("does not say a move left before its lost answer did not start", async () => {
+    const start = deferred();
+    const server: Server = { faces: FACES(), others: OTHERS() };
+    await open(server);
+    fireEvent.click(card("f1"));
+    press("m");
+    choose();
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => (url === "/api/face-moves" ? start.promise.then(PROXY_REPLIES[0][1]) : app(url, init))));
+    await sendMove();
+    await navigate(workbenchHash("a", "unknown"));
+    await act(async () => start.release());
+    await waitFor(() => expect(screen.getByTestId("move-not-started").textContent).toContain("Not known whether the move started"));
+    expect(screen.getByTestId("move-not-started").textContent).not.toContain("did not start");
   });
 });

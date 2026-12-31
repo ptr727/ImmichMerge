@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, messageOf, postJson, putJson } from "./api";
+import { ApiError, failureText, messageOf, postJson, putJson } from "./api";
 import { type Draft, initialDraft, isChanged, parseDraft, TOOL_FIELDS, toolValue } from "./settingsDrafts";
 import type { BatchApplied, BatchPreview, BatchResult, FaceSetting, Settings } from "./types";
 
@@ -132,7 +132,7 @@ export function useSettingsBatch(
           written.push(...applied.results);
         } catch (e) {
           setReview(null);
-          setError(e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was written. Review the changes again.` : messageOf(e));
+          setError(failureText(e, "to be saved", e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was written. Review the changes again.` : messageOf(e)));
           // A lost answer may still have written, so the page reads Immich again before the next Apply.
           onWritten();
           return;
@@ -147,7 +147,7 @@ export function useSettingsBatch(
           await putJson<Settings>("/api/settings", body);
           toolApplied = true;
         } catch (e) {
-          toolError = messageOf(e);
+          toolError = failureText(e, "to be saved", `This tool's settings were not saved: ${messageOf(e)}`, "This tool's settings are not known");
         }
       }
       // A change that verified is done.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { faceUrl, flagSideways, immichLink, messageOf } from "./api";
+import { faceUrl, failureText, flagSideways, immichLink } from "./api";
 import { CloseToOtherIcon, WarnIcon } from "./icons";
 import { useJson, useSize } from "./hooks";
 import FaceOverlay from "./FaceOverlay";
@@ -59,7 +59,7 @@ export function useFlagSideways(assetId: string): { state: FlagState; flag: () =
     setHeld({ assetId, state: { kind: "busy" } });
     flagSideways(assetId).then(
       (answer) => setHeld((now) => (now.assetId === assetId ? { assetId, state: { kind: "done", added: answer.added } } : now)),
-      (error: unknown) => setHeld((now) => (now.assetId === assetId ? { assetId, state: { kind: "failed", reason: messageOf(error) } } : now)),
+      (error: unknown) => setHeld((now) => (now.assetId === assetId ? { assetId, state: { kind: "failed", reason: failureText(error, "to be saved") } } : now)),
     );
   };
   return { state, flag };

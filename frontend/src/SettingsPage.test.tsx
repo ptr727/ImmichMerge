@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { FROM_APP, PROXY_REPLIES, proxied } from "./testStubs";
 import type { ChangeRecord, FaceSetting, FaceSettingsDocument, Status } from "./types";
 
 const base: FaceSetting = {
@@ -99,7 +100,7 @@ function stub(doc: FaceSettingsDocument, handlers: Record<string, Handler> = {},
     else if (key === "GET /api/status") result = { body: status };
     else result = { status: 404, body: { detail: `unexpected ${key}` } };
     const code = result.status ?? 200;
-    return Promise.resolve({ ok: code < 400, status: code, json: () => Promise.resolve(result.body), text: () => Promise.resolve(JSON.stringify(result.body)) });
+    return Promise.resolve({ headers: FROM_APP, ok: code < 400, status: code, json: () => Promise.resolve(result.body), text: () => Promise.resolve(JSON.stringify(result.body)) });
   });
   vi.stubGlobal("fetch", fetchMock);
   return calls;
@@ -335,6 +336,30 @@ describe("Settings page", () => {
     expect(alert.textContent).toContain("Immich settings changes are unavailable.");
     expect(calls.find((c) => c.key === "PUT /api/settings")?.body).toEqual({ allow_immich_config_writes: true });
     expect(screen.queryByRole("region", { name: "Pending changes" })).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that the write switch is not known to be saved, and reads the settings again", async (_name, reply, reason) => {
+    const calls = stub(document_());
+    const sent = proxied((_url, init) => init?.method === "PUT", reply);
+    openSettings();
+    const toggle = await screen.findByLabelText("Allow this tool to change Immich settings");
+    const reads = () => calls.filter((c) => c.key === "GET /api/face-settings").length;
+    const before = reads();
+    fireEvent.click(toggle);
+    expect((await screen.findByRole("alert")).textContent).toContain(`Not known to be saved: ${reason}.`);
+    expect(sent).toHaveBeenCalled();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that this tool's edits are not known to be saved", async (_name, reply, reason) => {
+    stub(document_());
+    proxied((_url, init) => init?.method === "PUT", reply);
+    openSettings();
+    await screen.findByRole("heading", { name: "Merge chunk size" });
+    edit("Merge chunk size", "100");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(await screen.findByText(`This tool's settings are not known to be saved: ${reason}.`, { exact: false })).toBeTruthy();
+    expect(screen.queryByText(/were not saved/)).toBeNull();
   });
 
   it("lists each distinct reason that still blocks edits once", async () => {

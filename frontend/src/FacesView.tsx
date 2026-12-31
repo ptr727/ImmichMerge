@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getJson, messageOf, postJson } from "./api";
+import { failureText, getJson, messageOf, postJson } from "./api";
 import Busy from "./Busy";
 import { DENSITIES, type Density } from "./CandidateGrid";
 import { Chip, chip } from "./controls";
@@ -231,7 +231,7 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
           setOverrides((previous) => new Map([...previous].filter(([id]) => !rest.includes(id))));
           const again = rest.filter((id) => wasSelected.includes(id));
           session.select(personId, again);
-          refuse(personId, `${value ? "The answer could not be stored" : "The answer could not be taken back"}: ${messageOf(failure)}`);
+          refuse(personId, failureText(failure, "to be saved", `${value ? "The answer could not be stored" : "The answer could not be taken back"}: ${messageOf(failure)}`, "The answer is not known"));
           break;
         }
       }

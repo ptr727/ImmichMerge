@@ -1,7 +1,7 @@
 // The Orientation tab's review: the picks, which only this browser holds, and the accepted turns, which the server stores
 // (ARCHITECTURE.md section 14, Review).
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { acceptTurn, messageOf, readTurns, removeTurns } from "./api";
+import { acceptTurn, failureText, messageOf, readTurns, removeTurns } from "./api";
 import { withoutKeys } from "./logic";
 import { EMPTY_REVIEW, drop, isAccepted, reconcile, type AcceptedEntry, type Review, type ReviewEntry } from "./SuspectCard";
 import type { StoredTurn, Suspect, Turn } from "./types";
@@ -187,7 +187,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
           }
           commit(next);
           for (const id of last) unsaved.current.set(id, entry?.turn ?? null);
-          setFailed((previous) => new Map([...previous, ...last.map((id): [string, string] => [id, messageOf(error)])]));
+          setFailed((previous) => new Map([...previous, ...last.map((id): [string, string] => [id, failureText(error, "to be saved")])]));
           landed();
           onSaved(last, false);
           // The write may have been stored before its answer was lost, which only a read can tell.

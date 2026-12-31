@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
 import { LayoutSwitch, useStoredLayout, type Layout } from "./answerParts";
-import { getJson, isAbort, messageOf, postJson, readTurns, suspectsUrl } from "./api";
+import { failureText, getJson, isAbort, isLostAnswer, messageOf, postJson, readTurns, suspectsUrl } from "./api";
 import ApplyBar from "./ApplyBar";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
@@ -414,9 +414,12 @@ export function OrientationSources({ onChanged }: SourcesProps) {
       onChanged();
       return result;
     } catch (error) {
-      const text = isAbort(error) ? `Stopped waiting. ${label} may still finish on the server, and Refresh then shows what it added.` : `${label} failed: ${messageOf(error)}`;
+      const text = isAbort(error)
+        ? `Stopped waiting. ${label} may still finish on the server, and Refresh then shows what it added.`
+        : failureText(error, `whether ${label.toLowerCase()} started`, `${label} failed: ${messageOf(error)}`);
       if (inDialog && !isAbort(error)) setDialogError(text);
       else setNote({ source, text, failed: !isAbort(error) });
+      if (isLostAnswer(error)) onChanged();
       return null;
     } finally {
       setRunning(null);
@@ -1077,9 +1080,10 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           },
           (error: unknown) => {
             if (own !== undefined) return own.failed(error);
-            const text = `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`;
+            const text = failureText(error, "to be saved", `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`);
             sayFailed(id, text, from, asked);
             onWalk((previous) => failAnswer(previous, id, { text, from, save: false }), sentUnder);
+            if (isLostAnswer(error)) refresh();
           },
         )
         .finally(() => {

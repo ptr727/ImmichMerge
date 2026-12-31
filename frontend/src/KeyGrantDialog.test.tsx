@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import KeyGrant, { missingGroups } from "./KeyGrantDialog";
 import SignInGate from "./SignInGate";
+import { FROM_APP, PROXY_REPLIES, proxied } from "./testStubs";
 import type { PipelineCheck, Status } from "./types";
 
 const check = (key: string, state: PipelineCheck["state"], use: string, missing: string[]): PipelineCheck => ({
@@ -26,7 +27,7 @@ const status = (permissions: string[] | null) =>
   ({ key: { present: true, permissions, error: null }, immich: { external_url: "https://photos.example.invalid" } }) as unknown as Status;
 
 const answer = (code: number, body: unknown) =>
-  Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 const pipeline = { data: { checks, queues: null, queues_error: null, queues_url: null, steps: [] }, error: null, refetch: () => {} };
 
@@ -89,6 +90,19 @@ describe("KeyGrant", () => {
     expect(grantButton().disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that the grant is not known to be saved, and reads the status again", async (_name, reply, reason) => {
+    serve(() => answer(200, {}));
+    proxied((url) => url === "/api/key/permissions", reply);
+    const onGranted = vi.fn();
+    render(<KeyGrant pipeline={pipeline} status={status(["user.read"])} onGranted={onGranted} />);
+    await open();
+    type("Immich email", "owner@example.invalid");
+    type("Immich password", "constructed-password");
+    fireEvent.click(grantButton());
+    expect((await screen.findByRole("alert")).textContent).toContain(`Not known to be saved: ${reason}.`);
+    expect(onGranted).toHaveBeenCalledOnce();
   });
 
   it("shows a refusal, clears the password, and reads the status again", async () => {

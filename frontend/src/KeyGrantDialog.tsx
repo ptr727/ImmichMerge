@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { grantKeyPermissions, immichLink, messageOf } from "./api";
+import { failureText, grantKeyPermissions, immichLink } from "./api";
 import { field } from "./controls";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { PipelineCheck, Pipeline, Status } from "./types";
@@ -54,7 +54,7 @@ function GrantDialog({ groups, editUrl, onEnd, onClose }: DialogProps) {
     grantKeyPermissions(email.trim(), password, names)
       .then(
         () => setGranted(names),
-        (failure: unknown) => setError(messageOf(failure)),
+        (failure: unknown) => setError(failureText(failure, "to be saved")),
       )
       .finally(() => {
         setBusy(false);
