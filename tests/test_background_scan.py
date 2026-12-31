@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+from support import HandoverGuard
 
 from immich_merge.background_scan import RUNNING, BackgroundScan, Progress, ScanHandle
 from immich_merge.orientation import SuspectError
@@ -234,6 +235,24 @@ def test_an_ended_scans_handle_keeps_its_own_answer_while_the_next_one_runs() ->
     finally:
         release.set()
         scan.join(30)
+
+
+def test_a_start_answers_for_its_own_scan_where_another_starts_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    scan = Scan()
+    prepared = threading.Event()
+    scan.prepare = prepared.set
+    later: list[ScanHandle] = []
+
+    def hand_over() -> None:
+        scan.join(30)
+        later.append(scan.begin())
+
+    monkeypatch.setattr(scan, "_guard", HandoverGuard(hand_over, prepared.is_set))
+    document = scan.start()
+    scan.join(30)
+    assert document["state"] == RUNNING
+    assert [handle.begun["run"] for handle in later] == [scan.document()["run"]]
+    assert document["run"] not in (None, scan.document()["run"])
 
 
 def test_a_stop_reaches_only_the_scan_it_was_sent_to() -> None:

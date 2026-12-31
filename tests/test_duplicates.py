@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, FakeImages, assert_timed, asset_id, make_env, png, user_state, wait_for
+from support import KEY, FakeImages, HandoverGuard, assert_timed, asset_id, make_env, png, user_state, wait_for
 from test_duplicate_engines import graded, textured_scene
 
 from immich_merge import duplicates, state
@@ -424,6 +424,33 @@ def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
     assert (document["queued"], document["waiting"]) == (1, 1)
     with pytest.raises(SuspectError):
         library.search.stop()
+
+
+@pytest.mark.parametrize("request_name", ["find", "stop"])
+def test_a_request_answers_for_its_own_search_where_another_starts_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request_name: Literal["find", "stop"]
+) -> None:
+    engine = FakeEngine()
+    engine.release.clear()
+    library = Library(tmp_path, twins([0.9, 0.95]), engines=[engine])
+    run = None
+    if request_name == "stop":
+        run = library.search.find()["run"]
+        assert engine.reached.wait(10)
+    later: list[str] = []
+
+    def hand_over() -> None:
+        engine.release.set()
+        library.search.join(10)
+        later.append(library.search.find()["run"])
+
+    monkeypatch.setattr(library.search, "_guard", HandoverGuard(hand_over))
+    document = library.search.find() if run is None else library.search.stop(run)
+    library.search.join(10)
+    assert document["state"] == "running"
+    assert run in (None, document["run"])
+    assert later == [library.search.document()["run"]]
+    assert document["run"] not in later
 
 
 def test_a_shutdown_stops_a_search_and_refuses_the_next(tmp_path: Path) -> None:
