@@ -1799,6 +1799,15 @@ Immich failures on the `/img` routes answer 502 with the failure text.
 A failed read of Immich's database answers 502 with its reason on every route that does not handle the failure itself.
 Every response of the app carries `ImmichMerge-Answer: app`, those of errors and of sign-in included.
 So the page can tell the app's own reply from that of a proxy in front of it, whatever its status or body.
+The page takes a reply without the header as a proxy's, for a read and a write alike.
+A write refused by the app started and stored nothing.
+A write's answer is lost where a proxy replies, no answer comes, or the body cannot be read.
+Its outcome is then not known.
+The page says that it is not known, and reads the current run or the stored state again where it has a read.
+A start whose answer was lost follows the current run where that is the run asked for.
+The run's kind and its person, merge, move, or photos all have to match.
+Otherwise the page says that it is not known whether the run started, and names any other active run.
+It also says to check the recent runs before another try.
 
 | Route | Answer |
 | --- | --- |
@@ -2326,6 +2335,7 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   The stored pairs that match no candidate of the result are left out of the count.
   X stores the dismissal for the anchor, and X on a shown dismissed card clears it.
   The card changes at once, and a refused request puts it back and shows the error above the grid.
+  After a lost answer the card shows what a read of the dismissals finds stored, and stays as pressed where that read fails too.
   A dismissal that answers after another result is on screen changes nothing there.
   Hiding a card moves the focus to its neighbor.
   "Clear all" sits beside the chip and is enabled while the count is above 0.
@@ -2393,6 +2403,8 @@ The page is the workbench's second view of the open person, "This person's faces
   `C` on the focused face hands the focus to its neighbor.
 - **"This is them"** (`C`) acts on the selected faces in view, else on the focused face.
   The faces change at once, and a refused request puts them back, selected again, with the error above the grid.
+  A lost answer does the same, and says that the answer is not known to be saved.
+  The faces then show what the next read finds.
   The answers are sent one after another, so taking one back never overtakes it.
   An answer on its way is kept across a switch of view or of person.
   What is pending and what was refused are held for each person, and the refusals of one add up until dismissed.
