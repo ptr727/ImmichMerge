@@ -685,7 +685,7 @@ A queued photo nobody answered can have an opinion and no row in `photos`.
 `rotation_mark` is null before the rotation scan has judged a photo of the rest or run to its end.
 Both counts take in photos nobody answered, such as waiting ones, ones trashed since, and ones judged while edited.
 So `above_threshold` is not the number to divide right finds by.
-`scripts/rotation_score.py` scores the opinions against the answers (Scoring the Rotation Model).
+`scripts/rotation_score.py` scores the rotation model's opinions against the answers (Scoring the Rotation Model).
 
 The lists but `decisions` are the current state, and `decisions` is the record.
 The stored answers are read before the record.
@@ -744,8 +744,10 @@ It answers 503 until the face store is ready, and 502 where a read of Immich's d
 
 ### Scoring the Rotation Model
 
-`scripts/rotation_score.py` reads one export and prints how the rotation model and the CLIP detector did against the answers in it.
-It needs no running tool, and it prints totals only, so its output can be published.
+`scripts/rotation_score.py` reads one export and prints how the rotation model did against the answers in it.
+It needs no running tool, and it prints totals only, with no id, name, or path of a photo.
+The totals hold counts of one library, so they are for the person who runs it, and only their rates belong in a public place.
+A CLIP opinion in the file is ignored.
 These are its rules.
 
 - **Truth.** It is the clockwise turn that makes the unedited picture upright, 0 included.
@@ -763,13 +765,17 @@ These are its rules.
   A standing answer whose `edits` is null gives none either, since the edits were unknown when it was given.
   A photo without a truth is counted by its reason, never as upright.
   An accept that is none above, and a journal record, count as not answered one by one until a withdrawal.
-- **Opinions.** Only one against an empty edit list counts, the export's own before the one in the standing answer's record.
-  The model's is read from the export's `opinions` alone, which is what `rotation_mark` counts.
+- **Opinions.** The model's is read from the export's `opinions` alone, which is what `rotation_mark` counts.
+  Only one against an empty edit list counts.
 - **Sample.** It is the photos the rotation model judged under `rotation_mark.revision` at a position at or below the mark.
-- **Proposals.** The model proposes a turn other than 0 that is above its threshold, and CLIP proposes every turn other than 0.
-- **Comparison.** A missing CLIP opinion is unknown (section 14, The sample), so the two are compared only where both have one.
-- **CLIP's reach.** A find that no CLIP scan has confirmed yet, past the 500 candidates of one scan, is in no total.
-- **Cards to answer.** The suspect list's `compared` filter picks the pending cards whose answer the side by side block can take.
+  Those with a truth are scored, whether or not anything else judged them.
+- **Proposals.** The model proposes a turn other than 0 that is above its threshold.
+- **By turn and confidence.** A table counts the proposals with a truth, and those that were right, for each proposed turn.
+  `CUTOFFS` in the script names its confidence cutoffs, the first being the app's threshold, and a row takes its cutoff and above.
+- **What is missed.** An answer exists mostly where something was proposed.
+  So a sideways photo that nothing proposed is not counted as missed, and the script says so.
+- **Cards to answer.** The suspect list's `compared` filter picks pending cards that both the model and CLIP have an opinion of.
+  The script does not need it.
   The model's opinion is of the unedited picture, under the mark's revision, at or below its position.
   CLIP's opinion is of the unedited picture too.
   A card that shows any status but pending is left out, so the filter does not report what was answered.
@@ -777,11 +783,10 @@ These are its rules.
   A pending card whose photo has edits now is left out, since a new answer would have no truth.
   The filter reads only the current opinions and no answer.
   So it omits an accepted card whose only unedited CLIP opinion is the one in its answer's record.
-  It also omits a card accepted while unedited and edited by hand afterwards, which the script still counts.
+  It also omits a card accepted while unedited and edited by hand afterwards.
 
 The file holds no opinion for a photo with neither a `turn` record nor a queue row.
 So the photos above the threshold that no other reason explains are counted as having no answer.
-The CLIP proposals in the sample are counted by the same reasons.
 The model's count of photos above the threshold with no answer given one by one takes in waiting cards.
 It also takes in photos trashed since, judged while edited, or never queued.
 The file cannot tell these apart, so that count need not reach 0.
@@ -5338,7 +5343,7 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 <!-- Repo -->
 
 [domain-ready-made-models]: ./DOMAIN.md#ready-made-rotation-models
-[domain-replacement-test]: ./DOMAIN.md#a-test-before-replacing-local-training
+[domain-replacement-test]: ./DOMAIN.md#the-test-that-decided-to-replace-local-training
 [issue-294]: https://github.com/ptr727/ImmichMerge/issues/294
 [issue-295]: https://github.com/ptr727/ImmichMerge/issues/295
 [issue-296]: https://github.com/ptr727/ImmichMerge/issues/296

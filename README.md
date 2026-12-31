@@ -1143,26 +1143,16 @@ uv run python scripts/replay_score.py --url http://test-library.example:8080 --e
 
 ### Score the Rotation Model
 
-`scripts/rotation_score.py` shows how the rotation model and CLIP did against your answers.
-It helps you decide whether the model can replace CLIP.
+`scripts/rotation_score.py` shows how the rotation model did against your answers.
 Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
-2. Run the CLIP scan once when the rotation scan pauses or ends, and do it before you answer.
-3. Turn on **Both detectors judged it** under **Filters**, and answer every card it shows.
-   Adding `#/orientation?compared=true` to the tool's address turns it on too.
-   `compared=true` on `GET /api/orientation/suspects` lists the same cards.
-   Then start the rotation scan again for more, and repeat from step 2.
-   Its unanswered proposals count toward its limit of 300 waiting, compared or not.
-   When a new scan adds nothing, answer some cards under the **Rotation model** source.
+2. Answer the cards under the **Rotation model** source, one by one.
+   The scan pauses while 300 of its proposals wait, so answer some and start it again for more.
+3. Press the source filter's name to clear it, and answer the remaining pending cards that show a turn.
+   A photo that another source queued first keeps that source, even where the model proposes a turn for it too.
 4. [Export your answers][export-answers].
 5. Run the script on that file.
-
-A card is compared where the rotation model and CLIP both judged the unedited photo.
-The model must also have judged it at or below the point its scan has reached.
-Only a pending card is listed, and one whose photo has edits now is left out.
-A photo CLIP has not reached yet has no CLIP opinion, so it is not compared.
-One CLIP scan takes at most 500 candidates, so CLIP's later finds and false alarms can be missing from the totals.
 
 The command needs [uv][uv-link] and a checkout of this repository, at the release of the tool that wrote the file.
 Run it from that checkout, and give `--export` the path of your file.
@@ -1172,20 +1162,19 @@ uv run python scripts/rotation_score.py --export immichmerge-export.json
 ```
 
 It reads only that file, and it prints totals only, with no id, name, or path of a photo.
+The totals count the photos of your library, so put only their rates in a public place.
 A card that was accepted in bulk counts only once its turn is applied.
 
-- **The sample** counts the photos the model judged, those above its threshold, and CLIP's proposals among them.
-  It says how many of each detector's proposals have an answer to score, and why the others have none.
-- **Each detector** shows how many of its proposals were right, and the sideways photos it did not propose.
-- **Side by side** counts only photos where both detectors have an opinion.
-  Each detector's own share covers different photos, so compare the two by this block.
-- **CLIP's opinion is unknown** where it stored none, so those photos are never counted against it.
+- **The sample** counts the photos the model judged, and those above its threshold.
+  It says how many of its proposals have an answer to score, and why the others have none.
+- **The rotation model** shows how many of its proposals were right, and the answered sideways photos it did not propose.
+- **By proposed turn and confidence** shows the proposals and how many were right, for turns of 90, 180, and 270 degrees.
+  Its rows start at the app's threshold, and go on at higher confidence cutoffs.
 
-A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
+An answer exists mostly where something was proposed, so a sideways photo that nothing proposed is not counted as missed.
 The totals are not final while a card still waits for an answer, or for its accepted turn to be applied.
-A waiting card that is not compared does not change the **Side by side** block.
-Only the model's count of photos with no answer also holds photos that never got a card, so it need not reach 0.
-The grid shows each source's surest cards first, so shares read before every card is answered can look better than the final ones.
+The count of photos with no answer also holds photos that never got a card, so it need not reach 0.
+The grid shows the surest cards first, so shares read before every card is answered can look better than the final ones.
 [ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
 
 ## How This Project Is Built

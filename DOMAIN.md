@@ -18,7 +18,7 @@ The [architecture document][architecture] is the specification, and it holds the
   - [The Detector](#the-detector)
   - [A Classifier Trained on Public Photos](#a-classifier-trained-on-public-photos)
   - [Ready-Made Rotation Models](#ready-made-rotation-models)
-  - [A Test Before Replacing Local Training](#a-test-before-replacing-local-training)
+  - [The Test That Decided to Replace Local Training](#the-test-that-decided-to-replace-local-training)
   - [Limits of the Orientation Research](#limits-of-the-orientation-research)
 - [Finding Duplicate Photos](#finding-duplicate-photos)
   - [What Counts as a Copy](#what-counts-as-a-copy)
@@ -265,10 +265,11 @@ The RightWayUp and TinyLens Base scores are from 8-bit files, and the rest are f
 
 The bold row is the setup recommended below.
 
-- **None of these rows is the tool as it runs today.**
-  No classifier trained on public photos ships, and every scan trains on the user's own library.
-  For local training, only the figures under [The Detector][the-detector] exist, such as 98.5% for the right turn from all four turns.
+- **None of these rows was the tool as it ran then.**
+  No classifier trained on public photos ships, and the CLIP scan trains on the user's own library.
+  For local training, this comparison had only the figures under [The Detector][the-detector], such as 98.5% for the right turn from all four turns.
   Those cover one library, one CLIP model, and photos turned on purpose, so they are not comparable with this table.
+  [The later trial][replacement-test] measured local training on one library's own sideways photos.
 - **One look by a photo model finds many more turned photos than a classifier trained on public photos.**
   Most of the gap is the classifier's own answers, since four looks with no first stage still give only 56% to 67% the recorded turn.
   The first stage then loses another 11 to 12 points.
@@ -333,91 +334,25 @@ Shipping classifiers trained on public photos is dropped.
 **Decided on 2026-12-27:** the maintainer chose to build it as a second detector beside the CLIP one, on trial.
 The image holds the model file, as [ARCHITECTURE.md][architecture-rotation-model] describes.
 
-**This evidence alone does not replace local training.**
-The test below comes first. It is approved, and it has not run.
+**This evidence alone did not replace the local training.**
+The test below did.
 
-### A Test Before Replacing Local Training
+### The Test That Decided to Replace Local Training
 
 **Question:** does RightWayUp Fast match the classifier a scan trains on the user's own library?
 
-The maintainer approved this test on 2026-12-23, and it has not run.
-It is the first step of [issue 227][issue-227], it only reads, and it publishes totals only.
-The arm64 timing is below, with the speed limit.
-The limits below are a proposal, to settle on that issue before the test so that the result cannot move them.
+**Answer:** on sideways photos it did better, and the maintainer [decided on 2026-12-30][trial-decision] that the rotation model replaces the CLIP scan.
+This test was the first step of [issue 227][issue-227], and it is finished.
 
-**Methods.** Both answer the same photos, each as it would run.
+**Methods.** Both judged the same photos of one real library, each as it ran in the app.
 
-- The classifier trained on that library, with both stages.
+- The classifier trained on that library, with both stages, which is the CLIP scan.
 - RightWayUp Fast, with one look at the stored thumbnail, by OpenCV.
-  Its confidence threshold is settled before the test, with the limits.
+  It proposes a turn only where its confidence is above 0.357.
 
-**Scope.** The test covers one library, read-only and on a copy, and the one CLIP model that library uses.
-The result names that model, since a classifier fits only the model it was trained on.
-A pass does not speak for the other CLIP models, and local training stays for each of them until it is tested.
-
-**Photos.** None of them trained the classifier.
-
-- **Upright photos** are 7,000 photos stored upright, scored as they are.
-  A person looks at each one that either method gives a turn, and one that is really sideways is left out.
-  That person does not see which method gave it the turn.
-- **Turned copies** are 3,100 of those photos, turned 90, 180, and 270 degrees on purpose.
-- **Known sideways photos** are ones a person recorded with the turn they need before the test.
-  The record comes from another source, such as looking through the library by hand.
-  A photo that either method found first is left out, in the test or in an earlier scan of the app.
-  It would favor the method that found it.
-
-**Measures and limits.** The difference is RightWayUp Fast minus the classifier, on the same photos.
-
-| Measure | Limit on the difference |
-| --- | --- |
-| Turned copies given the right turn | No more than 2 points lower |
-| Upright photos given a turn | No more than 1 point higher |
-| Known sideways photos given the recorded turn | No more than 5 points lower |
-
-**Rule.** Each photo gives one difference, and a turned photo's is the mean over its three copies.
-The 95% confidence interval is the mean difference plus or minus 1.96 standard errors.
-
-- A measure **passes** when its whole interval is inside the limit.
-- It **fails** when its whole interval is outside the limit.
-- It is **undecided** when the interval crosses the limit.
-
-RightWayUp Fast passes the test only when all three measures pass and it meets the speed limit below.
-Replacing local training is then worth deciding on.
-One failed measure fails the test, however good the others are.
-An undecided measure is not a pass, so in both cases local training stays.
-
-**The known sideways photos are the case this feature exists for.**
-A result outside that limit fails the test on its own.
-With fewer than 210 of them, that measure is undecided whatever its interval says, so the test does not pass.
-
-**The photo counts.** The smallest count for a limit is `n = (1.96 + 1.28)^2 * v / m^2`, where `(1.96 + 1.28)^2` is 10.5.
-It gives that one measure a 90% chance of a pass when the true difference is the one assumed.
-Here `m` is the distance from that assumed difference to the limit, and `v` is the variance of the difference between the methods.
-The variance is at most the share of photos where only one method is right, and that is at most the two error rates added.
-All three counts are for the model with no threshold.
-They are worked out again from the chosen threshold's row before the test.
-
-| Measure | Assumed | Sum | Photos |
-| --- | --- | --- | --- |
-| Turned copies | No true difference, `v` = 0.118 | 10.5 * 0.118 / 0.02^2 | 3,100 |
-| Upright photos | No true difference, `v` = 0.066 | 10.5 * 0.066 / 0.01^2 | 7,000 |
-| Known sideways photos | 10 points better, `v` = 0.44 | 10.5 * 0.44 / 0.15^2 | 210 |
-
-- **Turned copies:** in the one library measured, the first stage lost 4.9%, and the second chose wrongly on 1.5%.
-  RightWayUp Fast was wrong on 5.4% of the public ones, which adds up to 11.8%.
-- **Upright photos:** the second stage left 98.5% of them out of the queue in that library, so at most 1.5% are given a turn.
-  RightWayUp Fast gave 5.1% of the public ones a turn, which adds up to 6.6%.
-- **Known sideways photos:** no library figure exists, so this uses the public photos needing a turn.
-  There only one method was right on up to 44% of them, and RightWayUp Fast was 28 to 40 points better.
-  With no true difference it would take about 1,850 such photos, so a small gain can stay undecided.
-
-A library whose rates differ can need more photos, and the interval then shows it as undecided.
-
-**As recommended, RightWayUp Fast is not expected to meet the upright limit.**
-If both upright rates held on one library, the difference would be at least 3.6 points, against a limit of 1.
-Its rate would have to fall below about 2.5%, so it needs a confidence threshold, chosen on the public photos alone.
+**The threshold** was [decided on 2026-12-23][limits-decision], before any run on a library, as a balance between finds and false alarms.
 The confidence is the probability of the chosen turn minus that of upright, as in the app's second stage.
-A photo whose confidence is not above the threshold is given no turn.
+These are the figures it was chosen from, all on public photos.
 
 | Upright photos given a turn, at most | Confidence above | Upright, turn proposed | Turned copies, right turn | Needing a turn, recorded turn proposed |
 | --- | --- | --- | --- | --- |
@@ -425,33 +360,82 @@ A photo whose confidence is not above the threshold is given no turn.
 | 2.5% | 0.357 | 2.5% | 92.7% | 80.5% |
 | 1.5% | 0.636 | 1.4% | 89.9% | 75.5% |
 
-- **These rows flatter the threshold**, since it was chosen and scored on the same 725 upright and 1,917 other photos.
-  They rest on 18 and 10 upright photos given a turn, so each threshold is uncertain.
-- **A threshold trades one limit for another.**
-  Local training gave at least 93.6% of the turned copies in that library the right turn.
-  The 1.5% row is at least 3.7 points below that, outside the 2-point limit, and the 2.5% row only reaches the upright limit.
+These rows flatter the threshold, since it was chosen and scored on the same 725 upright and 1,917 other photos.
 
-**Speed is a separate limit.** On an arm64 machine at one thread, 100,000 photos take at most 24 hours, or about 860 ms each, reading included.
-A slower result fails the test too.
+**Limits.** Each is on the difference of RightWayUp Fast from the classifier.
+The turned-copy and upright limits were decided with the threshold.
+The sideways limit is the one proposed before that, and it was never revised.
 
-**Timed on arm64 on 2026-12-27**, on a GitHub-hosted `ubuntu-24.04-arm` runner with a 4-CPU Neoverse-N2, Python 3.14.11, and OpenCV 5.1.0.
+| Measure | Limit on the difference |
+| --- | --- |
+| Turned copies given the right turn | No more than 3 points lower |
+| Upright photos given a turn | No more than 2 points higher |
+| Sideways photos given the right turn | No more than 5 points lower |
+
+A speed limit stood beside them.
+On an arm64 machine at one thread, 100,000 photos take at most 24 hours, or about 860 ms each, reading included.
+
+**Speed was timed on arm64 on 2026-12-27**, on a GitHub-hosted `ubuntu-24.04-arm` runner with a 4-CPU Neoverse-N2, Python 3.14.11, and OpenCV 5.1.0.
 At one thread, the `rotation_model` module took a median of 112 ms to decode and judge a synthetic JPEG with a 250 pixel short edge.
 A WebP of the same size took 113 ms.
 Each median is over 40 pictures, and three rounds agreed within 2 ms.
 That is inside the limit, at about 3.1 hours for 100,000 photos.
 Reading a photo from Immich was not part of it, and the limit leaves about 747 ms a photo for that.
 
-**Reported only.** The measures of the match bar on [issue 227][issue-227] are reported beside these, and they decide nothing here.
-They are the right turn from four looks with no first stage, and the candidate shares at the 0.25 threshold.
+**How the trial compared them.** On 2026-12-27 the maintainer [chose a trial inside the app][trial-design] over a separate test.
+
+- The rotation model ran as a second scan beside the CLIP scan, and both opinions were stored.
+- Nobody collected sideways photos beforehand.
+  A person answered yes or no on photos that either method proposed, and every compared card one by one.
+- The sideways photos were compared on the answered photos that both methods had an opinion of.
+- **The bar** was [decided on 2026-12-29][trial-bar], before any answer was scored.
+  The trial was to be decided from the first export with about 210 truly sideways photos compared.
+  It could also be decided once the whole library was judged and no card waited.
+  The 210 was a guide, worked out for another sample.
+  It is the count that gives a separate test's sideways measure a 90% chance of a pass, if the model were 10 points better.
+  The export that decided the trial passed it.
+
+**Result.**
+
+| Where both had an opinion | Rotation model | CLIP scan |
+| --- | --- | --- |
+| Sideways photos given the right turn | 84% | 49% |
+| Sideways photos that only this one got right | 39% | 5% |
+| Share of its proposals that were right | 46% | 36% |
+
+- **The sideways result is far inside its limit.** The rotation model was higher, where the unrevised limit allowed 5 points lower.
+- **The cost is known.** About 5% of the sideways photos were right by the CLIP scan alone.
+  Where only the CLIP scan proposed a turn, 8% of its proposals were right.
+- **The model's confidence orders its proposals well.** At 0.97 and above, 89% were right, and at 0.99 and above, 95% were.
+- **Its 180 degree proposals were mostly wrong**, at 8% right.
+  Few photos are really upside down, so false alarms outnumber the finds.
+  The wrong ones were mostly photos with no clear up, such as ceilings, underwater shots, and objects seen from above.
+  The model still found about two thirds of the photos that were upside down.
+- **Neither method is safe to apply unseen**, so each proposal still waits for an answer.
+
+**[Decided with the result][trial-followup]:** every turn keeps the threshold of 0.357, and 180 degree proposals are to come after all the model's other proposals.
+
+**What the trial cannot show.**
+
+- **The limit on turned copies.** The trial turned no photo on purpose.
+- **The limit on upright photos.** The result gives no share of all upright photos that got a turn.
+- **Sideways photos that both methods miss**, which are mostly never answered.
+- **Other libraries and CLIP models.** This is one library and one CLIP model, with part of the library scanned.
+- **The CLIP scan's full reach.** It takes a bounded number of candidates in one scan, so its share can be somewhat low.
+- **A new cutoff.** The confidence figures come from the same photos a cutoff would be chosen on, so it needs new answers to confirm it.
+  `scripts/rotation_score.py` scores the model against them.
+
+The answers were also not blind, since a person sees the proposal while answering.
 
 ### Limits of the Orientation Research
 
 - **Public photos recorded as sideways scored lower than photos turned on purpose.**
   The first stage kept 64% to 75% of them, and the detector gave 56% to 67% the recorded turn.
   Some recorded turns look wrong, so these figures understate the detector by an unknown amount.
-- The library test used only photos turned on purpose, so accuracy on a library's own sideways photos is unknown.
-- It covered one CLIP model on one library.
-- The ready-made rotation models were tested on public photos only, with no photo from a real library.
+- The library test of local training used only photos turned on purpose, and covered one CLIP model on one library.
+  [The later trial][replacement-test] measured local training on the sideways photos of one library.
+- The comparison of ready-made rotation models used public photos only.
+  Only RightWayUp Fast has since been tried on one real library.
 - The photo models learned from photos of the same kind as the test photos, so a family library can score lower.
   The authors of RightWayUp also tuned and tested on photos from the same Open Images sets.
 - **Overlap with training photos could be checked only for RightWayUp**, and not fully there.
@@ -645,7 +629,6 @@ No result from these pairs is recorded yet.
 
 - Do the simple checks and a model catch more copies together than either does alone? See [issue 336][issue-336].
 - Does alignment confirm copies reliably on pairs it did not label?
-- Does RightWayUp Fast match local training on one real library? See [the test][replacement-test].
 
 ## Repeating the Experiments
 
@@ -684,7 +667,7 @@ Keep a result that a later one replaces, and say what replaced it.
 [architecture-shipped]: ./ARCHITECTURE.md#shipped-classifiers
 [architecture-survey]: ./ARCHITECTURE.md#existing-tools-surveyed
 [operations-tools]: ./OPERATIONS.md#tool-usage
-[replacement-test]: #a-test-before-replacing-local-training
+[replacement-test]: #the-test-that-decided-to-replace-local-training
 [the-detector]: #the-detector
 
 <!-- External -->
@@ -698,9 +681,14 @@ Keep a result that a later one replaces, and say what replaced it.
 [issue-326]: https://github.com/ptr727/ImmichMerge/issues/326
 [issue-327]: https://github.com/ptr727/ImmichMerge/issues/327
 [issue-336]: https://github.com/ptr727/ImmichMerge/issues/336
+[limits-decision]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-7999789305
 [open-images-link]: https://storage.googleapis.com/openimages/web/index.html
 [paddle-link]: https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx
 [rightwayup-link]: https://huggingface.co/ortusai/rightwayup
 [sscd-link]: https://github.com/facebookresearch/sscd-copy-detection
 [tinylens-base-link]: https://huggingface.co/tinylens/image-orientation-base
 [tinylens-small-link]: https://huggingface.co/tinylens/image-orientation-small
+[trial-bar]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-8192470331
+[trial-decision]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-8233596318
+[trial-design]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-8127628436
+[trial-followup]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-8238492908
