@@ -8,25 +8,49 @@ const SIZES = [
 ];
 const NAME = "Constructed Admin";
 
+const BUILT = "998.0.0";
+const NEWER = "999.0.0";
+const POLL_MS = 10_000;
+
+type Theme = "dark" | "light";
+
 interface Server {
-  updated: boolean;
+  version: string;
 }
 
-async function serve(page: Page, theme: "dark" | "light"): Promise<Server> {
-  const server: Server = { updated: false };
-  let answered = 0;
+// The specs run on a build that was given no version, so each page loaded after this call gets one before its own scripts run.
+// A route cannot serve the page instead, since off localhost the browser then blocks the scripts of that page.
+const buildAs = (page: Page, version: string) =>
+  page.addInitScript((content) => {
+    document.addEventListener("readystatechange", () => document.head.prepend(Object.assign(document.createElement("meta"), { name: "immichmerge-version", content })), { once: true });
+  }, version);
+
+async function serve(page: Page): Promise<Server> {
+  const server: Server = { version: BUILT };
+  await page.clock.install();
+  await buildAs(page, BUILT);
   await page.route("**/api/session", (route) => route.fulfill({ json: { required: true, signed_in: true, name: NAME } }));
   await page.route("**/api/status", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { tool: { version: string }; settings: { theme: string } };
-    body.settings.theme = theme;
-    if (answered++ > 0 && server.updated) body.tool.version = "999.0.0";
+    body.settings.theme = "system";
+    body.tool.version = server.version;
     await route.fulfill({ response, json: body });
   });
   return server;
 }
 
 test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
+// The page is dark until it draws an answer of the status, which has it follow the system, light here at first.
+async function statusDrawn(page: Page, theme: Theme = "dark"): Promise<void> {
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).not.toContainClass("dark");
+  await page.emulateMedia({ colorScheme: theme });
+  if (theme === "dark") await expect(page.locator("html")).toContainClass("dark");
+}
+
+const nextPoll = (page: Page) => page.clock.fastForward(POLL_MS);
 
 const notice = (page: Page) => page.getByTestId("update-notice");
 
@@ -37,23 +61,25 @@ async function boxOf(page: Page, selector: string) {
 }
 
 for (const size of SIZES) {
-  for (const theme of ["dark", "light"] as const) {
+  for (const theme of ["dark", "light"] satisfies Theme[]) {
     for (const [name, hash, ready] of [
       ["orientation", "#/orientation", "orientation-page"],
       ["pipeline", "#/", "pipeline-page"],
     ]) {
       test(`an update is said in the header of ${name} at ${size.width}x${size.height}, ${theme}`, async ({ page }) => {
         await page.setViewportSize(size);
-        const server = await serve(page, theme);
+        const server = await serve(page);
         await page.goto(`${SMALL}/${hash}`);
         await expect(page.getByTestId(ready)).toBeVisible();
         await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+        await statusDrawn(page, theme);
         await expect(notice(page)).toHaveCount(0);
         const main = await boxOf(page, "main");
         const header = await boxOf(page, "header");
 
-        server.updated = true;
-        await expect(notice(page)).toBeVisible({ timeout: 15_000 });
+        server.version = NEWER;
+        await nextPoll(page);
+        await expect(notice(page)).toBeVisible();
         await expect(page.getByRole("group", { name: SENTENCE })).toBeVisible();
         expect((await boxOf(page, "main")).y).toBe(main.y);
         expect((await boxOf(page, "header")).height).toBe(header.height);
@@ -73,16 +99,29 @@ for (const size of SIZES) {
 }
 
 test("Reload keeps the address, and the new page says nothing", async ({ page }) => {
-  const server = await serve(page, "dark");
+  const server = await serve(page);
   await page.goto(`${SMALL}/#/settings`);
   await expect(page.getByRole("heading", { name: "Settings", level: 2 })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  server.updated = true;
-  await expect(notice(page)).toBeVisible({ timeout: 15_000 });
+  await statusDrawn(page);
+  await expect(notice(page)).toHaveCount(0);
+  server.version = NEWER;
+  await buildAs(page, NEWER);
+  await nextPoll(page);
+  await expect(notice(page)).toBeVisible();
   const loaded = page.waitForEvent("load");
   await page.getByRole("button", { name: "Reload" }).click();
   await loaded;
   await expect(page).toHaveURL(`${SMALL}/#/settings`);
   await expect(page.getByRole("heading", { name: "Settings", level: 2 })).toBeVisible();
+  await statusDrawn(page);
   await expect(notice(page)).toHaveCount(0);
+});
+
+test("a page from before the update says so at its first answer", async ({ page }) => {
+  const server = await serve(page);
+  server.version = NEWER;
+  await page.goto(`${SMALL}/#/settings`);
+  await expect(page.getByRole("heading", { name: "Settings", level: 2 })).toBeVisible();
+  await expect(notice(page)).toBeVisible();
 });

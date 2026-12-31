@@ -4184,6 +4184,26 @@ describe("the filters in the address", () => {
     expect(window.location.hash).toBe("#/orientation");
     expect(server.posts).toEqual([]);
   });
+
+  it("hands the focus to the grid where a filter is cleared in the moment a read lands", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "grid");
+    window.history.replaceState(null, "", "#/orientation?source=rotation");
+    const server = serve(queue());
+    let release = () => {};
+    server.gate = new Promise<void>((resolve) => (release = resolve));
+    render(<Toggle />);
+    act(() => chip("Rotation model")!.focus());
+    // It runs as soon as the page has changed, before the effects of that render that wait for a paint.
+    const observer = new MutationObserver(() => {
+      if (!/\d/.test(screen.getByTestId("suspect-count").textContent!)) return;
+      observer.disconnect();
+      fireEvent.click(chip("Rotation model")!, { detail: 1 });
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    release();
+    await waitFor(() => expect(chips()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(card(1)));
+  });
 });
 
 describe("correcting an answer one at a time", () => {

@@ -297,9 +297,11 @@ One container, one process.
   A file under `/assets` with a hash in its name is cached for a year, as `immutable`.
   The page and every other static file carry `Cache-Control: no-cache`.
   A missing asset answers 404, never the page.
-  The page keeps the first `tool.version` that its `GET /api/status` poll answers.
-  While a later answer names another version, the header offers a reload, and the page never reloads itself.
-  A page not signed in since it was loaded was told no version, so an upgrade before its sign-in shows no notice.
+  The page names the version it was built as, in a `meta` element that `frontend/vite.config.ts` writes into it.
+  The image's build gives it `LABEL_VERSION`, the same string the server reports as `tool.version`.
+  While `GET /api/status` answers another version, the header offers a reload, and the page never reloads itself.
+  So a page that the browser brings back from its cache after an upgrade shows the notice too.
+  A build that was given no version, such as a local one or the dev server, shows none.
 - **State:** a SQLite database and a settings file in `/config`, plus a bounded image cache in `/cache`.
 
 ### Modules
@@ -1796,7 +1798,7 @@ An id that is not in the store answers 404.
 Immich failures on the `/img` routes answer 502 with the failure text.
 A failed read of Immich's database answers 502 with its reason on every route that does not handle the failure itself.
 Every response of the app carries `ImmichMerge-Answer: app`, those of errors and of sign-in included.
-So the page can tell the app's own error from that of a proxy in front of it, whatever its status or body.
+So the page can tell the app's own reply from that of a proxy in front of it, whatever its status or body.
 
 | Route | Answer |
 | --- | --- |
@@ -4655,8 +4657,8 @@ A save with no answer in 15 seconds is named as not known to be saved, and the n
 The server may still have stored it, so the same answer is then sent even where the pair already shows it.
 The page listens for its reply for 60 seconds more.
 A save whose connection is lost is treated the same.
-So is one that something between the page and the app answers, whose error lacks the app's header (section 5, HTTP API).
-A reply without the header that is no JSON, such as a proxy's sign-in page, counts as such an error too.
+So is one that something between the page and the app answers, whose reply lacks the app's header (section 5, HTTP API).
+Such a reply says nothing of what was stored, even with a 200 and as JSON, as a proxy's sign-in page can be.
 The message then names the HTTP status, so that a proxy that refuses every save shows as that.
 No reply can come for it, so it does not hold the reload prompt.
 A refusal is an error with that header, and it alone says that nothing was stored.

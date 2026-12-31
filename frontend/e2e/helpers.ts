@@ -7,6 +7,8 @@ export interface PersonSummary {
   face_count: number;
 }
 
+export const APP = { "ImmichMerge-Answer": "app" };
+
 const PROBE = "/?interception-probe";
 const isProbe = (url: URL) => `${url.pathname}${url.search}` === PROBE;
 

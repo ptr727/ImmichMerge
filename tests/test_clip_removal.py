@@ -22,22 +22,8 @@ UNEDITED = edits_fingerprint([])
 ROTATE = [{"action": "rotate", "parameters": {"angle": 90}}]
 CLIP = '{"name": "clip"}'
 STAMP = "2026-01-01T00:00:00+00:00"
-UNTOUCHED = (
-    "merge_journal",
-    "asset_edit_changes",
-    "immich_job_requests",
-    "decisions",
-    "dismissals",
-    "confirmations",
-    "duplicate_pairs",
-    "duplicate_answers",
-    "accepted_turns",
-    "orientation_schedule",
-    "duplicate_seed",
-    "rotation_marks",
-    "photo_features",
-    "sqlite_sequence",
-)
+CHANGED = {"schema_version", "orientation_suspects", "turn_opinions", "clip_classifiers", "clip_checks"}
+"""The tables the migration writes. It has to leave every other one alone."""
 
 
 @dataclass(frozen=True)
@@ -170,6 +156,51 @@ def insert_kind(conn: sqlite3.Connection, owner: str, kind: Kind) -> None:
         )
 
 
+def insert_untouched(conn: sqlite3.Connection, owner: str) -> None:
+    """One row in each table the migration leaves alone and no kind of queue row fills."""
+    pair = {"owner_id": owner, "first": asset_id(1), "second": asset_id(2), "source": "immich", "clip_score": 0.9}
+    pair |= {"first_width": 4, "first_height": 3, "second_width": 4, "second_height": 3}
+    pair |= {"verdicts_json": "{}", "engine_key": "engine"}
+    seeded: dict[str, dict[str, Any]] = {
+        "merge_journal": {"owner_id": owner, "created_at": STAMP, "finished_at": STAMP, "mode": "live"},
+        "immich_config_changes": {"created_at": STAMP, "path": "machineLearning", "outcome": "verified"},
+        "settings_audit": {"created_at": STAMP, "before_json": "{}", "after_json": "{}"},
+        "immich_job_requests": {"owner_id": owner, "created_at": STAMP, "asset_ids_json": "[]", "outcome": "accepted"},
+        "decisions": {
+            "owner_id": owner,
+            "decided_at": STAMP,
+            "kind": "turn",
+            "action": "flag",
+            "detail_json": "{}",
+        },
+        "dismissals": {
+            "owner_id": owner,
+            "created_at": STAMP,
+            "anchor_person_id": "anchor",
+            "candidate_kind": "person",
+            "candidate_id": "candidate",
+        },
+        "confirmations": {"owner_id": owner, "person_id": "person", "face_id": "face", "created_at": STAMP},
+        "duplicate_pairs": {**pair, "scored_at": STAMP},
+        "duplicate_answers": {**pair, "answer": "same", "answered_at": STAMP},
+        "orientation_schedule": {"owner_id": owner, "watermark": STAMP, "updated_at": STAMP},
+        "duplicate_seed": {"owner_id": owner, "next_seed": 7},
+        "key_owners": {"key_sha256": f"key of {owner}", "owner_id": owner, "resolved_at": STAMP},
+        "rotation_marks": {"owner_id": owner, "revision": "r", "position": 0.5, "updated_at": STAMP},
+        "photo_features": {
+            "owner_id": owner,
+            "asset_id": asset_id(1),
+            "preview_version": "p",
+            "features_version": 1,
+            "analyzed_at": STAMP,
+            "color": b"c",
+            "gray": b"g",
+        },
+    }
+    for table, values in seeded.items():
+        insert(conn, table, **values)
+
+
 def write_before(config_dir: Path, owners: tuple[str, ...] = OWNERS) -> None:
     """A state.db of the version before, with every kind of row for each owner, and the CLIP scan's own tables."""
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -196,9 +227,7 @@ def write_before(config_dir: Path, owners: tuple[str, ...] = OWNERS) -> None:
                     trained_at=STAMP,
                 )
                 insert(conn, "clip_checks", asset_id=asset_id(1), classifier_id=number, best_turn=90, checked_at=STAMP)
-                record = {"kind": "turn", "action": "flag", "detail_json": "{}"}
-                insert(conn, "decisions", owner_id=owner, decided_at=STAMP, **record)
-                insert(conn, "rotation_marks", owner_id=owner, revision="r", position=0.5, updated_at=STAMP)
+                insert_untouched(conn, owner)
 
 
 def rows(config_dir: Path, table: str) -> list[dict[str, Any]]:
@@ -226,7 +255,8 @@ def queue(config_dir: Path) -> dict[tuple[str, str], dict[str, Any]]:
 def test_the_migration_takes_only_the_unanswered_cards_and_the_clip_data(tmp_path: Path) -> None:
     write_before(tmp_path)
     before = queue(tmp_path)
-    untouched = {table: rows(tmp_path, table) for table in UNTOUCHED}
+    untouched = {table: held for table, held in everything(tmp_path).items() if table not in CHANGED}
+    assert [table for table, held in untouched.items() if not held] == []
     rotation = [row for row in rows(tmp_path, "turn_opinions") if row["detector"] == "rotation"]
 
     open_state(tmp_path).close()
@@ -246,7 +276,7 @@ def test_the_migration_takes_only_the_unanswered_cards_and_the_clip_data(tmp_pat
             fates["flagged"] = before[key] | cleared | {"source": "flag"}
             expected = fates[kind.fate]
             assert after.get(key) == expected, f"{name} of {owner!r}"
-    assert {table: rows(tmp_path, table) for table in UNTOUCHED} == untouched
+    assert {table: held for table, held in everything(tmp_path).items() if table not in CHANGED} == untouched
     assert rows(tmp_path, "turn_opinions") == rotation
     with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
         names = {str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master")}

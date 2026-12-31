@@ -5,6 +5,7 @@ import {
   candidatesOf,
   cards,
   clearDismissals,
+  APP,
   openBrowser,
   chooseLayout,
   openOrientation,
@@ -587,6 +588,7 @@ for (const size of sizes) {
       await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs: waiting } }));
       await page.route("**/api/duplicates/answers", (route) =>
         route.fulfill({
+          headers: APP,
           json: { first: pairs[0].first, second: pairs[0].second, answer: "same", category: "resized", verdicts: { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } }, superseded_by: null },
         }),
       );
@@ -652,10 +654,10 @@ for (const size of gridSizes) {
       await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs } }));
       await page.route("**/api/duplicates/answers", (route) => {
         const sent = route.request().postDataJSON() as { first: string; second: string; answer: string };
-        if (sent.answer === "different") return route.fulfill({ status: 500, headers: { "ImmichMerge-Answer": "app" }, json: { detail: "the disk is full" } });
+        if (sent.answer === "different") return route.fulfill({ status: 500, headers: APP, json: { detail: "the disk is full" } });
         const verdicts = { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } };
         const skipped = sent.answer === "skip";
-        return route.fulfill({ json: { ...sent, category: skipped ? null : "resized", verdicts: skipped ? null : verdicts, superseded_by: null } });
+        return route.fulfill({ headers: APP, json: { ...sent, category: skipped ? null : "resized", verdicts: skipped ? null : verdicts, superseded_by: null } });
       });
 
       await page.goto(`${SMALL}/#/duplicates`);
