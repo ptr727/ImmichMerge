@@ -28,7 +28,7 @@ class _Body(BaseModel):
 class AnswerBody(_Body):
     """What the user says of one proposed pair.
 
-    `press` rises with every press and resend of the page load that `page` names. A script sends neither.
+    `press` rises with every press of the page load that `page` names. A script sends neither.
     """
 
     first: str

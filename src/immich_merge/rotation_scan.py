@@ -18,11 +18,9 @@ from PIL import Image
 
 from immich_merge import rotation_model, state
 from immich_merge.background_scan import (
-    FAILED,
     RUNNING,
     SKIP_RUN_LIMIT,
     BackgroundScan,
-    EndedError,
     ImageClient,
     ProposalProgress,
     ScanEndedError,
@@ -231,9 +229,8 @@ class RotationScan(BackgroundScan[_Plan, RotationProgress]):
                         if not in_order:
                             return asset_ids[index + 1 :]
                         state.advance_rotation_mark(plan.user, rotation_model.REVISION, position(asset_id))
-                        raise EndedError(
-                            FAILED,
-                            f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing",
+                        raise ScanEndedError(
+                            f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing"
                         )
                     self._streak = 0
                 else:

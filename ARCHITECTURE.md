@@ -4631,7 +4631,10 @@ Answers are saved one at a time, in the order of the presses.
 A save with no answer in 15 seconds is named as not known to be saved, and the next one goes.
 The server may still have stored it, so the same answer is then sent even where the pair already shows it.
 The page listens for its reply for 60 seconds more.
-A save whose connection is lost, or that is answered with an error without the app's header (section 5, HTTP API), is treated the same.
+A save whose connection is lost is treated the same.
+So is one that something between the page and the app answers, whose error lacks the app's header (section 5, HTTP API).
+A reply without the header that is no JSON, such as a proxy's sign-in page, counts as such an error too.
+The message then names the HTTP status, so that a proxy that refuses every save shows as that.
 No reply can come for it, so it does not hold the reload prompt.
 A refusal is an error with that header, and it alone says that nothing was stored.
 An answer that comes late completes its pair, unless a newer answer of that pair is already confirmed.

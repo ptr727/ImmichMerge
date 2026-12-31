@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ARROWS, Arrow, Kbd, LayoutSwitch, Progress, answerButton, refuseRepeat, useStoredLayout, type Layout } from "./answerParts";
-import { DUPLICATES_EXPORT_URL, ApiError, answerDuplicate, assetUrl, findDuplicates, fullAssetUrl, immichLink, isAbort, isNotFound, messageOf, readDuplicateQueue, readDuplicates, stopDuplicates } from "./api";
+import { DUPLICATES_EXPORT_URL, ApiError, ProxyError, answerDuplicate, assetUrl, findDuplicates, fullAssetUrl, immichLink, isAbort, isNotFound, messageOf, readDuplicateQueue, readDuplicates, stopDuplicates } from "./api";
 import {
   EMPTY_MEMORY,
   PASS_MAX,
@@ -62,7 +62,8 @@ const SHIFT_MS = 600;
 const HINT_MS = 4000;
 // How long after a save is given up on its answer is still listened for.
 const LATE_MS = 60_000;
-const NOT_KNOWN = "Not known to be saved: the server did not answer. Press an answer again.";
+const notKnown = (error?: unknown) =>
+  `Not known to be saved: ${error instanceof ProxyError ? `something between this page and the tool answered HTTP ${error.status}` : "the server did not answer"}. Press an answer again.`;
 
 const STILL_SAVING = "This answer is still being saved.";
 const NOT_TAKEN_SAVING = "Not taken: this pair's answer is still being saved.";
@@ -86,6 +87,8 @@ export interface Unsaved {
   pair: DuplicatePair;
   press: number;
   text: string;
+  // It may be stored after all, which the text says.
+  unknown: boolean;
   // The server no longer proposes the pair.
   gone: boolean;
   // Its notice was dismissed. Its card stays marked.
@@ -189,11 +192,11 @@ export function useDuplicatesSession(): DuplicatesSession {
         }));
         if (left.length > 0) next();
       };
-      const giveUp = (outcome: "open" | "lost") => {
+      const giveUp = (outcome: "open" | "lost", error?: unknown) => {
         late = true;
         mark(key, number, outcome);
         const stored = sent.current.get(key)?.some((one) => one.press === number && one.outcome === "stored");
-        ended(stored ? null : { gone: false, dismissed: false, text: NOT_KNOWN });
+        ended(stored ? null : { gone: false, dismissed: false, text: notKnown(error), unknown: true });
       };
 
       const cancel = new AbortController();
@@ -236,10 +239,16 @@ export function useDuplicatesSession(): DuplicatesSession {
           if (late) {
             mark(key, number, refused ? "unstored" : "lost");
             if (refused) setSaves((previous) => ({ ...previous, finished: previous.finished + 1 }));
+            if (error instanceof ProxyError) {
+              setSaves((previous) => {
+                const failure = previous.failures.get(key);
+                return failure?.press === number ? { ...previous, failures: new Map(previous.failures).set(key, { ...failure, text: notKnown(error) }) } : previous;
+              });
+            }
             return;
           }
           if (!refused) {
-            giveUp("lost");
+            giveUp("lost", error);
             return;
           }
           mark(key, number, "unstored");
@@ -249,7 +258,7 @@ export function useDuplicatesSession(): DuplicatesSession {
           const goOn = advance && showing;
           if (gone) change((previous) => dropped(previous, key, goOn, showing));
           // The strip under the pair says it where One at a time drops the pair itself.
-          ended({ gone, dismissed: gone && goOn, text: gone ? "That pair is no longer proposed, so nothing was saved." : `Saving the answer failed: ${messageOf(error)}` });
+          ended({ gone, dismissed: gone && goOn, text: gone ? "That pair is no longer proposed, so nothing was saved." : `Saving the answer failed: ${messageOf(error)}`, unknown: false });
         },
       );
     }
@@ -790,7 +799,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
   const unsettled = (cardKey: string, choice: DuplicateChoice | undefined) => choice !== undefined && standing(sent.get(cardKey)).unknown.some((other) => other !== choice);
   // A later save's failure says nothing of an older one, which the server may still have stored.
-  const told = (cardKey: string, failure: Unsaved) => (standing(sent.get(cardKey)).unknown.length > 0 && !failure.gone && failure.text !== NOT_KNOWN ? `${failure.text.replace(/\.$/, "")}. An earlier answer may have been stored.` : failure.text);
+  const told = (cardKey: string, failure: Unsaved) => (standing(sent.get(cardKey)).unknown.length > 0 && !failure.gone && !failure.unknown ? `${failure.text.replace(/\.$/, "")}. An earlier answer may have been stored.` : failure.text);
   const note = entry === null ? null : unsettled(key, entry.result?.answer) ? NOT_SETTLED : standing(sent.get(key)).doubtful ? MAYBE_REVISED : revisitNote(entry, withheld.has(key));
   const advice = entry?.result == null || entry.result.answer === "skip" ? "Skip the pair." : "Press the same answer again to move on.";
   const nextTitle = saving

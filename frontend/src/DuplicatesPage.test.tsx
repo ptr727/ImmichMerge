@@ -1206,6 +1206,7 @@ describe("two saves of one pair, answered in any order", () => {
     reply: () => Promise<void>;
     refuse: () => Promise<void>;
     drop: () => Promise<void>;
+    garble: () => Promise<void>;
     respond: (status: number, body: unknown, headers?: Record<string, string>) => Promise<void>;
   }
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -1248,6 +1249,9 @@ describe("two saves of one pair, answered in any order", () => {
           reply: () => send(200, held),
           refuse: () => send(500, { detail: "the disk is full" }),
           respond: send,
+          garble: async () => {
+            await act(async () => resolve(new Response("<html>Sign in</html>", { status: 200 })));
+          },
           drop: async () => {
             await act(async () => reject(new TypeError("Failed to fetch")));
           },
@@ -1443,17 +1447,43 @@ describe("two saves of one pair, answered in any order", () => {
 
   const REFUSED = { detail: "no key is configured" };
 
-  it.each([401, 404, 409, 500, 502, 503, 504])("takes a proxy's %d with a detail as no reply, and the app's own as a refusal", async (status) => {
+  const between = (status: number) => `Not known to be saved: something between this page and the tool answered HTTP ${status}. Press an answer again.`;
+
+  it.each([401, 403, 404, 409, 500, 502, 503, 504])("names a proxy's %d as a save that is not known, and the app's own as a refusal", async (status) => {
     const { requests } = await model();
     fireEvent.click(button("same"));
     await requests[0].respond(status, "Bad gateway", {});
-    expect(cardText(1)).toBe("Not known to be saved: the server did not answer. Press an answer again.");
+    expect(cardText(1)).toBe(between(status));
     fireEvent.click(button("same"));
     await requests[1].respond(status, REFUSED, {});
-    expect(cardText(1)).toBe("Not known to be saved: the server did not answer. Press an answer again.");
+    expect(cardText(1)).toBe(between(status));
     fireEvent.click(button("same"));
     await requests[2].respond(status, REFUSED);
     expect(cardText(1)).toContain(status === 404 ? "no longer proposed" : "Saving the answer failed: no key is configured");
+  });
+
+  it("says that the server did not answer where the connection is lost", async () => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await requests[0].drop();
+    expect(cardText(1)).toBe("Not known to be saved: the server did not answer. Press an answer again.");
+  });
+
+  it("names the status of a proxy's page that comes with a 200", async () => {
+    const { server, requests } = await model();
+    fireEvent.click(button("same"));
+    await requests[0].garble();
+    expect(server.stored).toBeNull();
+    expect(cardText(1)).toBe(between(200));
+  });
+
+  it("names the status of a proxy's error that comes after the save was given up", async () => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await wait(15_500);
+    expect(cardText(1)).toBe("Not known to be saved: the server did not answer. Press an answer again.");
+    await requests[0].respond(504, "Gateway timeout", {});
+    expect(cardText(1)).toBe(between(504));
   });
 
   it.each(["grid", "single"] as const)("sends the shown answer again after a proxy's error with a detail, in %s", async (layout) => {

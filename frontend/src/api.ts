@@ -235,9 +235,22 @@ export const APP_HEADER = "ImmichMerge-Answer";
 // `randomUUID` is missing over plain HTTP.
 const PAGE_ID = crypto.getRandomValues(new Uint32Array(4)).join("-");
 
+// A reply that did not come from the app, so it says nothing of what the app stored.
+export class ProxyError extends Error {
+  constructor(readonly status: number) {
+    super(`Something between this page and the tool answered HTTP ${status}`);
+  }
+}
+
 // Fails with an ApiError only where the app itself refused the answer, which then stored nothing.
 export async function answerDuplicate(pair: DuplicatePair, answer: DuplicateChoice, press: number, signal?: AbortSignal): Promise<DuplicateResult> {
   const response = await requestJson("POST", `${DUPLICATES_URL}/answers`, { first: pair.first, second: pair.second, answer, page: PAGE_ID, press }, signal);
-  if (!response.ok && !response.headers.has(APP_HEADER)) throw new Error(`The server answered HTTP ${response.status}`);
-  return readAnswer<DuplicateResult>(response);
+  if (response.headers.has(APP_HEADER)) return readAnswer<DuplicateResult>(response);
+  if (!response.ok) throw new ProxyError(response.status);
+  try {
+    return await readAnswer<DuplicateResult>(response);
+  } catch (error) {
+    // A proxy's own page, such as its sign-in, can come with a 200.
+    throw error instanceof SyntaxError ? new ProxyError(response.status) : error;
+  }
 }

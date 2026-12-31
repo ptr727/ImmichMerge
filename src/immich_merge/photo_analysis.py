@@ -16,11 +16,9 @@ from PIL import Image
 
 from immich_merge import state
 from immich_merge.background_scan import (
-    FAILED,
     RUNNING,
     SKIP_RUN_LIMIT,
     BackgroundScan,
-    EndedError,
     ImageClient,
     Progress,
     ScanEndedError,
@@ -186,8 +184,8 @@ class PhotoAnalysis(BackgroundScan[_Plan, AnalysisProgress]):
                     if earlier is None or not earlier.failed:
                         streak += 1
                     if streak >= SKIP_RUN_LIMIT:
-                        raise EndedError(
-                            FAILED, f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing"
+                        raise ScanEndedError(
+                            f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing"
                         )
             finally:
                 if rows:

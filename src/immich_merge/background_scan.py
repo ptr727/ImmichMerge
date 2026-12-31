@@ -57,15 +57,6 @@ class ScanHandle:
             self.thread.join(timeout)
 
 
-class EndedError(Exception):
-    """A scan's end before its last step: `outcome` is finished or failed, with the message the tab shows."""
-
-    def __init__(self, outcome: str, message: str) -> None:
-        super().__init__(message)
-        self.outcome = outcome
-        self.message = message
-
-
 class StoppedError(Exception):
     """The user stopped the scan, which is noticed between two requests."""
 
@@ -246,8 +237,6 @@ class BackgroundScan[P: Plan, S: Progress]:
             try:
                 self._scan(plan)
                 outcome, message = FINISHED, None
-            except EndedError as ended:
-                outcome, message = ended.outcome, ended.message
             except StoppedError:
                 outcome, message = STOPPED, None
             except ScanEndedError as error:
