@@ -285,6 +285,17 @@ def _category(answer: str, pair: DuplicatePair) -> str | None:
     return _measured_category(answer, json.loads(pair.verdicts_json), pair.first_size, pair.second_size)
 
 
+def _answer_document(pair: DuplicatePair, answer: str, superseded_by: int | None) -> dict[str, Any]:
+    return {
+        "first": pair.first,
+        "second": pair.second,
+        "answer": answer,
+        "category": _category(answer, pair),
+        "verdicts": None if answer == ANSWER_SKIP else json.loads(pair.verdicts_json),
+        "superseded_by": superseded_by,
+    }
+
+
 def _exported(held: DuplicateAnswer) -> bool:
     """Whether the export holds the answer, which a skipped or a revised one is not."""
     return not held.revised and held.answer != ANSWER_SKIP
@@ -368,6 +379,8 @@ class Duplicates:
         self._photos = photos
         self._lock = threading.Lock()
         self._guard = threading.Lock()
+        self._answering = threading.Lock()
+        self._presses: dict[tuple[PairKey, str], int] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._progress = _Progress()
@@ -476,10 +489,20 @@ class Duplicates:
             for pair in pairs[:limit]
         ]
 
-    def answer(self, one: str, other: str, answer: DuplicateChoice, client: Client = "script") -> dict[str, Any]:
+    def answer(
+        self,
+        one: str,
+        other: str,
+        answer: DuplicateChoice,
+        client: Client = "script",
+        press: tuple[str, int] | None = None,
+    ) -> dict[str, Any]:
         """Store an answer, then say what the engines made of the pair and which category it is.
 
         A skip says neither, so a pair skipped and answered later is still answered blind.
+        `press` is a page load's id and the number of its press.
+        An answer older than one stored from the same page is not stored.
+        The document is then the answer held, with the newer press in `superseded_by`.
         While unconfigured it raises `SuspectError` with 503 and stores nothing, as no record could identify the files.
         """
         try:
@@ -488,16 +511,20 @@ class Duplicates:
             raise SuspectError(422, str(error)) from error
         if self._environment is None:
             raise SuspectError(503, self._unconfigured)
-        pair = state.answer_duplicate_pair(self._user, *key, answer, client, self._photos(key))
-        if pair is None:
-            raise SuspectError(404, "That pair is not one the tool proposed")
-        return {
-            "first": pair.first,
-            "second": pair.second,
-            "answer": answer,
-            "category": _category(answer, pair),
-            "verdicts": None if answer == ANSWER_SKIP else json.loads(pair.verdicts_json),
-        }
+        photos = self._photos(key)
+        with self._answering:
+            newest = None if press is None else self._presses.get((key, press[0]))
+            if press is not None and newest is not None and press[1] < newest:
+                held = next(
+                    each for each in state.duplicate_answers(self._user) if (each.pair.first, each.pair.second) == key
+                )
+                return _answer_document(held.pair, held.answer, newest)
+            pair = state.answer_duplicate_pair(self._user, *key, answer, client, photos)
+            if pair is None:
+                raise SuspectError(404, "That pair is not one the tool proposed")
+            if press is not None:
+                self._presses[key, press[0]] = press[1]
+        return _answer_document(pair, answer, None)
 
     def export(self) -> str:
         """The answered pairs as the JSON Lines the duplicate benchmark reads.

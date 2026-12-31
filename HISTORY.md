@@ -25,6 +25,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich, and needs the `smart_search` grant.
   - A search on that page favors likely edited copies, and queues up to 300 pairs. The page counts the pairs answered and left, and arrows go to the previous and next pair.
   - Adds a grid layout to the Duplicates page, with several pairs on a screen, and says how to answer in its keys help.
+  - Keeps the answers on that page in the order you pressed them, where a slow save could store an older one last.
   - Adds a photo analysis to the Duplicates page that stores small measurements of every photo in the background. Nothing uses them yet, and finding duplicates will.
   - Adds a rotation scan to the Orientation tab. A model in the image judges each photo without the admin key, smart search, or machine learning. `scripts/rotation_score.py` scores it against your answers.
   - Runs the rotation scan in the automatic scans in place of the CLIP scan, to the end of the library, and lists its proposals first.

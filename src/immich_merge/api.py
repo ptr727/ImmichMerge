@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import Body, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -104,6 +104,8 @@ from immich_merge.workbench import (
 NO_DATABASE_URL = "No database URL is configured, so there is no face source"
 NO_IMMICH_URL = "No Immich URL is configured (IMMICH_URL), so the owner of the faces cannot be resolved"
 NO_OWNER_KEY = "No Immich API key is configured, so the owner of the faces cannot be resolved"
+APP_HEADER = {"ImmichMerge-Answer": "app"}
+"""On every response of the app, so the page can tell a proxy's error from the app's."""
 FACE_SIZES = (160, 320)
 # Only raster types a browser displays safely are relayed, so a proxied image can never carry script.
 DISPLAYABLE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/avif", "image/gif")
@@ -519,23 +521,29 @@ class _ClosingStreamingResponse(StreamingResponse):
             self._proxy.close()
 
 
-class _NoSniff:
-    """ASGI middleware adding X-Content-Type-Options: nosniff to every /img response."""
+class _ResponseHeaders:
+    """ASGI middleware adding the app's own header to every response, and nosniff to every /img one.
+
+    The answer to an unhandled error is sent outside it, so `create_app` puts the header on that one.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith("/img/"):
+        if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
+        added = [(name.lower().encode(), value.encode()) for name, value in APP_HEADER.items()]
+        if scope["path"].startswith("/img/"):
+            added.append((b"x-content-type-options", b"nosniff"))
 
-        async def guarded(message: MutableMapping[str, Any]) -> None:
+        async def marked(message: MutableMapping[str, Any]) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = [*message.get("headers", []), (b"x-content-type-options", b"nosniff")]
+                message["headers"] = [*message.get("headers", []), *added]
             await send(message)
 
-        await self._app(scope, receive, guarded)
+        await self._app(scope, receive, marked)
 
 
 def _status_json(status: StoreStatus) -> dict[str, Any]:
@@ -635,7 +643,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     sign_in = SignIn(deps.env, deps.client_factory, deps.clock)
     if deps.env.sign_in:
         app.add_middleware(SignInGate, sign_in=sign_in)
-    app.add_middleware(_NoSniff)
+    app.add_middleware(_ResponseHeaders)
     cache_holder: list[ImageCache] = []
     cache_lock = threading.Lock()
 
@@ -691,6 +699,10 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.exception_handler(psycopg.Error)
     def database_read_failed(_request: Request, error: psycopg.Error) -> JSONResponse:
         return JSONResponse(status_code=502, content={"detail": str(database_failure(error))})
+
+    @app.exception_handler(Exception)
+    def unhandled(_request: Request, _error: Exception) -> PlainTextResponse:
+        return PlainTextResponse("Internal Server Error", status_code=500, headers=APP_HEADER)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

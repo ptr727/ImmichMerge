@@ -3,7 +3,7 @@
 import json
 import sqlite3
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
@@ -29,7 +29,7 @@ from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.immich_schema import SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED, DatabaseStatus
 from immich_merge.orientation import DuplicateImage, SuspectError
 from immich_merge.postgres_source import EmbeddingChunk
-from immich_merge.state import MIGRATIONS, DuplicatePair, open_state
+from immich_merge.state import MIGRATIONS, DuplicateChoice, DuplicatePair, open_state
 from immich_merge.workbench import Workbench
 
 DIMENSION = 64
@@ -101,9 +101,11 @@ class Library:
         self.engines = {engine.name: engine for engine in engines or [FakeEngine()]}
         self.search = self.build()
 
-    def build(self) -> Duplicates:
+    def build(self, photos: Callable[[Sequence[str]], Mapping[str, state.Photo]] | None = None) -> Duplicates:
         environment = DuplicateEnvironment(self.reads, self.stub.suspect_reads(), lambda: self.images)
-        return Duplicates(user_state(self.config_dir), environment, "not configured", self.engines, photos=self.photos)
+        return Duplicates(
+            user_state(self.config_dir), environment, "not configured", self.engines, photos=photos or self.photos
+        )
 
     def photos(self, asset_ids: Sequence[str]) -> Mapping[str, state.Photo]:
         with self.stub.suspect_reads().open() as session:
@@ -697,6 +699,113 @@ def test_an_answer_that_cannot_be_recorded_is_not_stored(tmp_path: Path, monkeyp
     assert state.duplicate_answers(user_state(tmp_path)) == []
 
 
+class StalledReads:
+    """Photo reads of a library, the first of which stalls until released."""
+
+    def __init__(self, library: Library) -> None:
+        self._photos = library.photos
+        self.stalled = threading.Event()
+        self.release = threading.Event()
+
+    def __call__(self, asset_ids: Sequence[str]) -> Mapping[str, state.Photo]:
+        if not self.stalled.is_set():
+            self.stalled.set()
+            assert self.release.wait(10)
+        return self._photos(asset_ids)
+
+
+class LateAnswer(threading.Thread):
+    """An answer given on a thread of its own."""
+
+    def __init__(self, search: Duplicates, answer: DuplicateChoice, press: tuple[str, int] | None) -> None:
+        super().__init__(daemon=True)
+        self._search = search
+        self._given = (answer, press)
+        self.reply: dict[str, Any] = {}
+        self.start()
+
+    def run(self) -> None:
+        answer, press = self._given
+        self.reply = self._search.answer(*key(1, 2), answer, "page", press)
+
+
+def stored_answer(config_dir: Path) -> tuple[str, bool]:
+    (held,) = state.duplicate_answers(user_state(config_dir))
+    return held.answer, held.revised
+
+
+@pytest.mark.parametrize("newer", ["skip", "different", "same"])
+def test_an_answer_that_a_newer_press_of_its_page_overtook_is_not_stored(
+    tmp_path: Path, newer: DuplicateChoice
+) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    reads = StalledReads(library)
+    search = library.build(reads)
+    late = LateAnswer(search, "same", ("a", 1))
+    assert reads.stalled.wait(10)
+    held = search.answer(*key(1, 2), newer, "page", ("a", 2))
+    assert held["superseded_by"] is None
+    reads.release.set()
+    late.join(10)
+    assert late.reply == {**held, "superseded_by": 2}
+    assert stored_answer(tmp_path) == (newer, False)
+    assert answered_blind(tmp_path) == [(newer, True)]
+
+
+@pytest.mark.parametrize("press", [None, ("b", 1)])
+def test_an_answer_of_another_page_or_a_script_has_no_order(tmp_path: Path, press: tuple[str, int] | None) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    reads = StalledReads(library)
+    search = library.build(reads)
+    late = LateAnswer(search, "same", press)
+    assert reads.stalled.wait(10)
+    search.answer(*key(1, 2), "skip", "page", ("a", 2))
+    reads.release.set()
+    late.join(10)
+    assert late.reply["superseded_by"] is None
+    assert stored_answer(tmp_path) == ("same", False)
+    overtaken = search.answer(*key(1, 2), "different", "page", ("a", 1))
+    assert (overtaken["answer"], overtaken["superseded_by"]) == ("same", 2)
+    assert stored_answer(tmp_path) == ("same", False)
+
+
+def test_an_equal_or_a_newer_press_is_stored_and_each_pair_has_its_own_order(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9, 0.95]))
+    library.run()
+    given: list[tuple[DuplicateChoice, int]] = [("skip", 3), ("skip", 3), ("same", 4)]
+    for answer, number in given:
+        assert library.search.answer(*key(1, 2), answer, "page", ("a", number))["superseded_by"] is None
+    library.search.answer(*key(3, 4), "different", "page", ("a", 1))
+    assert [held.answer for held in state.duplicate_answers(user_state(tmp_path))] == ["same", "different"]
+
+
+def test_two_answers_past_their_reads_are_compared_and_stored_one_after_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    store = state.answer_duplicate_pair
+    storing, release = threading.Event(), threading.Event()
+
+    def held_store(user: state.UserState, first: str, second: str, answer: DuplicateChoice, *rest: Any) -> Any:
+        if answer == "same":
+            storing.set()
+            assert release.wait(10)
+        return store(user, first, second, answer, *rest)
+
+    monkeypatch.setattr(state, "answer_duplicate_pair", held_store)
+    older = LateAnswer(library.search, "same", ("a", 1))
+    assert storing.wait(10)
+    newer = LateAnswer(library.search, "skip", ("a", 2))
+    newer.join(0.3)
+    release.set()
+    older.join(10)
+    newer.join(10)
+    assert stored_answer(tmp_path)[0] == "skip"
+
+
 def test_an_unknown_pair_is_not_answered(tmp_path: Path) -> None:
     library = Library(tmp_path, twins([0.9]))
     with pytest.raises(SuspectError) as refused:
@@ -723,8 +832,10 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
     assert [state.take_duplicate_seed(user_state(tmp_path)) for _ in range(3)] == [0, 1, 2]
 
 
-def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_reads: bool = True) -> TestClient:
-    environment = make_env(tmp_path)
+def make_client(
+    tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_reads: bool = True, sign_in: bool = False
+) -> TestClient:
+    environment = make_env(tmp_path, sign_in=sign_in)
     open_state(environment.config_dir).close()
     transport = stub.transport()
     return TestClient(
@@ -822,6 +933,59 @@ def test_an_answer_whose_photos_cannot_be_read_is_refused_and_not_stored(tmp_pat
         assert client.post("/api/duplicates/answers", json=body).status_code == 200
         (record,) = client.get("/api/decisions").json()["decisions"]
         assert (record["client"], record["detail"]["blind"]) == ("script", True)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [{"page": "a"}, {"press": 1}, {"page": "", "press": 1}, {"page": "a", "press": 0}, {"page": "a" * 65, "press": 1}],
+)
+def test_an_answer_takes_its_page_and_press_together_or_neither(tmp_path: Path, order: dict[str, Any]) -> None:
+    stub, reads = stub_with_a_copy()
+    body = {"first": asset_id(1), "second": asset_id(2), "answer": "same"}
+    with make_client(tmp_path, stub, reads) as client:
+        find_and_wait(client)
+        assert client.post("/api/duplicates/answers", json={**body, **order}).status_code == 422
+        assert client.get("/api/duplicates").json()["same"] == 0
+        newest = {**body, "answer": "skip", "page": "a", "press": 2}
+        assert client.post("/api/duplicates/answers", json=newest).json()["superseded_by"] is None
+        overtaken = client.post("/api/duplicates/answers", json={**body, "page": "a", "press": 1}).json()
+        assert (overtaken["answer"], overtaken["verdicts"], overtaken["superseded_by"]) == ("skip", None, 2)
+        assert client.post("/api/duplicates/answers", json=body).json()["superseded_by"] is None
+
+
+def test_every_response_carries_the_apps_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub, reads = stub_with_a_copy()
+    body = {"first": asset_id(1), "second": asset_id(2), "answer": "same"}
+    name, value = "ImmichMerge-Answer", "app"
+    with make_client(tmp_path, stub, reads) as client:
+        find_and_wait(client)
+        served = TestClient(client.app, raise_server_exceptions=False)
+
+        def answered(sent: Any = body) -> tuple[int, str | None]:
+            response = served.post("/api/duplicates/answers", json=sent)
+            return response.status_code, response.headers.get(name)
+
+        assert answered({**body, "first": asset_id(9)}) == (404, value)
+        assert answered({}) == (422, value)
+        stub.reads_fail = "Reading Immich's database failed: OperationalError"
+        assert answered() == (502, value)
+        stub.reads_fail = None
+        assert answered() == (200, value)
+        for path, status in (("/healthz", 200), ("/no-such-file", 404), ("/img/face/x", 503)):
+            response = served.get(path)
+            assert (response.status_code, response.headers.get(name)) == (status, value), path
+
+        def crash(*_args: object) -> None:
+            raise sqlite3.OperationalError("disk is full")
+
+        monkeypatch.setattr(state, "answer_duplicate_pair", crash)
+        assert answered() == (500, value)
+
+
+def test_a_sign_in_refusal_carries_the_apps_header(tmp_path: Path) -> None:
+    stub, reads = stub_with_a_copy()
+    refused = make_client(tmp_path, stub, reads, sign_in=True).post("/api/duplicates/answers", json={})
+    assert (refused.status_code, refused.headers.get("ImmichMerge-Answer")) == (401, "app")
 
 
 def test_an_answer_names_its_sender_and_no_other_value_is_taken(tmp_path: Path) -> None:
