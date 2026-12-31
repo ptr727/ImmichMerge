@@ -673,7 +673,7 @@ export interface SearchStep extends SearchResult {
 export interface TickSteps {
   duplicates?: ScanResult | { skipped: string };
   search?: SearchStep[];
-  clip?: ClipScanState | { skipped: string };
+  rotation?: RotationScanState | { skipped: string };
 }
 
 export type ClipState = "idle" | "running" | "finished" | "stopped" | "failed";
@@ -738,8 +738,7 @@ export interface RotationScanState {
   note: string | null;
   started_at: string | null;
   ended_at: string | null;
-  waiting: number | null;
-  limit: number;
+  started_by: "schedule" | "person" | null;
   unavailable: string | null;
 }
 

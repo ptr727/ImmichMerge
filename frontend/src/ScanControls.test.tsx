@@ -393,11 +393,11 @@ describe("the scan row's words", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
-  it("shows a paused rotation scan with a note and no alert, and a failed one with an alert", async () => {
-    const note = "Paused: 300 of its proposals wait for an answer.";
-    serve({ ...ROTATION_IDLE, run: "one", state: "finished", note });
-    render(<RotationScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("rotation-note").textContent).toBe(note));
+  it("shows a finished scan's note with no alert, and a failed one with an alert", async () => {
+    const note = "Nothing to score.";
+    serve({ ...IDLE, run: "one", state: "finished", note });
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-note").textContent).toBe(note));
     expect(screen.queryByRole("alert")).toBeNull();
     cleanup();
     serve({ ...ROTATION_IDLE, run: "two", state: "failed", error: "Immich failed: refused" });

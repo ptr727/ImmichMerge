@@ -70,7 +70,7 @@ Source = Literal["duplicates", "clip", "rotation", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
 FaceFilter = Literal["any", "at-most-one", "none"]
 
-SOURCES: tuple[Source, ...] = ("duplicates", "clip", "rotation", "import", "search", "flag")
+SOURCES: tuple[Source, ...] = ("rotation", "duplicates", "clip", "import", "search", "flag")
 STATUSES: tuple[Status, ...] = ("pending", "dismissed", "fixed", "partner fixed")
 TURNS = (90, 180, 270)
 ASSET_IDS_MAX = 100_000
@@ -516,14 +516,16 @@ def swapped_pairs(images: Sequence[DuplicateImage]) -> list[tuple[DuplicateImage
     return pairs
 
 
-def _sort_key(row: Suspect) -> tuple[int, int, float, str, str]:
+def _sort_key(row: Suspect) -> tuple[int, bool, bool, float, str, str]:
     """By source in `SOURCES` order, then confidence descending with none last, then age.
 
+    The rotation model's 180 degree proposals come after its others, since most are wrong.
     So a page is the same on every request.
     """
     confidence = row.confidence
     return (
         SOURCES.index(cast("Source", row.source)),
+        row.source == "rotation" and row.proposed_turn == 180,
         confidence is None,
         -(confidence or 0.0),
         row.created_at,
@@ -1394,31 +1396,6 @@ class Orientation:
             fixed = self._fixed(session, set(asset_ids))
             edited = session.edits(sorted(admitted))
         return admitted, admitted - fixed - set(edited), fixed
-
-    def proposals(self, source: Source) -> list[Suspect]:
-        """The pending rows of the source that hold a proposed turn, whatever status the tab shows."""
-        return [
-            row
-            for row in state.suspects(self._user)
-            if row.source == source and row.status == "pending" and row.proposed_turn is not None
-        ]
-
-    def waiting(self, source: Source) -> int:
-        """How many proposals of the source wait for an answer, each on a suspect the tab shows pending.
-
-        A photo with a turn accepted against the edits it has now is answered, applied or not.
-        """
-        wanted = self.proposals(source)
-        if not wanted:
-            return 0
-        partners = pair_partners(state.suspects(self._user))
-        accepted = {turn.asset_id: turn.edits_fingerprint for turn in state.accepted_turns(self._user)}
-        with self._reads.open() as session:
-            _, shown = self._shown(session, wanted, partners)
-            held = [asset_id for asset_id in shown if asset_id in accepted]
-            edits = session.edits(held) if held else {}
-        answered = {each for each in held if accepted[each] == edits_fingerprint(edits.get(each, []))}
-        return sum(status == "pending" and asset_id not in answered for asset_id, status in shown.items())
 
     def fixed_among(self, asset_ids: Sequence[str]) -> set[str]:
         """The named assets that have a fix, read live."""

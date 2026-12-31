@@ -4926,7 +4926,7 @@
                 "type": "object"
             },
             "RotationAnswer": {
-                "description": "The progress of a rotation model scan, and how many of its proposals wait for an answer.",
+                "description": "The progress of a rotation model scan.",
                 "properties": {
                     "added": {
                         "title": "Added",
@@ -4960,10 +4960,6 @@
                     },
                     "kept": {
                         "title": "Kept",
-                        "type": "integer"
-                    },
-                    "limit": {
-                        "title": "Limit",
                         "type": "integer"
                     },
                     "note": {
@@ -5014,6 +5010,21 @@
                         ],
                         "title": "Started At"
                     },
+                    "started_by": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "schedule",
+                                    "person"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Started By"
+                    },
                     "state": {
                         "$ref": "#/components/schemas/ClipState"
                     },
@@ -5039,17 +5050,6 @@
                     "updated": {
                         "title": "Updated",
                         "type": "integer"
-                    },
-                    "waiting": {
-                        "anyOf": [
-                            {
-                                "type": "integer"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Waiting"
                     }
                 },
                 "required": [
@@ -5066,8 +5066,7 @@
                     "note",
                     "started_at",
                     "ended_at",
-                    "waiting",
-                    "limit",
+                    "started_by",
                     "unavailable"
                 ],
                 "title": "RotationAnswer",
@@ -5256,17 +5255,6 @@
             },
             "ScheduleSteps": {
                 "properties": {
-                    "clip": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ClipAnswer"
-                            },
-                            {
-                                "$ref": "#/components/schemas/Skipped"
-                            }
-                        ],
-                        "title": "Clip"
-                    },
                     "duplicates": {
                         "anyOf": [
                             {
@@ -5277,6 +5265,17 @@
                             }
                         ],
                         "title": "Duplicates"
+                    },
+                    "rotation": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/RotationAnswer"
+                            },
+                            {
+                                "$ref": "#/components/schemas/Skipped"
+                            }
+                        ],
+                        "title": "Rotation"
                     },
                     "search": {
                         "items": {
@@ -6586,7 +6585,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "20"
+        "version": "21"
     },
     "openapi": "3.1.0",
     "paths": {

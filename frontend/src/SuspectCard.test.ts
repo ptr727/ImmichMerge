@@ -214,12 +214,12 @@ describe("descriptions", () => {
     );
   });
 
-  it("describes a CLIP suspect and lists the source right after duplicates", () => {
+  it("describes a CLIP suspect and lists the rotation model first", () => {
     expect(describeSuspect(suspect("c", { source: "clip", proposed_turn: 270 }), undefined)).toBe(
       "Photo c, from clip, confidence 0.80, proposed turn 270°, 0 faces",
     );
     expect(sourceLabel("clip")).toBe("CLIP");
-    expect(SOURCES.slice(0, 2)).toEqual(["duplicates", "clip"]);
+    expect(SOURCES.slice(0, 3)).toEqual(["rotation", "duplicates", "clip"]);
   });
 
   it("names a turn a detector gives beside the proposed one", () => {

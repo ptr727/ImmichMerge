@@ -1212,7 +1212,7 @@ test.describe("Orientation tab", () => {
   test("keeps a scan's failure readable on the closed line at every width, whatever else runs", async ({ page }) => {
     const run = { run: "1", state: "running", done: 4200, total: 100000, added: 0, updated: 0, kept: 0, unscored: 0, error: null, note: null, started_at: "2026-01-01T00:00:00+00:00", ended_at: null };
     await page.route("**/api/orientation/clip", (route) => route.fulfill({ json: { ...run, phase: "scoring", started_by: "person", classifier: null, model_check: null } }));
-    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ json: { ...run, state: "error", error: "Starting the machine learning service failed", phase: "library", waiting: 0, limit: 300, unavailable: null } }));
+    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ json: { ...run, state: "error", error: "Starting the machine learning service failed", phase: "library", started_by: "schedule", unavailable: null } }));
     await page.route("**/api/orientation/schedule", (route) => route.fulfill({ json: { interval_hours: 6, next_run_at: null, running: true, last: null } }));
     await openOrientation(page, SMALL);
     const failure = page.getByTestId("find-failure");

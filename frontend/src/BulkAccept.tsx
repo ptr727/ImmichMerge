@@ -10,7 +10,7 @@ import type { FaceFilter, Suspect, SuspectSource, SuspectsPage } from "./types";
 // The most suspects one listing answer holds.
 export const BULK_PAGE = 500;
 // The one source whose turns can be taken in bulk. A duplicate's turn depends on its partner, an imported row has no
-// record of the edits it was proposed against, the rotation model is on trial, and the rest propose none.
+// record of the edits it was proposed against, each rotation proposal waits for its own answer, and the rest propose none.
 export const BULK_SOURCE: SuspectSource = "clip";
 
 // The confidence a threshold field holds, or null where it is not a number from 0 to 1.

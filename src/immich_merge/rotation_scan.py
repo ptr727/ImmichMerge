@@ -3,9 +3,9 @@
 It runs in the background by the lifecycle of `background_scan`, beside a CLIP scan where one runs.
 It looks once at each photo's unedited thumbnail, and writes nothing to Immich.
 Each judged photo's opinion, and its proposal where there is one, land in one `state.db` transaction.
+Before it reads a picture, it proposes what stored opinions of photos with no queue row already say.
 """
 
-import contextlib
 import hashlib
 import os
 import threading
@@ -19,7 +19,6 @@ from PIL import Image
 from immich_merge import rotation_model, state
 from immich_merge.background_scan import (
     FAILED,
-    FINISHED,
     RUNNING,
     SKIP_RUN_LIMIT,
     BackgroundScan,
@@ -31,13 +30,11 @@ from immich_merge.background_scan import (
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImmichError
 from immich_merge.media import ImageDecodeError
-from immich_merge.orientation import Orientation, ReadFailedError, Source, SuspectError
+from immich_merge.orientation import Orientation, Source, SuspectError
 from immich_merge.rotation_model import Judgment, RotationModel, RotationModelError
 from immich_merge.state import Proposal, UserState
 
 SOURCE: Source = "rotation"
-LIMIT = 300
-"""The scan proposes no more while this many of its proposals wait for an answer."""
 BATCH = 100
 """How many photos one read of the edits, the fixes, and the change mark covers."""
 UNSET = "The rotation model is unavailable, since IMMICHMERGE_ROTATION_MODEL is not set"
@@ -76,7 +73,14 @@ class _Plan:
     stop: threading.Event = field(default_factory=threading.Event)
 
 
-class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
+@dataclass
+class RotationProgress(ProposalProgress):
+    """The scan's progress, and who started it."""
+
+    started_by: Literal["schedule", "person"] | None = None
+
+
+class RotationScan(BackgroundScan[_Plan, RotationProgress]):
     """The rotation scan: one at a time, in the background, with a state document the routes read.
 
     `queue` is None while the tab is unconfigured, and `unconfigured` then says why.
@@ -88,32 +92,22 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
     def __init__(
         self, user: UserState, queue: Orientation | None, environment: RotationEnvironment, unconfigured: str
     ) -> None:
-        super().__init__(ProposalProgress(), unconfigured)
+        super().__init__(RotationProgress(), unconfigured)
         self._user = user
         self._queue = queue
         self._environment = environment
         self._streak = 0
         self._passed = 0.0
-        self._waiting = 0
 
     def document(self) -> dict[str, Any]:
         """The progress as `api_models.RotationAnswer` describes it.
 
-        `waiting` counts its proposals that wait for an answer, None where Immich's database cannot be read.
         `unavailable` says why no scan can start for lack of the model file, None where the file is there.
         """
         return self._described(super().document())
 
-    def _final(self) -> dict[str, Any]:
-        with self._guard:
-            return self._snapshot()
-
     def _described(self, document: dict[str, Any]) -> dict[str, Any]:
-        waiting: int | None = None
-        if self._queue is not None:
-            with contextlib.suppress(ReadFailedError):
-                waiting = self._queue.bound(self._user.fixed()).waiting(SOURCE)
-        return {**document, "waiting": waiting, "limit": LIMIT, "unavailable": self._unavailable()}
+        return {**document, "unavailable": self._unavailable()}
 
     def _unavailable(self) -> str | None:
         path = self._environment.model_path
@@ -133,8 +127,8 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
     def _configured(self) -> bool:
         return self._queue is not None
 
-    def _started(self, run: str) -> ProposalProgress:
-        return ProposalProgress(run=run, state=RUNNING)
+    def _started(self, run: str) -> RotationProgress:
+        return RotationProgress(run=run, state=RUNNING, started_by="person")
 
     def _prepare(self) -> _Plan:
         path = self._environment.model_path
@@ -151,7 +145,7 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
         plan.images.close()
 
     def _scan(self, plan: _Plan) -> None:
-        """Judge the queued photos, then the rest by rising position, until the pause or the end.
+        """Propose from stored opinions, then judge the queued photos and then the rest by rising position.
 
         The mark covers every position below it, so queued photos the first phase left join the rest by theirs.
         A scan that runs out has judged all it could, so the mark then covers every photo it read.
@@ -159,6 +153,7 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
         assert self._queue is not None
         self._checkpoint(plan)
         queue = self._queue.bound(plan.user)
+        self._propose_stored(plan, queue)
         images = queue.image_ids()
         judged = state.judged_ids(plan.user, SOURCE, rotation_model.REVISION)
         wanted = sorted((each for each in images if each not in judged), key=position)
@@ -178,11 +173,44 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
         if images:
             state.advance_rotation_mark(plan.user, rotation_model.REVISION, max(map(position, images)))
 
+    def _propose_stored(self, plan: _Plan, queue: Orientation) -> None:
+        """Propose each stored opinion that the threshold makes a proposal, of a photo with no queue row.
+
+        The photo is admitted as a newly judged one is, so one edited or fixed since gets none.
+        """
+        wanted = [
+            opinion
+            for opinion in state.unqueued_opinions(plan.user, SOURCE, rotation_model.REVISION)
+            if rotation_model.is_proposal(Judgment(opinion.turn, opinion.confidence))
+        ]
+        detector = rotation_model.detector()
+        for start in range(0, len(wanted), BATCH):
+            self._checkpoint(plan)
+            batch = wanted[start : start + BATCH]
+            mark = state.change_mark(plan.user)
+            _, proposable, fixed = queue.proposable([opinion.asset_id for opinion in batch])
+            proposals = [
+                Proposal(
+                    opinion.asset_id,
+                    SOURCE,
+                    None,
+                    opinion.turn,
+                    opinion.confidence,
+                    opinion.edits_fingerprint,
+                    detector,
+                )
+                for opinion in batch
+                if opinion.asset_id in proposable
+            ]
+            counts = state.add_suspects(plan.user, proposals, fixed, mark)
+            self._add(added=counts.added, updated=counts.updated, kept=counts.kept)
+
     def _pass(self, plan: _Plan, queue: Orientation, asset_ids: Sequence[str], *, in_order: bool) -> Sequence[str]:
-        """Judge one phase's photos, and give back those it left. `in_order` is the phase of the mark and the pause.
+        """Judge one phase's photos, and give back those it left. `in_order` is the phase of the mark.
 
         Ten skips in a row end the scan in that phase, and only end the phase of the queued photos.
-        A skip holds the mark until a later photo is judged, so the failures that end a scan stay ahead of it.
+        A skip holds the mark until a later photo is judged, or the tenth in a row ends the scan.
+        The mark then passes them, so the next scan does not stop at the same place.
         """
         phase: Literal["queued", "library"] = "library" if in_order else "queued"
         if asset_ids:
@@ -192,12 +220,8 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
             batch = asset_ids[start : start + BATCH]
             mark = state.change_mark(plan.user)
             admitted, proposable, fixed = queue.proposable(batch)
-            if in_order:
-                self._waiting = queue.waiting(SOURCE)
             for index, asset_id in enumerate(batch, start):
                 self._checkpoint(plan)
-                if in_order:
-                    self._pause(queue)
                 if asset_id in admitted:
                     judged = self._judge(plan, asset_id, asset_id in proposable, fixed, mark)
                     self._add(done=1)
@@ -206,6 +230,7 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
                             continue
                         if not in_order:
                             return asset_ids[index + 1 :]
+                        state.advance_rotation_mark(plan.user, rotation_model.REVISION, position(asset_id))
                         raise EndedError(
                             FAILED,
                             f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing",
@@ -216,23 +241,6 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
                 if in_order and self._streak == 0:
                     state.advance_rotation_mark(plan.user, rotation_model.REVISION, position(asset_id))
         return ()
-
-    def _pause(self, queue: Orientation) -> None:
-        """End the scan while the limit of its proposals waits for an answer.
-
-        `_waiting` is the count read for the batch, plus what the scan has proposed since.
-        It is read again only where that reaches the limit, so an answer given meanwhile may be seen a batch late.
-        """
-        if self._waiting < LIMIT:
-            return
-        self._waiting = queue.waiting(SOURCE)
-        if self._waiting >= LIMIT:
-            raise EndedError(
-                FINISHED,
-                f"Paused: {self._waiting} of its proposals wait for an answer. "
-                "Run the CLIP scan before you answer them, "
-                "so that both opinions are stored. Then answer some, and start this scan again to continue.",
-            )
 
     def _judge(self, plan: _Plan, asset_id: str, proposable: bool, fixed: set[str], mark: state.ChangeMark) -> bool:
         """Judge one photo and store what the model says, or count it skipped and return False.
@@ -273,7 +281,6 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
         outcome = state.record_rotation_look(plan.user, opinion, proposal, fixed, mark)
         if outcome is not None:
             self._add(**{outcome: 1})
-            self._waiting += outcome != "kept"
         return True
 
     def _skip(self, asset_id: str) -> None:

@@ -1,9 +1,9 @@
 import { getJson, postJson } from "./api";
-import { clipCounts } from "./ClipScan";
 import { plural, scanNote, searchNote } from "./merge";
+import { rotationCounts } from "./RotationScan";
 import { ScanButton, ScanRow } from "./ScanControls";
 import { useScanRow } from "./scanPanel";
-import type { ClipScanState, Schedule, Tick } from "./types";
+import type { RotationScanState, Schedule, Tick } from "./types";
 import { useScanPoll, type ScanRefresh } from "./useScanPoll";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
@@ -14,21 +14,21 @@ export function intervalText(hours: number): string {
 
 export function tickLines(tick: Tick): string[] {
   const lines: string[] = [];
-  const { duplicates, search, clip } = tick.steps;
+  const { duplicates, search, rotation } = tick.steps;
   if (duplicates !== undefined) {
     lines.push("skipped" in duplicates ? `Duplicate scan skipped: ${duplicates.skipped}` : scanNote(duplicates));
   }
   for (const step of search ?? []) {
     lines.push(searchNote(step, `Smart search "${step.prompt}"`));
   }
-  if (clip !== undefined) lines.push(clipLine(clip));
+  if (rotation !== undefined) lines.push(rotationLine(rotation));
   return lines;
 }
 
-function clipLine(clip: ClipScanState | { skipped: string }): string {
-  if ("skipped" in clip) return `CLIP scan skipped: ${clip.skipped}`;
-  const why = clip.error ?? clip.note;
-  return `CLIP scan ${clip.state}, ${clipCounts(clip)}${why === null ? "" : `: ${why}`}`;
+function rotationLine(rotation: RotationScanState | { skipped: string }): string {
+  if ("skipped" in rotation) return `Rotation scan skipped: ${rotation.skipped}`;
+  const why = rotation.error ?? rotation.note;
+  return `Rotation scan ${rotation.state}, ${rotationCounts(rotation)}${why === null ? "" : `: ${why}`}`;
 }
 
 export function tickHeadline(tick: Tick): string {
@@ -74,12 +74,12 @@ export default function AutomaticScans({ onChanged }: Props) {
     <ScanRow
       testId="automatic-scans"
       label="Automatic scans"
-      about="Runs the duplicate scan, the smart searches, and the CLIP scan on a schedule."
+      about="Runs the duplicate scan, the smart searches, and the rotation scan on a schedule."
       running={schedule?.running === true}
       button={
         <ScanButton
           text="Scan now"
-          title="Run the scheduled scans now: the duplicate scan, the two smart searches, and the CLIP scan. They add suspects and change nothing in Immich, so dry run does not apply."
+          title="Run the scheduled scans now: the duplicate scan, the two smart searches, and the rotation scan. They add suspects and change nothing in Immich, so dry run does not apply."
           waiting={busy ? "A scan is already running" : null}
           onPress={scanNow}
         />

@@ -160,7 +160,7 @@ class UserContext:
             self._queue,
             unconfigured_reason,
             queue_status,
-            clip=self.clip,
+            rotation=self.rotation,
         )
 
         embeddings = duplicate_reads or clip_reads

@@ -4,7 +4,7 @@ One daemon thread runs a tick after startup and then one interval after each tic
 A tick skips itself while Immich's queue status shows it busy, and otherwise runs each step of `ScanSchedule` in order.
 It never uses the run slot, so a merge or an apply run goes on beside it.
 The schedule's run state is held in memory, and only the watermark is stored, in `state.db`.
-`STEPS` lists the tick's steps in order: duplicates, search, and the CLIP scan last.
+`STEPS` lists the tick's steps in order: duplicates, search, and the rotation scan last.
 """
 
 import threading
@@ -15,7 +15,6 @@ from typing import Any
 
 from immich_merge import state
 from immich_merge.background_scan import STOP_JOIN_SECONDS
-from immich_merge.clip_scan import ClipScan
 from immich_merge.immich_client import ImmichError
 from immich_merge.orientation import (
     SEARCH_PRESET_LIMIT,
@@ -26,10 +25,11 @@ from immich_merge.orientation import (
     busy_queues,
     utc_now,
 )
+from immich_merge.rotation_scan import RotationScan
 from immich_merge.state import UserState
 
 FIRST_TICK_DELAY = timedelta(minutes=5)
-CLIP_NOT_CONFIGURED = "The CLIP scan is not configured"
+ROTATION_NOT_CONFIGURED = "The rotation scan is not configured"
 TickStep = Callable[["TickContext"], tuple[str, Any]]
 
 
@@ -57,11 +57,11 @@ class TickContext:
         queue: Orientation,
         search_filter: dict[str, Any] | None,
         newest: str | None,
-        clip: ClipScan | None = None,
+        rotation: RotationScan | None = None,
         scheduled: bool = True,
     ) -> None:
         self.queue = queue
-        self.clip = clip
+        self.rotation = rotation
         self.scheduled = scheduled
         self.search_filter = search_filter
         self.newest = newest
@@ -87,26 +87,26 @@ def search_step(context: TickContext) -> tuple[str, Any]:
     return "search", results
 
 
-def clip_step(context: TickContext) -> tuple[str, Any]:
-    """One CLIP scan, run to its end, with the scan's state document as its answer.
+def rotation_step(context: TickContext) -> tuple[str, Any]:
+    """One rotation scan, run to its end, with the scan's state document as its answer.
 
     The step never fails the tick, since the watermark covers only the search step's window before it.
     A start that is refused or fails is recorded as skipped with its reason, a 409, a 503, a 502, or any other error.
     A scan that ends, finished, stopped, or failed, is recorded as its state document.
-    A persistent failure such as a model mismatch therefore never stalls the watermark.
+    A persistent failure therefore never stalls the watermark.
     """
-    scan = context.clip
+    scan = context.rotation
     if scan is None:
-        return "clip", {"skipped": CLIP_NOT_CONFIGURED}
+        return "rotation", {"skipped": ROTATION_NOT_CONFIGURED}
     try:
         handle = scan.begin(started_by="schedule" if context.scheduled else "person")
     except Exception as error:
-        return "clip", {"skipped": _reason(error)}
+        return "rotation", {"skipped": _reason(error)}
     handle.join()
-    return "clip", handle.final or scan.document()
+    return "rotation", handle.final or scan.document()
 
 
-STEPS: list[TickStep] = [duplicates_step, search_step, clip_step]
+STEPS: list[TickStep] = [duplicates_step, search_step, rotation_step]
 
 
 class ScanSchedule:
@@ -126,7 +126,7 @@ class ScanSchedule:
         steps: list[TickStep] | None = None,
         clock: Callable[[], datetime] = utc_now,
         first_delay: timedelta = FIRST_TICK_DELAY,
-        clip: ClipScan | None = None,
+        rotation: RotationScan | None = None,
     ) -> None:
         self._user = user
         self._interval = timedelta(hours=interval_hours)
@@ -136,7 +136,7 @@ class ScanSchedule:
         self._steps = STEPS if steps is None else steps
         self._clock = clock
         self._first_delay = first_delay
-        self._clip = clip
+        self._rotation = rotation
         self._stopped = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -264,7 +264,7 @@ class ScanSchedule:
             queue,
             None if stored is None else {"createdAt": {"gte": stored}},
             None if newest is None else watermark_text(newest),
-            self._clip,
+            self._rotation,
             scheduled,
         )
         steps: dict[str, Any] = {}

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AutomaticScans, { intervalText, tickHeadline, tickLines } from "./AutomaticScans";
-import type { ClipScanState, Schedule, Tick } from "./types";
+import { ROTATION_IDLE } from "./testStubs";
+import type { Schedule, Tick } from "./types";
 import { SCAN_IDLE_POLL_MS as SCHEDULE_IDLE_POLL_MS, SCAN_POLL_MS as SCHEDULE_POLL_MS } from "./useScanPoll";
 
 const TICK: Tick = {
@@ -100,34 +101,14 @@ describe("AutomaticScans", () => {
     expect(tickLines({ ...TICK, steps: { duplicates: { skipped: "A duplicate scan is already running" } } })).toEqual(["Duplicate scan skipped: A duplicate scan is already running"]);
   });
 
-  it("shows the CLIP step as skipped, finished, or failed with its error", () => {
-    const line = (clip: NonNullable<Tick["steps"]["clip"]>) => tickLines({ ...TICK, steps: { clip } });
-    const document: ClipScanState = {
-      run: null,
-      state: "idle",
-      phase: null,
-      done: 0,
-      total: 0,
-      added: 0,
-      updated: 0,
-      kept: 0,
-      unscored: 0,
-      error: null,
-      note: null,
-      started_at: null,
-      ended_at: null,
-      started_by: null,
-      classifier: null,
-      model_check: null,
-    };
-    expect(line({ skipped: "The CLIP scan is not configured" })).toEqual(["CLIP scan skipped: The CLIP scan is not configured"]);
-    expect(line({ ...document, state: "finished", note: "Paused: 300 proposals wait" })).toEqual(["CLIP scan finished, 0 added, 0 updated, 0 kept: Paused: 300 proposals wait"]);
-    const passed = { answers: 20, median_cosine: 0.995, below_floor_share: 0 };
-    expect(line({ ...document, state: "finished", phase: "confirming", done: 9, total: 9, added: 3, updated: 2, kept: 1, unscored: 4, model_check: passed })).toEqual([
-      "CLIP scan finished, 3 added, 2 updated, 1 kept, 4 unscored",
+  it("shows the rotation step as skipped, finished, or failed with its error", () => {
+    const line = (rotation: NonNullable<Tick["steps"]["rotation"]>) => tickLines({ ...TICK, steps: { rotation } });
+    expect(line({ skipped: "The rotation scan is not configured" })).toEqual(["Rotation scan skipped: The rotation scan is not configured"]);
+    expect(line({ ...ROTATION_IDLE, state: "finished", phase: "library", done: 9, total: 9, added: 3, updated: 2, kept: 1, unscored: 4 })).toEqual([
+      "Rotation scan finished, 3 added, 2 updated, 1 kept, 4 unscored",
     ]);
-    expect(line({ ...document, state: "failed", phase: "checking", done: 20, total: 20, error: "Model mismatch", model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } })).toEqual([
-      "CLIP scan failed, 0 added, 0 updated, 0 kept: Model mismatch",
+    expect(line({ ...ROTATION_IDLE, state: "failed", error: "Immich failed: refused" })).toEqual([
+      "Rotation scan failed, 0 added, 0 updated, 0 kept: Immich failed: refused",
     ]);
   });
 

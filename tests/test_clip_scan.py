@@ -31,7 +31,6 @@ from immich_merge.immich_client import (
 from immich_merge.immich_schema import SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED
 from immich_merge.media import CLOCKWISE
 from immich_merge.orientation import Orientation, SuspectError
-from immich_merge.orientation_schedule import TickContext, clip_step
 from immich_merge.postgres_source import EmbeddingChunk
 from immich_merge.state import Proposal
 
@@ -993,10 +992,6 @@ def test_a_stop_that_lands_during_the_preparation_is_honored(library: Library) -
 def test_no_scan_starts_after_shutdown(library: Library) -> None:
     library.scan.begin_shutdown()
     refused(library, 503, "shutting down")
-    assert clip_step(TickContext(library.queue, None, None, library.scan)) == (
-        "clip",
-        {"skipped": "The app is shutting down, so no CLIP scan starts"},
-    )
 
 
 def test_a_scan_opens_one_immich_client_and_closes_it_at_its_end(library: Library) -> None:
@@ -1312,6 +1307,3 @@ def test_a_malformed_service_url_is_an_ordinary_503(library: Library) -> None:
         "",
     )
     refused(library, 503, "No machine-learning service answered at: http://ml:30o3 (not a valid URL)")
-    step = clip_step(TickContext(library.queue, None, None, library.scan))
-    assert step[0] == "clip"
-    assert "http://ml:30o3" in step[1]["skipped"]
