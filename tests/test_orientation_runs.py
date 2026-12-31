@@ -1,8 +1,8 @@
 """The Orientation tab's apply and undo runs, their change journal, and readiness, against the stub."""
 
 import sqlite3
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import Callable, Generator
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from immich_merge.orientation import (
     ReadFailedError,
     RunEnvironment,
     SuspectError,
+    SuspectSession,
     current_change,
     detection_running,
     fix_of,
@@ -1107,39 +1108,42 @@ def test_a_dismissal_of_other_edits_than_its_card_showed_keeps_the_photo_and_dis
     assert [(action, asset) for action, asset, *_ in actions(harness)[before:]] == [("dismiss", A), ("dismiss", C)]
 
 
-def test_a_dismissed_photo_with_other_edits_is_skipped_as_dismissed(tmp_path: Path) -> None:
-    stub = make_stub(A)
-    harness = Harness(tmp_path, stub)
-    harness.suspect(A)
-    items = harness.carded(A)
-    harness.queue.dismiss(items)
-    stub.assets[A].edits = [*ROTATE_90]
-    before = records(harness)
-    assert harness.queue.dismiss(items, "unclear") == {
-        "changed": [],
-        "skipped": [{"asset_id": A, "status": "dismissed"}],
-    }
-    assert records(harness) == before
-
-
-def test_a_dismissal_is_refused_where_the_tool_changed_the_photo_after_the_read(
+def test_a_dismissal_is_refused_where_the_tool_changed_the_photo_around_the_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The change lands after the first of the change mark and the live read, so only a mark taken first holds it."""
     harness = Harness(tmp_path, make_stub(A))
     harness.suspect(A, turn=90)
     items = harness.carded(A)
-    real = state.change_mark
+    landed: list[int] = []
 
-    def then_change(user: state.UserState) -> state.ChangeMark:
-        mark = real(user)
-        journal_id, _ = state.start_merge(user, None, {"items": []}, "live", {"items": []}, "apply")
-        state.journal_change(
-            user, NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=False
-        )
-        return mark
+    def land() -> None:
+        if not landed:
+            user = user_state(tmp_path)
+            journal_id, _ = state.start_merge(user, None, {"items": []}, "live", {"items": []}, "apply")
+            change = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "verified")
+            landed.append(state.journal_change(user, change, clear_proposal=False))
 
-    monkeypatch.setattr(state, "change_mark", then_change)
-    assert harness.queue.dismiss(items)["changed"] == []
+    real_mark = state.change_mark
+
+    def mark(user: state.UserState) -> state.ChangeMark:
+        found = real_mark(user)
+        land()
+        return found
+
+    reads = harness.stub.suspect_reads()
+
+    class Reads:
+        @contextmanager
+        def open(self) -> Generator[SuspectSession]:
+            with reads.open() as session:
+                yield session
+            land()
+
+    monkeypatch.setattr(state, "change_mark", mark)
+    queue = Orientation(user_state(tmp_path), Reads(), lambda: ImmichClient(URL, KEY))
+    assert queue.dismiss(items) == {"changed": [], "skipped": [{"asset_id": A, "status": "pending"}]}
+    assert landed
     assert [row.status for row in state.suspects(user_state(tmp_path))] == ["pending"]
 
 

@@ -1142,6 +1142,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         onWalk((previous) => patchSeen(previous, id, { status: shown }), sentUnder);
         return;
       }
+      if (!restoring && shown === suspect.status) {
+        return storedSuspect(suspect, "pending").then((stored) => notTaken(text, stored ?? { status: shown }));
+      }
       notTaken(text, shown === null ? {} : { status: shown });
     },
     [forget, patch, onWalk, say, sayFailed, saved, nextStep, single],

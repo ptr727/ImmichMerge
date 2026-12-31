@@ -23,6 +23,7 @@ from test_orientation_api import make_client
 from immich_merge import replay, state
 from immich_merge.face_store import AssetEdit, AssetRecord, AssignmentSnapshot, FaceSnapshot, PersonRecord
 from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.orientation import turned_edits
 from immich_merge.workbench import Workbench
 
 REPLAY = {"ImmichMerge-Client": "replay"}
@@ -796,6 +797,32 @@ def test_a_planned_dismissal_names_the_edits_its_photo_has_here(tmp_path: Path) 
     assert bodies == [{"items": [item], "answer": "unclear"}]
     record = ok(client, "GET", "/api/decisions")["decisions"]
     assert [each["detail"]["edits_fingerprint"] for each in record if each["action"] == "dismiss"] == [fingerprint]
+
+
+def test_a_planned_dismissal_over_two_requests_keeps_each_photo_with_its_own_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("immich_merge.replay.ASSET_IDS_MAX", 2)
+    edits = {name: turned_edits([], turn) for name, turn in (("p", 90), ("q", 180), ("r", 270))}
+    client, stub = world(tmp_path, {}, {}, list(edits))
+    for name, turned_here in edits.items():
+        stub.assets[uid(f"here {name}")].edits = turned_here
+    export = document(
+        {},
+        {},
+        edits=edits,
+        dismissed_turns=[
+            {"asset_id": name, "answer": "upright", "edits_fingerprint": edits_fingerprint(each)}
+            for name, each in edits.items()
+        ],
+    )
+
+    plan = plan_of(client, export)
+
+    bodies = [each["body"] for each in plan["requests"] if each["path"] == "/api/orientation/dismiss"]
+    assert [len(body["items"]) for body in bodies] == [2, 1]
+    sent = {item["asset_id"]: item["edits_fingerprint"] for body in bodies for item in body["items"]}
+    assert sent == {uid(f"here {name}"): edits_fingerprint(each) for name, each in edits.items()}
 
 
 def linked(tmp_path: Path, *pairs: tuple[str, str]) -> None:

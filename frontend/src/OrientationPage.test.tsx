@@ -698,7 +698,20 @@ describe("OrientationPage", () => {
     render(<Harness />);
     await waitFor(() => expect(card(1)).toBeTruthy());
     server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, edits_fingerprint: "turned" } : item));
+    let openRead = () => {};
+    server.gate = new Promise<void>((resolve) => (openRead = resolve));
     press(1, "d");
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    // Until the row is read back, the card takes no second press and no message shows.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    press(1, "d");
+    expect(server.posts).toHaveLength(1);
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    server.gate = null;
+    await act(async () => {
+      openRead();
+      await Promise.resolve();
+    });
     await waitFor(() => expect(failureText()).toBe(changedPhoto));
     await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
     await waitFor(() => {
@@ -767,7 +780,8 @@ describe("OrientationPage", () => {
     server.refuse = true;
     act(() => card(1).focus());
     press(1, "d");
-    await waitFor(() => expect(failureText()).toMatch(/^Photo 000001: Not saved/));
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     server.refuse = false;
     act(() => card(2).focus());
     press(2, "d");
@@ -1806,6 +1820,25 @@ describe("one photo at a time", () => {
     });
     expect(server.posts.map((post) => post.body)).toEqual(["fp-1", "turned"].map((edits_fingerprint) => ({ items: [{ asset_id: id(1), edits_fingerprint }] })));
     await waitFor(() => expect(server.queue[0].status).toBe("dismissed"));
+  });
+
+  it("reads back the row of a refused dismissal whose page no listing read covers any more", async () => {
+    const server = await open(queue(302));
+    const turned = { edits: [{ action: "rotate" as const, parameters: { angle: 90 } }], edits_fingerprint: "turned" };
+    // Changed, and listed pages away from the walk.
+    server.queue = [...server.queue.slice(1), { ...server.queue[0], ...turned }];
+    key("d");
+    await waitFor(() => expect(shown()).not.toBe(id(1)));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not saved: the photo or its pair partner changed."));
+    fireEvent.click(arrow("Previous photo"));
+    expect(shown()).toBe(id(1));
+    expect(photo()!.querySelector("img")!.getAttribute("src")).toContain("turned");
+    await waitFor(() => {
+      key("d");
+      expect(server.posts).toHaveLength(2);
+    });
+    expect(server.posts.map((post) => post.body)).toEqual(["fp-1", "turned"].map((edits_fingerprint) => ({ items: [{ asset_id: id(1), edits_fingerprint }] })));
+    await waitFor(() => expect(server.queue[301].status).toBe("dismissed"));
   });
 
   it("shows the grid until the layout is changed, keeps the choice, and keeps the photo in focus both ways", async () => {

@@ -546,7 +546,8 @@ A record made before the field existed lacks the key.
 
 A record is written in the same transaction as its decision, so neither exists without the other.
 A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
-A photo the database read does not find is recorded with a null identity, `edits`, and fingerprint.
+A decision about turning a photo that the database read does not find is refused or skipped, and adds no record.
+A face a record holds, whose photo the read does not find, has a null identity.
 The photo is read from Immich's database just before that transaction, and a failed read refuses the decision with 502.
 A write to Immich cannot share the transaction.
 So the accept is recorded before the run and the outcome after the write, and the startup sweep records `interrupted`.
@@ -3985,7 +3986,8 @@ That is so after a filter change, in the grid, and while another tab is open.
 A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
 The photo there also has to have the edits the card showed.
 Otherwise the page says which answer is stored.
-A dismissal skipped because the photo changed says that the answer was not saved, and the next read shows the photo as it is.
+A dismissal skipped as still pending reads the photo's row back, and the card takes no answer until then.
+The page then says that the answer was not saved, and shows the photo as it is.
 A photo dismissed or corrected again after a failure stays on screen, since it may hold another answer.
 A turn accepted again for a photo with no stored answer goes on.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.

@@ -63,7 +63,7 @@ class AssetIdsBody(_Body):
     asset_ids: Annotated[list[str], Field(min_length=1, max_length=ASSET_IDS_MAX)]
 
 
-class DismissItem(_Body):
+class CardedPhoto(_Body):
     """One photo, with the edit fingerprint its card showed."""
 
     asset_id: str
@@ -73,22 +73,20 @@ class DismissItem(_Body):
 class DismissBody(_Body):
     """The photos a dismiss acts on, and what it says of them: already the right way up, or no clear way up."""
 
-    items: Annotated[list[DismissItem], Field(min_length=1, max_length=ASSET_IDS_MAX)]
+    items: Annotated[list[CardedPhoto], Field(min_length=1, max_length=ASSET_IDS_MAX)]
     answer: DismissAnswer = "upright"
 
 
-class TurnBody(DismissItem):
+class TurnBody(CardedPhoto):
     """One accepted turn, with the edit fingerprint its card showed."""
 
     turn: Literal[90, 180, 270]
 
 
-class CorrectBody(_Body):
+class CorrectBody(CardedPhoto):
     """A dismissed photo's new answer, with the edit fingerprint its card showed."""
 
-    asset_id: str
     answer: Literal["upright", "unclear", 90, 180, 270]
-    edits_fingerprint: Annotated[str, Field(min_length=1, max_length=128)]
 
 
 class ApplyBody(_Body):

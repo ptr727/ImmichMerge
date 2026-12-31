@@ -542,6 +542,28 @@
                 "title": "CandidatesAnswer",
                 "type": "object"
             },
+            "CardedPhoto": {
+                "additionalProperties": false,
+                "description": "One photo, with the edit fingerprint its card showed.",
+                "properties": {
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "edits_fingerprint": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "title": "Edits Fingerprint",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "edits_fingerprint"
+                ],
+                "title": "CardedPhoto",
+                "type": "object"
+            },
             "ChangeOutcome": {
                 "enum": [
                     "sent",
@@ -696,8 +718,8 @@
                 },
                 "required": [
                     "asset_id",
-                    "answer",
-                    "edits_fingerprint"
+                    "edits_fingerprint",
+                    "answer"
                 ],
                 "title": "CorrectBody",
                 "type": "object"
@@ -1052,7 +1074,7 @@
                     },
                     "items": {
                         "items": {
-                            "$ref": "#/components/schemas/DismissItem"
+                            "$ref": "#/components/schemas/CardedPhoto"
                         },
                         "maxItems": 100000,
                         "minItems": 1,
@@ -1064,28 +1086,6 @@
                     "items"
                 ],
                 "title": "DismissBody",
-                "type": "object"
-            },
-            "DismissItem": {
-                "additionalProperties": false,
-                "description": "One photo, with the edit fingerprint its card showed.",
-                "properties": {
-                    "asset_id": {
-                        "title": "Asset Id",
-                        "type": "string"
-                    },
-                    "edits_fingerprint": {
-                        "maxLength": 128,
-                        "minLength": 1,
-                        "title": "Edits Fingerprint",
-                        "type": "string"
-                    }
-                },
-                "required": [
-                    "asset_id",
-                    "edits_fingerprint"
-                ],
-                "title": "DismissItem",
                 "type": "object"
             },
             "Dismissal": {
