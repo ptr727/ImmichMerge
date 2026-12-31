@@ -1,15 +1,22 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import UpdateNotice, { forgetFirstVersion } from "./UpdateNotice";
+import UpdateNotice from "./UpdateNotice";
 import { POLL_MS, usePolled } from "./usePolled";
 
 const SENTENCE = "ImmichMerge was updated. Reload this page to use the new version.";
 
-beforeEach(() => vi.useFakeTimers());
+function builtAs(version: string | null) {
+  document.head.innerHTML = version === null ? "" : `<meta name="immichmerge-version" content="${version}">`;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  builtAs("1.0.0");
+});
 
 afterEach(() => {
   cleanup();
-  forgetFirstVersion();
+  builtAs(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -85,14 +92,22 @@ describe("UpdateNotice", () => {
     expect(announced()).toBe("");
   });
 
-  it("remembers the first version when the app around it is mounted again", async () => {
-    serve("1.0.0", "1.0.1");
-    render(<Polled />);
-    await poll(0);
-    cleanup();
+  it("says so at the first answer in a page the browser brought back from before the update", async () => {
+    serve("1.0.1");
     render(<Polled />);
     await poll(0);
     expect(notice()).not.toBeNull();
+    expect(announced()).toBe(SENTENCE);
+  });
+
+  it("shows nothing in a page whose build was given no version", async () => {
+    builtAs(null);
+    serve("1.0.0", "1.0.1");
+    render(<Polled />);
+    await poll(0);
+    await poll();
+    expect(notice()).toBeNull();
+    expect(announced()).toBe("");
   });
 
   it("reloads the page from its button, and not before", async () => {

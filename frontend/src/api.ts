@@ -228,7 +228,7 @@ export const stopDuplicates = (signal?: AbortSignal, run?: string): Promise<Dupl
 export const readDuplicateQueue = (limit: number, signal?: AbortSignal): Promise<{ pairs: DuplicatePair[] }> =>
   getJson<{ pairs: DuplicatePair[] }>(`${DUPLICATES_URL}/queue?limit=${limit}`, signal);
 
-// The app puts this on every response, so an error without it comes from a proxy in front of it.
+// The app puts this on every response, so a reply without it comes from a proxy in front of it.
 export const APP_HEADER = "ImmichMerge-Answer";
 
 // Names this load of the page, within which the server keeps the answers in the order of their presses.
@@ -245,12 +245,7 @@ export class ProxyError extends Error {
 // Fails with an ApiError only where the app itself refused the answer, which then stored nothing.
 export async function answerDuplicate(pair: DuplicatePair, answer: DuplicateChoice, press: number, signal?: AbortSignal): Promise<DuplicateResult> {
   const response = await requestJson("POST", `${DUPLICATES_URL}/answers`, { first: pair.first, second: pair.second, answer, page: PAGE_ID, press }, signal);
-  if (response.headers.has(APP_HEADER)) return readAnswer<DuplicateResult>(response);
-  if (!response.ok) throw new ProxyError(response.status);
-  try {
-    return await readAnswer<DuplicateResult>(response);
-  } catch (error) {
-    // A proxy's own page, such as its sign-in, can come with a 200.
-    throw error instanceof SyntaxError ? new ProxyError(response.status) : error;
-  }
+  // A proxy's own page, such as its sign-in, can come with a 200 and as JSON.
+  if (!response.headers.has(APP_HEADER)) throw new ProxyError(response.status);
+  return readAnswer<DuplicateResult>(response);
 }

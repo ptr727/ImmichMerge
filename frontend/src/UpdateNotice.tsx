@@ -3,19 +3,15 @@ import { buttonClass } from "./Modal";
 
 const SENTENCE = "ImmichMerge was updated. Reload this page to use the new version.";
 
-let firstVersion: string | null = null;
-
-export function forgetFirstVersion(): void {
-  firstVersion = null;
-}
+// The version the page was built as, which vite.config.ts writes into it, and null for a build that was given none.
+// A browser can bring back a page from before an upgrade, and that page still names its own version.
+const builtVersion = (): string | null => document.querySelector<HTMLMetaElement>('meta[name="immichmerge-version"]')?.content ?? null;
 
 export default function UpdateNotice({ version }: { version: string | undefined }) {
+  const [built] = useState(builtVersion);
   const [latest, setLatest] = useState<string | null>(null);
-  if (version && version !== latest) {
-    firstVersion ??= version;
-    setLatest(version);
-  }
-  const updated = latest !== null && latest !== firstVersion;
+  if (version && version !== latest) setLatest(version);
+  const updated = built !== null && latest !== null && latest !== built;
   return (
     <>
       <p role="status" className="sr-only">

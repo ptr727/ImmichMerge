@@ -1469,10 +1469,11 @@ describe("two saves of one pair, answered in any order", () => {
     expect(cardText(1)).toBe("Not known to be saved: the server did not answer. Press an answer again.");
   });
 
-  it("names the status of a proxy's page that comes with a 200", async () => {
+  it.each(["HTML", "JSON"])("names the status of a proxy's %s page that comes with a 200", async (kind) => {
     const { server, requests } = await model();
     fireEvent.click(button("same"));
-    await requests[0].garble();
+    if (kind === "HTML") await requests[0].garble();
+    else await requests[0].respond(200, { first: pair(1).first, second: pair(1).second, answer: "same", category: "resized", verdicts: null, superseded_by: null }, {});
     expect(server.stored).toBeNull();
     expect(cardText(1)).toBe(between(200));
   });
@@ -1942,6 +1943,21 @@ describe("Duplicates grid results", () => {
     expect(posted(server)).toEqual([[pair(1).first, "same"]]);
   });
 
+  it("hands the focus to the next card at Show more pairs, pressed in the moment an answer shows", async () => {
+    const server = await grid(1);
+    server.queue.push(pair(2));
+    // It runs as soon as the page has changed, before the effects of that render that wait for a paint.
+    const observer = new MutationObserver(() => {
+      if (!cardText(1)?.includes("Answer: Skipped")) return;
+      observer.disconnect();
+      fireEvent.click(screen.getByRole("button", { name: "Show more pairs" }), { detail: 1 });
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    type("k");
+    await waitFor(() => expect(cardKeys()).toEqual([keyOf(2)]));
+    await waitFor(() => expect(focused()).toBe(keyOf(2)));
+  });
+
   it("keeps a card at Show more pairs whose changed answer failed or is still being saved", async () => {
     const server = await grid(3);
     type("s");
@@ -2044,21 +2060,45 @@ describe("Duplicates results until the grid has read the queue", () => {
     expect(grids()).not.toMatch(RESULT);
   });
 
-  it("shows none while a read is under way, over changes of layout", async () => {
-    const server = await grid(1);
+  // Holds each later read of the queue until the returned function is called.
+  function holdReads() {
     const rest = globalThis.fetch;
     let release = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.startsWith("/api/duplicates/queue") ? gate.then(() => rest(url, init)) : rest(url, init)));
+    return () => act(async () => release());
+  }
+
+  it("shows none while a read is under way, over changes of layout", async () => {
+    await two("s", "d");
+    press("b");
+    const release = holdReads();
+    for (let visit = 0; visit < 2; visit += 1) {
+      layout("Grid");
+      expect(cardKeys()).toEqual([keyOf(2)]);
+      expect(cardText(2)).toContain("Answer: Different");
+      expect(grids()).not.toMatch(RESULT);
+      layout("One at a time");
+    }
+    layout("Grid");
+    await release();
+    await waitFor(() => expect(cardKeys()).toHaveLength(3));
+    expect(grids()).not.toMatch(RESULT);
+  });
+
+  it("keeps a result already shown while a read is under way, over changes of layout", async () => {
+    const server = await grid(1);
     type("s");
     await waitFor(() => expect(cardText(1)).toContain("alignment"));
     server.queue.push(pair(2), pair(3));
     server.doc = { ...server.doc, waiting: 2, done: 3 };
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.startsWith("/api/duplicates/queue") ? gate.then(() => rest(url, init)) : rest(url, init)));
+    const release = holdReads();
     layout("One at a time");
     layout("Grid");
     expect(cardText(1)).toContain("alignment");
-    await act(async () => release());
+    await release();
     await waitFor(() => expect(cardKeys()).toHaveLength(3));
+    expect(cardText(1)).toContain("alignment");
   });
 
   it("shows none when a dropped pair leaves only answered cards before the queue is read again", async () => {

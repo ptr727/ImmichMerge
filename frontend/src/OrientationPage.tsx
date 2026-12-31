@@ -1422,16 +1422,17 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     });
   };
   // The pressed button leaves with its filter, so the view takes the focus, in the grid once the new listing is read.
-  const cleared = useRef(false);
+  // It holds the filter the name was pressed under, whose own effects can run only after the press.
+  const cleared = useRef<string | null>(null);
   useEffect(() => {
-    if (!cleared.current || total === null) return;
-    cleared.current = false;
+    if (cleared.current === null || cleared.current === filterKey || total === null) return;
+    cleared.current = null;
     if (document.activeElement === document.body) focusPage();
   }, [total, filterKey, focusPage]);
   const clearFilter = (patch: Partial<SuspectQuery>) => {
     setQuery(patch);
     if (single) focusPage();
-    else cleared.current = true;
+    else cleared.current = filterKey;
   };
   const chips = <FilterChips query={query} onClear={clearFilter} />;
   const accepted = acceptedEntries(review);

@@ -8,19 +8,27 @@ const SIZES = [
 ];
 const NAME = "Constructed Admin";
 
+const BUILT = "998.0.0";
+const NEWER = "999.0.0";
+
 interface Server {
-  updated: boolean;
+  version: string;
+  page: string;
 }
 
 async function serve(page: Page, theme: "dark" | "light"): Promise<Server> {
-  const server: Server = { updated: false };
-  let answered = 0;
+  const server: Server = { version: BUILT, page: BUILT };
+  // The specs run on a build that was given no version, so the page gets one here.
+  await page.route((url) => url.pathname === "/", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace("<head>", `<head><meta name="immichmerge-version" content="${server.page}">`) });
+  });
   await page.route("**/api/session", (route) => route.fulfill({ json: { required: true, signed_in: true, name: NAME } }));
   await page.route("**/api/status", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { tool: { version: string }; settings: { theme: string } };
     body.settings.theme = theme;
-    if (answered++ > 0 && server.updated) body.tool.version = "999.0.0";
+    body.tool.version = server.version;
     await route.fulfill({ response, json: body });
   });
   return server;
@@ -52,7 +60,7 @@ for (const size of SIZES) {
         const main = await boxOf(page, "main");
         const header = await boxOf(page, "header");
 
-        server.updated = true;
+        server.version = NEWER;
         await expect(notice(page)).toBeVisible({ timeout: 15_000 });
         await expect(page.getByRole("group", { name: SENTENCE })).toBeVisible();
         expect((await boxOf(page, "main")).y).toBe(main.y);
@@ -77,7 +85,7 @@ test("Reload keeps the address, and the new page says nothing", async ({ page })
   await page.goto(`${SMALL}/#/settings`);
   await expect(page.getByRole("heading", { name: "Settings", level: 2 })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  server.updated = true;
+  server.version = server.page = NEWER;
   await expect(notice(page)).toBeVisible({ timeout: 15_000 });
   const loaded = page.waitForEvent("load");
   await page.getByRole("button", { name: "Reload" }).click();
@@ -85,4 +93,12 @@ test("Reload keeps the address, and the new page says nothing", async ({ page })
   await expect(page).toHaveURL(`${SMALL}/#/settings`);
   await expect(page.getByRole("heading", { name: "Settings", level: 2 })).toBeVisible();
   await expect(notice(page)).toHaveCount(0);
+});
+
+test("a page from before the update says so at its first answer", async ({ page }) => {
+  const server = await serve(page, "dark");
+  server.version = NEWER;
+  await page.goto(`${SMALL}/#/settings`);
+  await expect(page.getByRole("heading", { name: "Settings", level: 2 })).toBeVisible();
+  await expect(notice(page)).toBeVisible();
 });

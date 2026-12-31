@@ -356,7 +356,8 @@ A run that is already going keeps the dry run and chunk size it started with.
 
 A new version can change the layout of `state.db`, and does so by itself when it first starts.
 An older version cannot use the changed file, so copy `state.db` before each upgrade.
-After an upgrade, an open page says in its header that ImmichMerge was updated, if it was ever signed in or needs no sign-in.
+After an upgrade, an open page says in its header that ImmichMerge was updated.
+With sign-in on, it says so once you are signed in.
 Select **Reload** there to use the new version.
 Run this in the directory that holds `immich-merge.yml`.
 The first command prints the version you run now, which you need to go back to it.
@@ -740,7 +741,7 @@ You can change its answer there, with the same effect on the export.
 **Show more pairs** takes the answered cards away and shows the next ones.
 An answer that could not be saved is named, and its card stays unanswered.
 A save that gets no reply in 15 seconds is named as not known to be saved, and the next answers go on.
-So is one that a proxy between the page and the tool answers with an error, and its HTTP status is named.
+So is one that a proxy between the page and the tool answers itself, and the HTTP status of its reply is named.
 Press an answer again then, and note that a different one, a skip included, may leave the pair out of the export.
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.

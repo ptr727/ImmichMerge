@@ -504,10 +504,12 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   // The time of the last move between the views, for the second click of a double click.
   const switched = useRef(0);
   // The card to take the focus once it is on screen, or the one Tab reaches where `key` is null.
-  const wantedFocus = useRef<{ key: string | null; scroll: boolean } | null>({ key: null, scroll: true });
+  // `drawn` is set once the page is drawn after the press, since an earlier draw's effect can run only after it.
+  const wantedFocus = useRef<{ key: string | null; scroll: boolean; drawn?: boolean } | null>({ key: null, scroll: true });
   const tabRef = useRef(tabKey);
   useLayoutEffect(() => {
     tabRef.current = tabKey;
+    if (wantedFocus.current !== null) wantedFocus.current.drawn = true;
   });
   const focusCard = (cardKey: string, scroll: boolean) => {
     setFocus(cardKey);
@@ -522,7 +524,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   useEffect(() => {
     const wanted = wantedFocus.current;
     const cardKey = wanted?.key ?? tabKey;
-    if (!grid || wanted === null || cardKey === null) return;
+    if (!grid || wanted?.drawn !== true || cardKey === null) return;
     const element = cardElement(cardKey);
     if (element === null || document.querySelector('[aria-modal="true"]') || document.activeElement?.closest("input, textarea, select")) return;
     element.focus({ preventScroll: true });
