@@ -10,21 +10,20 @@ import signal
 import subprocess
 import sys
 import time
-from functools import partial
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import numpy as np
 import pytest
 import rotation_bench as bench
-import turn_classifier as training
-from clip_spike import percent, score
+from bench_common import RunEndedError
 from numpy.typing import ArrayLike, NDArray
 from PIL import Image
-from tier2_corpus import replace_file
-from turn_classifier import Photo, StepError, embedding_path, save_array
+from rotation_bench import Photo
 
-from immich_merge.clip_detector import TurnClassifier, split_assets
+from immich_merge.background_scan import ScanEndedError
 from immich_merge.media import CLOCKWISE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -179,7 +178,7 @@ def test_an_answer_becomes_the_turn_needed(answer: str, applied: bool, output: A
 )
 def test_an_answer_that_is_not_four_probabilities_ends_the_run(output: list[float]) -> None:
     kind = bench.ModelKind(8, "letterbox", "probabilities", True)
-    with pytest.raises(StepError, match="4 numbers"):
+    with pytest.raises(RunEndedError, match="4 numbers"):
         bench.needed_probabilities(np.array([output]), kind)
 
 
@@ -188,7 +187,7 @@ def test_an_answer_that_is_not_360_probabilities_ends_the_run(degrees: dict[int,
     kind = bench.ModelKind(8, "letterbox", "degrees", True)
     output = np.zeros(360)
     output[list(degrees)] = list(degrees.values())
-    with pytest.raises(StepError, match="360 numbers"):
+    with pytest.raises(RunEndedError, match="360 numbers"):
         bench.needed_probabilities(output, kind)
 
 
@@ -198,11 +197,140 @@ def test_an_answer_off_by_rounding_is_scaled_to_probabilities(output: list[float
     assert bench.needed_probabilities(np.array([output]), kind).sum() == pytest.approx(1)
 
 
-def test_the_tested_photos_are_the_ones_training_holds_out_and_every_turned_one() -> None:
-    upright = [f"u{i:02}" for i in range(20)]
-    photos = [*(photo(image_id) for image_id in upright), photo("t1", 90)]
+def test_the_tested_photos_are_the_held_out_upright_ones_and_every_turned_one() -> None:
+    photos = [*(photo(f"u{i:02}") for i in range(20)), photo("t1", 90)]
     tested = [entry.image_id for entry in bench.tested_photos(photos, seed=0)]
-    assert tested == [*split_assets(upright, 0)[1], "t1"]
+    assert tested == ["u02", "u04", "u06", "u19", "t1"]
+
+
+def test_the_held_out_share_is_by_id_deterministic_and_order_free() -> None:
+    ids = [f"photo{i}" for i in range(50)]
+    held = bench.held_out(ids, 7)
+    assert len(held) == 10
+    assert held <= set(ids)
+    assert bench.held_out(list(reversed(ids)), 7) == held
+    assert bench.held_out(ids, 8) != held
+    assert bench.held_out([i for i in ids for _ in range(4)], 7) == held
+
+
+@pytest.mark.parametrize(("ids", "count"), [([], 0), (["a"], 0), (["a", "b"], 1)])
+def test_a_tiny_set_holds_one_out_where_another_stays(ids: list[str], count: int) -> None:
+    assert len(bench.held_out(ids, 0)) == count
+
+
+def test_zero_probabilities_do_not_break_the_four_looks_and_a_tie_is_upright() -> None:
+    zeros = np.zeros((1, 4, 4))
+    zeros[:, :, 0] = 1.0
+    assert np.isfinite(bench.turn_probabilities(zeros)).all()
+    flat = np.full((1, 4, 4), 0.25)
+    assert bench.turn_probabilities(flat).tolist() == [[0.25, 0.25, 0.25, 0.25]]
+    assert bench.four_looks(flat).tolist() == [0]
+    with pytest.raises(ValueError, match="shape"):
+        bench.turn_probabilities(np.ones((2, 3, 4)))
+
+
+def photo_list(path: Path, photos: list[Photo]) -> str:
+    text = "".join(json.dumps(vars(entry)) + "\n" for entry in photos)
+    path.write_text(text, encoding="ascii")
+    return text
+
+
+def test_the_photo_list_reads_back_and_a_bad_one_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "photos.jsonl"
+    named = Photo("a2", "test", 90, "https://license.example", "\u5199\u771f\u5bb6 \u00e9", "https://photos.example/x")
+    photos = [photo("a1"), named]
+    good = photo_list(path, photos)
+    assert bench.read_photos(path) == photos
+    for bad, reason in (
+        (good.replace("image_id", "id"), "not a photo list"),
+        ("image_id,subset\n", "not a photo list"),
+        (good.replace("a2", "a1"), "twice"),
+        (good.replace("a2", "../a2"), "letters and digits"),
+    ):
+        path.write_text(bad, encoding="utf-8")
+        with pytest.raises(RunEndedError, match=reason):
+            bench.read_photos(path)
+
+
+def test_the_committed_photo_list_reads() -> None:
+    photos = bench.read_photos(SCRIPT.with_name("turn_classifier_photos.jsonl"))
+    assert {entry.turn for entry in photos} == {0, 90, 180, 270}
+
+
+def fetch_with(
+    folder: Path, handler: Callable[[httpx.Request], httpx.Response], calls: list[str] | None = None
+) -> bytes:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if calls is not None:
+            calls.append(str(request.url))
+        return handler(request)
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as http:
+        return bench.fetch_photo(http, photo("a1"), folder)
+
+
+def test_a_photo_is_downloaded_once(tmp_path: Path) -> None:
+    calls: list[str] = []
+    for _ in range(2):
+        assert fetch_with(tmp_path, lambda _r: httpx.Response(200, content=b"jpeg"), calls) == b"jpeg"
+    assert calls == [f"{bench.PHOTO_HOST}/test/a1.jpg"]
+
+
+def test_a_refused_photo_is_skipped_and_a_failed_host_ends_the_run(tmp_path: Path) -> None:
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    with pytest.raises(bench.AssetSkippedError):
+        fetch_with(tmp_path, lambda _r: httpx.Response(404))
+    with pytest.raises(ScanEndedError, match="503"):
+        fetch_with(tmp_path, lambda _r: httpx.Response(503))
+    with pytest.raises(ScanEndedError, match="ConnectError"):
+        fetch_with(tmp_path, unreachable)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("exif", [b"Exif\0\0XXXXXXXXXXXX", b"Exif\0\0II*\0"])
+def test_a_photo_with_malformed_exif_is_skipped(exif: bytes) -> None:
+    """The JPEG states a density, since Pillow reads the EXIF on opening one that does not."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 6), "navy").save(buffer, format="JPEG", dpi=(72, 72), exif=exif)
+    with pytest.raises(bench.AssetSkippedError):
+        bench.check_orientation(buffer.getvalue())
+
+
+def test_bytes_that_are_no_picture_are_skipped_by_the_orientation_check() -> None:
+    with pytest.raises(bench.AssetSkippedError):
+        bench.check_orientation(b"not an image")
+
+
+def test_answering_skips_a_photo_that_fails_alone_and_resumes(tmp_path: Path) -> None:
+    images = {"a1": scene(), "a2": b"not an image", "a3": scene(exif=6), "a4": scene(exif=1)}
+    photos = [photo(image_id) for image_id in images]
+    looks: list[tuple[int, int]] = []
+
+    def fetch(entry: Photo) -> bytes:
+        if entry.image_id != "a2":
+            bench.check_orientation(images[entry.image_id])
+        return images[entry.image_id]
+
+    def answer(image: Image.Image) -> NDArray[np.float32]:
+        looks.append(image.size)
+        return np.full(4, 0.25, dtype=np.float32)
+
+    def path_of(image_id: str) -> Path:
+        return tmp_path / f"{image_id}.npy"
+
+    def run() -> dict[str, int]:
+        return bench.answer_photos(photos, fetch, answer, path_of, 2)
+
+    assert run() == {"EXIF orientation": 1, "undecodable photo": 1}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a1.npy", "a4.npy"]
+    assert len(looks) == 8
+    run()
+    assert len(looks) == 8
+    kept, turns = bench.load_turns(photos, path_of)
+    assert [entry.image_id for entry in kept] == ["a1", "a4"]
+    assert turns.shape == (2, 4, 4)
 
 
 def test_a_thumbnail_has_a_short_edge_of_250_and_never_grows() -> None:
@@ -262,27 +390,15 @@ def test_the_report_scores_each_method() -> None:
     assert behind[1:4] == ["0.0%", "0.0%", "83.3%"]
 
 
-def test_the_classifier_measures_match_the_ones_training_reports() -> None:
-    """The committed figures come from `turn_classifier.py`, so both scripts have to agree on one set of encodes."""
-    rng = np.random.default_rng(3)
-    classifier = TurnClassifier(rng.normal(size=(6, 4)) * 4, np.zeros(4))
-    encodes = rng.normal(size=(40, 4, 6)).astype(np.float32)
-    needed = [0] * 25 + [90] * 5 + [180] * 5 + [270] * 5
-    answers = classifier.predict_proba(encodes.reshape(-1, 6)).reshape(40, 4, 4)
-    sample = bench.Sample.of([photo(f"p{i}", turn) for i, turn in enumerate(needed)])
-
-    scores = score(classifier, encodes[:25])
-    turned = training.score_turned(classifier, encodes[25:], needed[25:])
-    expected = [
-        scores.accuracy,
-        np.mean(list(scores.angle_share.values())),
-        scores.caught,
-        scores.upright_candidates,
-        np.mean([entry.caught for entry in turned]),
-        np.mean([entry.right for entry in turned]),
-    ]
-    row = bench.classifier_row("clip", answers, sample, 0.25)
-    assert row.strip("| ").split(" | ")[1:] == [percent(float(value)) for value in expected]
+def test_the_classifier_measures_are_shares_of_each_group() -> None:
+    answers = sure(0, 0, 1, 2, 2)
+    answers[1, 0] = [0.1, 0.7, 0.1, 0.1]
+    answers[3, 0] = [0.5, 0.1, 0.3, 0.1]
+    answers[4, 0] = [0.3, 0.4, 0.2, 0.1]
+    needed = [photo("t1", 90), photo("t2", 270), photo("t3", 180)]
+    sample = bench.Sample.of([photo("u1"), photo("u2"), *needed])
+    row = bench.classifier_row("run", answers, sample, 0.25)
+    assert row.strip("| ").split(" | ")[1:] == ["87.5%", "100.0%", "100.0%", "50.0%", "33.3%", "66.7%"]
 
 
 def test_the_matched_row_allows_no_more_upright_photos_than_asked() -> None:
@@ -328,7 +444,7 @@ def test_a_manifest_names_a_photo_by_either_id_or_as_replaced() -> None:
         {"replaces": None},
     ]
     assert bench.named_photos([json.dumps(row) for row in rows], photos) == {"aa", "bb", "ee", "ff", "gg"}
-    with pytest.raises(StepError, match="not a row"):
+    with pytest.raises(RunEndedError, match="not a row"):
         bench.named_photos(["[1]"], photos)
 
 
@@ -336,9 +452,9 @@ def test_a_runtime_that_is_missing_says_how_to_add_it(monkeypatch: pytest.Monkey
     model = tmp_path / "model.onnx"
     model.write_bytes(b"x")
     monkeypatch.setitem(sys.modules, "openvino", None)
-    with pytest.raises(StepError, match="uv run --with openvino"):
+    with pytest.raises(RunEndedError, match="uv run --with openvino"):
         bench.load_model(model, "openvino", 1)
-    with pytest.raises(StepError, match="opencv cannot load"):
+    with pytest.raises(RunEndedError, match="opencv cannot load"):
         bench.load_model(model, "opencv", 1)
 
 
@@ -369,16 +485,16 @@ def test_a_file_the_table_does_not_list_is_refused(tmp_path: Path) -> None:
     write_table(table, model)
     assert bench.check_listed(model, table) == hashlib.sha256(b"one").hexdigest()
     model.write_bytes(b"two")
-    with pytest.raises(StepError, match="does not list"):
+    with pytest.raises(RunEndedError, match="does not list"):
         bench.check_listed(model, table)
-    with pytest.raises(StepError, match="no file at"):
+    with pytest.raises(RunEndedError, match="no file at"):
         bench.check_listed(tmp_path / "none.onnx", table)
     split = tmp_path / "model.xml"
     split.write_bytes(b"one")
-    with pytest.raises(StepError, match="second file"):
+    with pytest.raises(RunEndedError, match="second file"):
         bench.check_listed(split, table)
     table.write_text("[1]\n", encoding="utf-8")
-    with pytest.raises(StepError, match="not a file entry"):
+    with pytest.raises(RunEndedError, match="not a file entry"):
         bench.check_listed(model, table)
 
 
@@ -453,29 +569,6 @@ def test_openvino_is_what_runs_a_model_when_no_runtime_is_named(tmp_path: Path) 
         assert "--runtime openvino needs a package. Run it as `uv run --with openvino " in ended.stderr
 
 
-def test_clip_encodes_become_a_run(tmp_path: Path) -> None:
-    photos = [*(photo(f"u{i}") for i in range(5)), photo("t1", 90)]
-    cache = tmp_path / "cache"
-    listed = store(cache, photos, [b""] * 6)
-    encodes = np.eye(4, dtype=np.float32)
-    for entry in photos:
-        needed = [(entry.turn // 90 - applied) % 4 for applied in range(4)]
-        target = embedding_path(tmp_path / "encodes" / "v2", "Clip", entry.image_id)
-        replace_file(target, partial(save_array, array=encodes[needed]))
-    classifier = tmp_path / "classifier.npz"
-    training.save_classifier(classifier, "Clip", "v2", TurnClassifier(np.eye(4) * 9, np.zeros(4)))
-
-    common = ["--photos", str(listed), "--cache-dir", str(cache)]
-    arguments = ["clip", *common, "--run", "clip", "--classifier", str(classifier)]
-    done = run_script(*arguments, "--encodes", str(tmp_path / "encodes"))
-    assert done.stdout == "2 photos answered by Clip, v2\n", done.stderr
-    rows = table_rows(run_script("report", *common, "--first", "clip").stdout)
-    assert rows["clip first, then clip, four looks"][5] == "100.0%"
-    none = run_script(*arguments, "--encodes", str(tmp_path / "elsewhere"))
-    assert none.returncode == 1
-    assert "no tested photo is encoded" in none.stderr
-
-
 def test_seen_reads_plain_and_compressed_manifests(tmp_path: Path) -> None:
     listed = store(tmp_path / "cache", [photo("t1", 90), photo("t2", 90)], [b"", b""])
     plain, compressed = tmp_path / "a.jsonl", tmp_path / "b.jsonl.gz"
@@ -507,7 +600,7 @@ def test_a_report_with_nothing_to_score_is_refused(tmp_path: Path, arguments: li
     assert message in done.stderr
 
 
-@pytest.mark.parametrize("command", [[], ["predict"], ["clip"], ["seen"], ["report"], ["time"]])
+@pytest.mark.parametrize("command", [[], ["predict"], ["seen"], ["report"], ["time"]])
 def test_help_changes_nothing_and_an_unknown_argument_is_refused(command: list[str]) -> None:
     for flag in ("--help", "-h"):
         done = run_script(*command, flag)

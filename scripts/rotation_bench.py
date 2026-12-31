@@ -1,10 +1,9 @@
-"""Compare ready-made image rotation models with the turn classifier, on the public photos it was scored on.
+"""Compare ready-made image rotation models on public photos.
 
 Run it as `uv run --with openvino python scripts/rotation_bench.py COMMAND`, one command per step:
 
   predict  run a model file on the held-out upright photos and the ones recorded as needing a turn.
            Each photo is answered at all four quarter turns, and a stopped run goes on where it ended.
-  clip     turn the CLIP encodes that `turn_classifier.py encode` kept into the same answers.
   seen     list the photos a training manifest names, so the report can leave them out.
   report   score the answers, one method a row, for one or more models and for models combined.
   time     time a model on the CPU at each thread count.
@@ -15,6 +14,7 @@ A run is a folder of answers under the cache, named by `--run`. A run holds one 
 `--runtime opencv` uses the OpenCV the project already holds, which cannot run every model.
 
 It reads no Immich library and calls no service but the photo host. Model files are downloaded by hand.
+`--photos` takes a list of Open Images photos, such as `turn_classifier_photos.jsonl`.
 `rotation_bench_files.jsonl` names the source, revision, and SHA-256 of each one. A file it does not list is refused.
 Use an ONNX file, since a pickled checkpoint can run code when it is loaded.
 """
@@ -26,6 +26,7 @@ import io
 import itertools
 import json
 import re
+import struct
 import sys
 import time
 from collections import Counter
@@ -39,28 +40,23 @@ from typing import Any
 
 import httpx
 import numpy as np
-from clip_spike import load_classifier, percent, write_report
-from duplicate_bench import Array, Infer, compile_openvino, turned
+from bench_common import (
+    PROGRESS_EVERY,
+    Array,
+    Infer,
+    RunEndedError,
+    compile_openvino,
+    percent,
+    positive,
+    turned,
+    write_report,
+)
 from numpy.typing import NDArray
 from PIL import Image
 from tier2_corpus import cache_dir, replace_file, sha256_of
-from turn_classifier import (
-    PROGRESS_EVERY,
-    Photo,
-    StepError,
-    check_orientation,
-    embedding_path,
-    fetch_photo,
-    load_turns,
-    positive,
-    read_photos,
-    save_array,
-)
 
 from immich_merge import interrupt
 from immich_merge.background_scan import ScanEndedError
-from immich_merge.clip_detector import split_assets, turn_labels, turn_probabilities
-from immich_merge.clip_scan import STAGE1_THRESHOLD, AssetSkippedError
 from immich_merge.media import decode_rgb
 from immich_merge.rotation_model import (
     FILL,
@@ -79,6 +75,12 @@ Answers = NDArray[np.float64]
 Turns = NDArray[np.int64]
 
 FILES = Path(__file__).resolve().with_name("rotation_bench_files.jsonl")
+PHOTO_HOST = "https://open-images-dataset.s3.amazonaws.com"
+EXIF_ORIENTATION = 0x0112
+HOLDOUT_FRACTION = 0.2
+LOG_FLOOR = 1e-12
+CANDIDATE_THRESHOLD = 0.25
+"""A photo with P(upright) below this as it is stored is a candidate, unless the report is given another."""
 RUNTIMES = ("openvino", "onnxruntime", "opencv")
 REVIEW = -1
 """The answer of two models that disagree."""
@@ -91,6 +93,92 @@ DEFAULT_WORKERS = 4
 DEFAULT_THREADS = 4
 WARM_UP = 5
 FLICKR_ID = re.compile(r"/(\d+)(?:/?|_\w+\.\w+)$")
+
+
+class AssetSkippedError(Exception):
+    """One photo failed on its own, with the reason the run counts it under."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class Photo:
+    """One row of the photo list. `turn` is the clockwise turn, in degrees, that makes the photo upright."""
+
+    image_id: str
+    subset: str
+    turn: int
+    license: str
+    author: str
+    source: str
+
+
+def read_photos(path: Path) -> list[Photo]:
+    """The photo list, refusing one with other fields, a repeated id, or an id unfit for a path."""
+    try:
+        photos = [Photo(**json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines()]
+    except (ValueError, TypeError) as error:
+        raise RunEndedError(f"{path} is not a photo list: {error}") from error
+    if len({photo.image_id for photo in photos}) != len(photos):
+        raise RunEndedError(f"{path} lists a photo twice")
+    for photo in photos:
+        if not photo.image_id.isalnum() or not photo.subset.isalnum():
+            raise RunEndedError(f"{path} lists an id or a subset that is not letters and digits")
+    return photos
+
+
+def embedding_path(embeddings: Path, model: str, image_id: str) -> Path:
+    return embeddings / model / f"{image_id}.npy"
+
+
+def fetch_photo(http: httpx.Client, photo: Photo, folder: Path) -> bytes:
+    """The photo's bytes, from the cache or the dataset's host.
+
+    A 4xx skips the photo. Any other failure ends the run, since the next photo would meet it too.
+    """
+    target = folder / f"{photo.image_id}.jpg"
+    if target.is_file():
+        return target.read_bytes()
+    try:
+        response = http.get(f"{PHOTO_HOST}/{photo.subset}/{photo.image_id}.jpg")
+    except httpx.HTTPError as error:
+        raise ScanEndedError(f"The photo host failed: {type(error).__name__}") from error
+    if 400 <= response.status_code < 500:
+        raise AssetSkippedError("photo host refused the photo")
+    if response.status_code != 200:
+        raise ScanEndedError(f"The photo host answered HTTP {response.status_code}")
+    replace_file(target, lambda path: path.write_bytes(response.content))
+    return response.content
+
+
+def check_orientation(image: bytes) -> None:
+    """Skip a photo whose EXIF asks for a turn, since the list does not say whether its own turn counts that one.
+
+    Pillow raises `SyntaxError` or `struct.error` on malformed EXIF, and such a photo is skipped too.
+    """
+    try:
+        with Image.open(io.BytesIO(image)) as opened:
+            orientation = opened.getexif().get(EXIF_ORIENTATION, 1)
+    except (OSError, ValueError, SyntaxError, struct.error, Image.DecompressionBombError) as error:
+        raise AssetSkippedError("undecodable photo") from error
+    if orientation not in (0, 1):
+        raise AssetSkippedError("EXIF orientation")
+
+
+def save_array(path: Path, array: NDArray[np.float32]) -> None:
+    """Write an array to exactly this path, since `np.save` adds a suffix to a path given by name."""
+    with path.open("wb") as handle:
+        np.save(handle, array)
+
+
+def load_turns(photos: Sequence[Photo], path_of: Callable[[str], Path]) -> tuple[list[Photo], NDArray[np.float32]]:
+    """The photos that have a file, and their arrays stacked in that order."""
+    kept = [photo for photo in photos if path_of(photo.image_id).is_file()]
+    if not kept:
+        return [], np.zeros((0, 4, 0), np.float32)
+    return kept, np.stack([np.load(path_of(photo.image_id), allow_pickle=False) for photo in kept])
 
 
 @dataclass(frozen=True)
@@ -150,13 +238,13 @@ def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array
         try:
             row = applied_probabilities(output)
         except RotationModelError as error:
-            raise StepError(str(error)) from error
+            raise RunEndedError(str(error)) from error
     else:
         row = np.asarray(output, dtype=np.float64).reshape(-1)
         if row.shape != (4,) or not np.isfinite(row).all():
-            raise StepError("the model did not answer with 4 numbers")
+            raise RunEndedError("the model did not answer with 4 numbers")
         if kind.answer != "logits" and (row.min() < 0 or abs(row.sum() - 1) > ROUNDING):
-            raise StepError("the model did not answer with 4 numbers that are probabilities")
+            raise RunEndedError("the model did not answer with 4 numbers that are probabilities")
         if kind.answer == "logits":
             row = np.exp(row - row.max())
         row = row / row.sum()
@@ -166,16 +254,18 @@ def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array
 def check_listed(path: Path, table: Path) -> str:
     """The file's SHA-256, or a refusal where the table does not say where a file with that hash came from."""
     if not path.is_file():
-        raise StepError(f"there is no file at {path}")
+        raise RunEndedError(f"there is no file at {path}")
     if path.suffix == ".xml":
-        raise StepError(f"{path} is an OpenVINO model, whose weights are in a second file. Give the ONNX file instead")
+        raise RunEndedError(
+            f"{path} is an OpenVINO model, whose weights are in a second file. Give the ONNX file instead"
+        )
     digest = sha256_of(path)
     try:
         listed = {json.loads(line)["sha256"] for line in table.read_text(encoding="utf-8").splitlines()}
     except (ValueError, KeyError, TypeError) as error:
-        raise StepError(f"{table} holds a line that is not a file entry: {error}") from error
+        raise RunEndedError(f"{table} holds a line that is not a file entry: {error}") from error
     if digest not in listed:
-        raise StepError(f"{table} does not list {path}. Add its source, revision, name, and SHA-256: {digest}")
+        raise RunEndedError(f"{table} does not list {path}. Add its source, revision, name, and SHA-256: {digest}")
     return digest
 
 
@@ -185,7 +275,7 @@ def load_runtime(name: str) -> ModuleType:
     try:
         return importlib.import_module(module)
     except ImportError as error:
-        raise StepError(
+        raise RunEndedError(
             f"--runtime {name} needs a package. Run it as `uv run --with {name} python scripts/rotation_bench.py`"
         ) from error
 
@@ -201,13 +291,13 @@ def load_model(path: Path, runtime: str, threads: int) -> Infer:
     try:
         run = loaders[runtime](module, path, threads)
     except Exception as error:
-        raise StepError(f"{runtime} cannot load {path}: {error}") from error
+        raise RunEndedError(f"{runtime} cannot load {path}: {error}") from error
 
     def infer(batch: Array) -> NDArray[np.floating]:
         try:
             return run(batch)
         except Exception as error:
-            raise StepError(f"{runtime} failed on {path}: {error}") from error
+            raise RunEndedError(f"{runtime} failed on {path}: {error}") from error
 
     return infer
 
@@ -237,10 +327,20 @@ def load_opencv(runtime: ModuleType, path: Path, threads: int) -> Infer:
     return infer
 
 
+def held_out(image_ids: Sequence[str], seed: int) -> set[str]:
+    """A seeded share of the distinct ids, at least one of two or more.
+
+    The share depends on the set of ids and the seed alone, not on their order.
+    """
+    ordered = sorted(set(image_ids))
+    order = np.random.default_rng(seed).permutation(len(ordered))
+    count = min(len(ordered) - 1, max(1, round(len(ordered) * HOLDOUT_FRACTION))) if len(ordered) > 1 else 0
+    return {ordered[int(i)] for i in order[:count]}
+
+
 def tested_photos(photos: Sequence[Photo], seed: int) -> list[Photo]:
-    """The upright photos `turn_classifier.py train` holds out at this seed, and every one needing a turn."""
-    _, held = split_assets([photo.image_id for photo in photos if photo.turn == 0], seed)
-    wanted = set(held)
+    """The upright photos held out at this seed, and every one needing a turn."""
+    wanted = held_out([photo.image_id for photo in photos if photo.turn == 0], seed)
     return [photo for photo in photos if photo.turn != 0 or photo.image_id in wanted]
 
 
@@ -263,7 +363,7 @@ def claim_run(folder: Path, settings: dict[str, str]) -> None:
     if not record.is_file():
         replace_file(record, lambda path: path.write_text(text, encoding="utf-8"))
     elif record.read_text(encoding="utf-8") != text:
-        raise StepError(f"the run {folder.name} holds another model or setting. Give this one another --run")
+        raise RunEndedError(f"the run {folder.name} holds another model or setting. Give this one another --run")
 
 
 def answer_photos(
@@ -276,7 +376,6 @@ def answer_photos(
     """Answer each photo that has no file yet, turned 0, 90, 180, and 270 degrees, and return the skips by reason.
 
     A photo that fails on its own is skipped, and a failure of the host or the model ends the run.
-    `turn_classifier.py` turns through a PNG for its service, which here would cost more than the model does.
     """
 
     def work(photo: Photo) -> None:
@@ -311,12 +410,12 @@ def load_answers(photos: Sequence[Photo], runs: Path, names: Sequence[str]) -> t
     for name in names:
         shared = [photo for photo in shared if embedding_path(runs, name, photo.image_id).is_file()]
     if not shared:
-        raise StepError("no photo is answered by every run named")
+        raise RunEndedError("no photo is answered by every run named")
     answers: dict[str, Answers] = {}
     for name in names:
         _, turns = load_turns(shared, partial(embedding_path, runs, name))
         if turns.shape[1:] != (4, 4):
-            raise StepError(f"the run {name} does not hold four answers of four turns")
+            raise RunEndedError(f"the run {name} does not hold four answers of four turns")
         answers[name] = turns.astype(np.float64)
     return shared, answers
 
@@ -326,13 +425,31 @@ def views(answers: Answers, turn: int) -> Answers:
     return answers[:, [(turn + r) % 4 for r in range(4)], :]
 
 
+def turn_probabilities(probabilities: Answers) -> Answers:
+    """P(turn needed) for each photo, from the answers for its four turned images, shape (n, 4, 4).
+
+    Entry [i, r, c] is the probability that turn `c` makes photo i, turned clockwise by `r` quarter turns, upright.
+    If the photo needs turn `k`, the image turned by `r` needs `(k - r) mod 4`.
+    So `k` scores the sum over `r` of the log of that entry.
+    The entry is floored at LOG_FLOOR, so a zero never gives minus infinity.
+    A softmax over the four scores gives P(k).
+    """
+    if probabilities.ndim != 3 or probabilities.shape[1:] != (4, 4):
+        raise ValueError("the answers must have shape (n, 4, 4)")
+    logs = np.log(np.maximum(probabilities, LOG_FLOOR))
+    needed = (np.arange(4)[None, :] - np.arange(4)[:, None]) % 4
+    scores = np.stack([logs[:, r, :][:, needed[r]] for r in range(4)]).sum(axis=0)
+    exponents = np.exp(scores - scores.max(axis=1, keepdims=True))
+    return exponents / exponents.sum(axis=1, keepdims=True)
+
+
 def one_look(answers: Answers) -> Turns:
     """The turn chosen from the picture as it is stored."""
     return answers[:, 0].argmax(axis=1)
 
 
 def four_looks(answers: Answers) -> Turns:
-    """The turn chosen from all four quarter turns compared, as the app's second stage chooses it."""
+    """The turn chosen from all four quarter turns compared."""
     return turn_probabilities(answers).argmax(axis=1)
 
 
@@ -422,18 +539,18 @@ def method_row(method: Method, runs: dict[str, Answers], sample: Sample) -> str:
 
 
 def classifier_row(name: str, answers: Answers, sample: Sample, threshold: float) -> str:
-    """The measures `turn_classifier.py train` reports, so a model's row reads beside the classifier's."""
+    """How often a model is right on each group, and how many photos it makes candidates at the threshold."""
     level = answers[sample.upright]
-    turned = answers[~sample.upright]
+    wrong = answers[~sample.upright]
     needed = sample.needed[~sample.upright]
     chosen = np.concatenate([four_looks(views(level, t)) == (4 - t) % 4 for t in range(4)])
     cells = [
-        share(level.reshape(-1, 4).argmax(axis=1) == turn_labels(len(level))),
+        share(level.reshape(-1, 4).argmax(axis=1) == np.tile(NEEDED_FROM_APPLIED, len(level))),
         share(chosen),
         share(level[:, 1:, 0].reshape(-1) < threshold),
         share(level[:, 0, 0] < threshold),
-        share(turned[:, 0, 0] < threshold),
-        share(four_looks(turned) == needed),
+        share(wrong[:, 0, 0] < threshold),
+        share(four_looks(wrong) == needed),
     ]
     return f"| {name} | " + " | ".join(cells) + " |"
 
@@ -449,7 +566,7 @@ def matched_row(name: str, answers: Answers, sample: Sample, allowed: float) -> 
 
 
 def confidence(answers: Answers) -> Answers:
-    """How much likelier one look finds its turn than upright, as the app's second stage measures it."""
+    """How much likelier one look finds its turn than upright."""
     return answers[:, 0].max(axis=1) - answers[:, 0, 0]
 
 
@@ -470,7 +587,7 @@ def render(
     sample: Sample,
     first: str | None = None,
     pairs: Sequence[tuple[str, str]] = (),
-    threshold: float = STAGE1_THRESHOLD,
+    threshold: float = CANDIDATE_THRESHOLD,
 ) -> str:
     """The Markdown report."""
     upright, turned = int(sample.upright.sum()), int((~sample.upright).sum())
@@ -535,7 +652,7 @@ def named_photos(lines: Iterable[str], photos: Sequence[Photo]) -> set[str]:
             image_id = locator.get("openimages_id")
             source = attribution.get("source_url") or ""
         except (ValueError, AttributeError) as error:
-            raise StepError(f"the manifest holds a line that is not a row: {error}") from error
+            raise RunEndedError(f"the manifest holds a line that is not a row: {error}") from error
         if image_id in listed:
             named.add(image_id)
         if (found := FLICKR_ID.search(source)) and found[1] in flickr:
@@ -574,26 +691,6 @@ def run_predict(args: argparse.Namespace) -> None:
     print(f"{len(photos)} photos listed, skipped: {reasons}")
 
 
-def run_clip(args: argparse.Namespace) -> None:
-    try:
-        supplied = load_classifier(args.classifier)
-    except ValueError as error:
-        raise StepError(str(error)) from error
-    encodes = args.encodes / supplied.revision
-    photos, turns = load_turns(
-        tested_photos(read_photos(args.photos), args.seed),
-        lambda image_id: embedding_path(encodes, supplied.model, image_id),
-    )
-    if not photos:
-        raise StepError(f"no tested photo is encoded for {supplied.model} under {encodes}")
-    answers = supplied.classifier.predict_proba(turns.reshape(-1, turns.shape[2])).reshape(len(photos), 4, 4)
-    claim_run(runs_dir(args) / args.run_name, {"kind": supplied.model, "sha256": sha256_of(args.classifier)})
-    for photo, answer in zip(photos, answers.astype(np.float32), strict=True):
-        target = embedding_path(runs_dir(args), args.run_name, photo.image_id)
-        replace_file(target, partial(save_array, array=answer))
-    print(f"{len(photos)} photos answered by {supplied.model}, {supplied.revision}")
-
-
 def run_seen(args: argparse.Namespace) -> None:
     photos = tested_photos(read_photos(args.photos), args.seed)
     named: set[str] = set()
@@ -613,14 +710,14 @@ def run_report(args: argparse.Namespace) -> None:
     first: list[str] = [] if args.first is None else [args.first]
     names = list(dict.fromkeys([*first, *args.run_name, *itertools.chain.from_iterable(pairs)]))
     if not names:
-        raise StepError("name at least one run with --run")
+        raise RunEndedError("name at least one run with --run")
     photos = tested_photos(read_photos(args.photos), args.seed)
     left_out: set[str] = set(args.exclude.read_text(encoding="utf-8").split()) if args.exclude else set()
     kept = [photo for photo in photos if photo.image_id not in left_out]
     shared, runs = load_answers(kept, runs_dir(args), names)
     sample = Sample.of(shared)
     if sample.upright.all() or not sample.upright.any():
-        raise StepError("the runs share no upright photo, or none needing a turn")
+        raise RunEndedError("the runs share no upright photo, or none needing a turn")
     report = render(runs, sample, args.first, pairs, args.threshold)
     if args.out:
         write_report(args.out, report)
@@ -673,7 +770,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     listing = argparse.ArgumentParser(add_help=False)
-    listing.add_argument("--photos", type=Path, required=True, help="the photo list turn_classifier.py selected")
+    listing.add_argument("--photos", type=Path, required=True, help="the photo list, as JSON Lines")
     listing.add_argument("--seed", type=int, default=0, help="seed of the held-out split")
     cached = argparse.ArgumentParser(add_help=False, parents=[listing])
     cached.add_argument(
@@ -697,16 +794,6 @@ def build_parser() -> argparse.ArgumentParser:
     predict.add_argument("--thumbnail", action="store_true", help="shrink each photo to Immich's thumbnail first")
     predict.set_defaults(run=run_predict)
 
-    clip = commands.add_parser("clip", parents=[cached, named], help="answer from the CLIP encodes already kept")
-    clip.add_argument("--classifier", type=Path, required=True, help="a file turn_classifier.py train wrote")
-    clip.add_argument(
-        "--encodes",
-        type=Path,
-        default=cache_dir("turn-classifier") / "embeddings",
-        help="the encodes, by revision (default %(default)s)",
-    )
-    clip.set_defaults(run=run_clip)
-
     seen = commands.add_parser("seen", parents=[listing, sourced], help="list the photos a training manifest names")
     seen.add_argument("manifest", type=Path, nargs="+", help="JSON Lines files, plain or .gz")
     seen.add_argument("--out", type=Path, required=True, help="write the photo ids here, one a line")
@@ -728,7 +815,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     report.add_argument("--exclude", type=Path, help="leave out the photo ids in this file, one a line")
     report.add_argument(
-        "--threshold", type=share_of_one, default=STAGE1_THRESHOLD, help="the candidate threshold (default %(default)s)"
+        "--threshold",
+        type=share_of_one,
+        default=CANDIDATE_THRESHOLD,
+        help="the candidate threshold (default %(default)s)",
     )
     report.add_argument("--out", type=Path, help="write the Markdown report here, else print it")
     report.set_defaults(run=run_report)
@@ -744,7 +834,7 @@ def main() -> int:
     args = build_parser().parse_args()
     try:
         args.run(args)
-    except (StepError, ScanEndedError, OSError) as error:
+    except (RunEndedError, ScanEndedError, OSError) as error:
         print(f"rotation_bench: {error}", file=sys.stderr)
         return 1
     return 0

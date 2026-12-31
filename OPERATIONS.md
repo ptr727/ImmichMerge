@@ -175,13 +175,6 @@ Check those in Immich before merging them again.
   It compares the neighbor counts, and `--faces-left` keeps only that many faces of each other person.
   `--time` times the ranking on the large synthetic corpus instead.
   It calls no Immich server.
-- **`scripts/clip_spike.py`** measures the CLIP orientation detector on a real library, run as `uv run python scripts/clip_spike.py`.
-  It writes nothing to Immich, but it sends about five `/predict` requests per sampled asset.
-  So run it against a non-production copy.
-  It needs `IMMICH_URL`, an API key, `IMMICH_ADMIN_API_KEY`, and `DATABASE_URL`, and it reads `IMMICHMERGE_ML_URL` where set.
-  The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
-  `--classifier` also scores a classifier file from `scripts/turn_classifier.py` on the same held-out photos, and reports whether it meets the match bar.
-  It then needs `--revision`, the model files the service runs, and the report says where the classifier was trained on others.
 - **`scripts/duplicate_bench.py`** scores how well each method finds copies of one photo on a real library, run as `uv run python scripts/duplicate_bench.py --pairs "<file>"`.
   It writes nothing to Immich.
   It needs `IMMICH_URL`, an API key, and `DATABASE_URL`, with no admin key and no machine-learning service.
@@ -200,18 +193,10 @@ Check those in Immich before merging them again.
   `--model sscd=<path>` or `--model dinov2=<path>` also scores a model file, OpenVINO IR `.xml` or `.onnx`, on the CPU.
   The project does not depend on OpenVINO, so add it for the run with `uv run --with openvino`.
   The model's first output must be one vector per image.
-- **`scripts/turn_classifier.py`** trains a turn classifier on public Open Images photos and scores it, run as `uv run python scripts/turn_classifier.py`.
-  Its commands are `select`, `encode`, `train`, and `compare`, in the order a run uses them.
-  `select` reads the `images-with-rotation` metadata files, which are downloaded by hand from the Open Images site.
-  Its result is committed as `scripts/turn_classifier_photos.jsonl`, with each photo's ID, author, license, and source link.
+- **`scripts/rotation_bench.py`** compares ready-made rotation models on public Open Images photos, run as `uv run --with openvino python scripts/rotation_bench.py`.
+  Its `--photos` list is committed as `scripts/turn_classifier_photos.jsonl`, with each photo's ID, author, license, and source link.
   The list comes from [Open Images](https://storage.googleapis.com/openimages/web/index.html), whose annotations are licensed CC BY 4.0.
   The photos themselves are not in the repository.
-  `encode` sends four `/predict` requests per photo, so point it at a machine-learning service that serves no live Immich.
-  It keeps the photos and their encodes in a cache outside the repository, and a stopped run resumes from it.
-  `--revision` names the model files the service runs, and the cache keeps each revision's encodes apart.
-  The service does not report its revision, so a resumed run encodes one finished photo again and ends where the answer differs.
-  It reads no Immich library and no database.
-- **`scripts/rotation_bench.py`** compares ready-made rotation models with that classifier on the same photos, run as `uv run --with openvino python scripts/rotation_bench.py`.
   `predict` downloads the held-out upright photos and the ones recorded as needing a turn, and keeps a model's answers for each.
   It names the model's way of taking a picture with `--kind`, the file with `--model`, and the folder of answers with `--run`.
   A run refuses a second model file, runtime, or picture size, and a stopped one resumes.
@@ -220,7 +205,6 @@ Check those in Immich before merging them again.
   `--runtime` picks OpenVINO, the default, ONNX Runtime, or OpenCV, and only the last is a dependency of the project.
   As of 2026-12-28, ONNX Runtime has no wheel for the project's Python 3.15, so `uv run --with onnxruntime` fails.
   OpenCV uses one network for every photo, so it answers one photo at a time.
-  `clip` turns the encodes `scripts/turn_classifier.py encode` kept into the same answers, with no service.
   `report` scores the runs, `--pair` compares two of them, and `--first` names the one that picks the candidates.
   `seen` reads the training manifests a model publishes and lists the tested photos they name or replaced, for `report --exclude`.
   `time` times a model on the CPU at each thread count, so run it on an idle machine.
@@ -236,7 +220,7 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 - `tests/tier2/` holds the Tier 2 suite, its Compose files, its version list, and its corpus manifest.
 - `frontend/e2e/` holds the Playwright specs and `run.sh`.
 - `scripts/` holds the Tier 2 driver and the corpus fetch.
-  It also holds the candidate and outlier ranking benchmarks, the CLIP spike, the duplicate photo benchmark, and the turn classifier training.
+  It also holds the candidate and outlier ranking benchmarks, the duplicate photo benchmark, and the rotation model benchmark.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
 - `DOMAIN.md` holds the research, its methods, and its results, and a new experiment's result goes there.
 - `ARCHITECTURE.md` holds the design and its decisions, and the README's Configuration section documents the tool's configuration.
@@ -281,9 +265,8 @@ Each untrusted input below names the check it gets where it enters, or says it g
   An image is pulled by its tag or digest, with no check of its own.
   `frontend/e2e/run.sh` installs uv by version from PyPI, with no hash check.
 - **The Tier 2 corpus images are untrusted downloads.** `scripts/tier2_corpus.py` checks each against the SHA-256 in `tests/tier2/corpus.json`, on download and on every cache read.
-- **The Open Images photos and metadata files are untrusted downloads.**
-  `scripts/turn_classifier.py` skips a photo that Pillow cannot decode, and Immich's service decodes only the PNG it makes.
-  It takes a metadata row only with the expected license and a quarter turn, and reads a photo list only with plain ids.
+- **The Open Images photos are untrusted downloads.**
+  `scripts/rotation_bench.py` skips a photo that Pillow cannot decode, and reads a photo list only with plain ids.
 - **A model file given to `scripts/duplicate_bench.py --model` is an untrusted download.**
   OpenVINO parses it, with no hash or other check of its own.
 - **A model file and a training manifest given to `scripts/rotation_bench.py` are untrusted downloads.**

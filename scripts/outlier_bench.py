@@ -23,8 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from bench_common import positive
 from numpy.typing import NDArray
-from turn_classifier import positive
 
 from immich_merge import interrupt
 from immich_merge.candidates import IndexArray, nearest_faces
