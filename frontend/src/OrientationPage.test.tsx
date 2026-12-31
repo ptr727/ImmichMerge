@@ -3700,6 +3700,65 @@ describe("the photos that still wait, one at a time", () => {
     await waitFor(() => expect(ended()).toBe(END));
   });
 
+  // Photos 150, 250, and 350 of a long list are seen and passed, and all others are answered.
+  async function passedInLongList() {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve(many(450));
+    server.turns.held = many(450)
+      .filter((item) => ![id(150), id(250), id(350)].includes(item.asset_id))
+      .map((item) => ({ asset_id: item.asset_id, turn: 90, edits_fingerprint: item.edits_fingerprint }));
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("447 turns accepted"));
+    if (shown() === id(1)) key("ArrowRight");
+    for (const n of [150, 250, 350]) {
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      if (n !== 350) key("ArrowRight");
+    }
+    await waitFor(() => expect(offsets(server)).toEqual(["0", "100", "200", "300", "400"]));
+    await settle();
+    server.gets.length = 0;
+    return server;
+  }
+  const offsets = (server: Server) => [...new Set(server.gets.map((url) => url.searchParams.get("offset")!))].sort();
+
+  it("goes on between seen photos without reading every page again, but reads them all before the list ends", async () => {
+    const server = await passedInLongList();
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(150)));
+    await settle();
+    expect(server.gets.length).toBeLessThan(5);
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(250)));
+    await settle();
+    await waitFor(() => expect(nextOff()).toBe(true));
+    expect(offsets(server)).toEqual(["0", "100", "200", "300", "400"]);
+    key("d");
+    await waitFor(() => expect(ended()).toBe(END));
+  });
+
+  it("shows a photo added while others are answered before the list ends, though the list grew no longer", async () => {
+    const server = await passedInLongList();
+    server.queue = [...server.queue.slice(0, -1), suspect(999)];
+    server.queue = server.queue.filter((item) => item.asset_id !== id(449));
+    for (const n of [150, 250, 999]) {
+      key("d");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      await settle();
+    }
+    key("d");
+    await waitFor(() => expect(ended()).toBe(END));
+  });
+
+  it("goes to an added photo first once the list has grown", async () => {
+    const server = await passedInLongList();
+    await read(server, [...server.queue, suspect(999)]);
+    await waitFor(() => expect(offsets(server)).toContain("400"));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(999)));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(150)));
+  });
+
   it("offers a photo whose turn is dropped while another page is read", async () => {
     window.localStorage.setItem("immichmerge.orientationLayout", "single");
     const server = serve(many(150));

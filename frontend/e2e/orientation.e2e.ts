@@ -1018,6 +1018,8 @@ test.describe("Orientation tab", () => {
         await expect(apply).toBeInViewport({ ratio: 1 });
         await expect(bar.getByRole("button", { name: "Clear", exact: true })).toBeInViewport({ ratio: 1 });
         expect(await places(), `${count} turns at ${size.width}`).toEqual(before);
+        // The count may be out of sight, but a screen reader still gets it.
+        expect(await bar.ariaSnapshot(), `${count} turns at ${size.width}`).toContain(`${count} turns accepted`);
       }
     }
   });

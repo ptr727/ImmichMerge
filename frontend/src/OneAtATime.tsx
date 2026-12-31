@@ -257,6 +257,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
 
   const atEnd = walk.ended || (current !== null && walk.at === walk.trail.length - 1);
   const ahead = atEnd && ready ? search(walk, pages, total, open, mode) : null;
+  const searched = found ?? ahead;
+  const full = searched !== null && searched.kind !== "load" && searched.full === true;
+  useEffect(() => {
+    if (full) setWalk((previous) => ({ ...previous, allSeen: total }));
+  }, [full, total, setWalk]);
   const aheadIndex = ahead?.kind === "load" ? ahead.index : null;
   const wantedIndex = found?.kind === "load" ? found.index : aheadIndex;
   const listed = id === null ? null : listedIndex(pages, id);

@@ -1428,7 +1428,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const whole = total !== null && listed.length === total;
   const hiddenSelected = selected.size - listed.filter((item) => selected.has(item.asset_id)).length;
 
-  // Open to the walk: pending, unanswered, and on a loaded page.
   const isOpen = useCallback(
     (suspect: Suspect) =>
       suspect.status === "pending" &&

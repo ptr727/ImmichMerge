@@ -78,6 +78,8 @@ export interface Walk {
   queued: ReadonlySet<string>;
   // The accepted turn a new pick dropped, by asset.
   dropped: ReadonlyMap<string, Turn>;
+  // How many photos were listed when a search of every page last found none unseen.
+  allSeen: number | null;
   // The card the grid was given when the layout changed, so going back with the focus unmoved keeps the photo.
   parked: string | null;
 }
@@ -96,6 +98,7 @@ export const emptyWalk = (key: string): Walk => ({
   sending: new Set(),
   queued: new Set(),
   dropped: new Map(),
+  allSeen: null,
   parked: null,
 });
 
@@ -120,13 +123,30 @@ function seenAt(pages: Pages, suspect: Suspect, index: number): Seen {
   return { suspect, index, after };
 }
 
-export type Found = { kind: "found"; seen: Seen } | { kind: "load"; index: number } | { kind: "none" };
+// `full` says that every page was searched, and no unseen photo waits.
+export type Found = { kind: "found"; seen: Seen; full?: boolean } | { kind: "load"; index: number } | { kind: "none"; full?: boolean };
+
+// The waiting photo shown longest ago, found by reading the page it was last on, and null where that finds none.
+// One that has moved to another page is left to the search of every page.
+function longestWaiting(walk: Walk, pages: Pages, total: number, open: (suspect: Suspect) => boolean): Found | null {
+  for (const [place, { suspect, index }] of walk.trail.entries()) {
+    if (place === walk.at || !open(suspect)) continue;
+    const listed = listedIndex(pages, suspect.asset_id);
+    const now = listed === null ? null : suspectAt(pages, listed);
+    if (listed !== null && now !== null && open(now)) return { kind: "found", seen: seenAt(pages, now, listed) };
+    if (listed === null && index < total && !pages.has(Math.floor(index / SUSPECTS_PAGE))) return { kind: "load", index };
+  }
+  return null;
+}
 
 // The next photo not seen: after the one the walk is at, then from the top of the listing.
 // Where none is left, "open" takes the seen one that waits and was shown longest ago, and "any" the next one listed.
 // So only a listing of nothing else to go to finds none, once every page of it is loaded.
 export function search(walk: Walk, pages: Pages, total: number, open: (suspect: Suspect) => boolean, mode: SeekMode): Found {
   if (total === 0) return { kind: "none" };
+  // Reading every page after each answer is slow in a long list, so it waits for more photos or for the end.
+  const known = mode === "open" && walk.allSeen !== null && total <= walk.allSeen ? longestWaiting(walk, pages, total, open) : null;
+  if (known !== null) return known;
   const anchor = walk.trail[walk.at];
   const seen = new Set(walk.trail.map((entry) => entry.suspect.asset_id));
   let start = walk.from ?? 0;
@@ -153,7 +173,7 @@ export function search(walk: Walk, pages: Pages, total: number, open: (suspect: 
   if (mode === "any" || walk.seek === null) waiting.delete(anchor?.suspect.asset_id ?? "");
   const id = mode === "any" ? waiting.keys().next().value : walk.trail.find((entry) => waiting.has(entry.suspect.asset_id))?.suspect.asset_id;
   const index = id === undefined ? undefined : waiting.get(id);
-  return index === undefined ? { kind: "none" } : { kind: "found", seen: seenAt(pages, suspectAt(pages, index)!, index) };
+  return index === undefined ? { kind: "none", full: true } : { kind: "found", seen: seenAt(pages, suspectAt(pages, index)!, index), full: true };
 }
 
 const placeIn = (walk: Walk, assetId: string): number => walk.trail.findIndex((entry) => entry.suspect.asset_id === assetId);
@@ -212,7 +232,6 @@ export function stepNext(walk: Walk, open: (suspect: Suspect) => boolean, mode: 
   return walk.at < walk.trail.length - 1 ? { ...walk, at: walk.at + 1 } : { ...walk, seek: mode };
 }
 
-// After an answer a photo whose answer was not saved comes first.
 export function advance(walk: Walk, open: (suspect: Suspect) => boolean, mode: SeekMode): Walk {
   if (walk.seek !== null) return walk;
   // One whose answer is on its way again needs nothing more.

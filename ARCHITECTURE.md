@@ -3962,6 +3962,9 @@ Where the pending filter has no unseen photo left, they go to the seen one that 
 A photo waits while the queue lists it as pending and no turn is accepted for it.
 It does not wait while a request for it is out, or while a live run holds it.
 So a photo passed with Right, one whose turn was dropped, and one whose loaded page was let go all come up again.
+Reading every page after each answer is slow in a long list.
+So once a full read finds no unseen photo, the view goes on among the seen ones without another, until the list grows.
+A photo added meanwhile without the list growing comes up later, but before the list ends.
 The view reads every page of the list before it says that nothing is left, and then reads no more.
 A photo the view missed while the queue shifted between two page reads comes up after the next read.
 After Previous, an answer goes to the next waiting photo of those gone back over, and Right to the next one, answered or not.
