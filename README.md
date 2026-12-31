@@ -724,6 +724,7 @@ No answer covers more than one pair.
 
 A press on a photo opens its pair too, and **Back to the grid** or Esc returns to the card.
 An answered card stays in its place with your answer.
+Only in a full grid can the pair you were looking at in One at a time take its place.
 What the two methods said shows once all the pairs in the grid are answered, so that no result hints at another pair.
 The same holds for a pair you open from a card.
 You can change its answer there, with the same effect on the export.
