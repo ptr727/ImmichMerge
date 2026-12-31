@@ -4669,7 +4669,7 @@ describe("correcting an answer one at a time", () => {
     const app = globalThis.fetch;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/correct") ? Promise.resolve(reply()) : app(url, init)));
     answer("unclear", "key", 2);
-    await waitFor(() => expect(unsaved()).toContain(`Photo 000001 was not saved. Not known to be saved: ${reason}.`));
+    await waitFor(() => expect(unsaved()).toContain(`Photo 000001: Not known to be saved: ${reason}.`));
     expect(unsaved()).not.toContain("Correction failed");
     fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
     expect(facts()).toBe("Answered: 1 is upright");
