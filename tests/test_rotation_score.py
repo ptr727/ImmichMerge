@@ -411,7 +411,7 @@ def test_a_corrected_answer_is_the_one_that_counts(
     def send(path: str, body: dict[str, Any]) -> None:
         assert library.client.post(f"/api/orientation/{path}", json=body).status_code == 200
 
-    send("dismiss", {"asset_ids": [each], "answer": first})
+    send("dismiss", {"items": [{"asset_id": each, "edits_fingerprint": UNEDITED}], "answer": first})
     send("correct", {"asset_id": each, "answer": 90 if then == "turn" else then, "edits_fingerprint": UNEDITED})
 
     records = [record for record in library.export()["decisions"] if record["kind"] == "turn"]

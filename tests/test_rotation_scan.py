@@ -117,6 +117,11 @@ class Library:
         )
 
 
+def unedited(*asset_ids: str) -> list[tuple[str, str]]:
+    """A dismissal's items for photos with no edit."""
+    return [(each, edits_fingerprint([])) for each in asset_ids]
+
+
 @pytest.fixture
 def library(tmp_path: Path) -> Library:
     return Library(tmp_path)
@@ -165,7 +170,7 @@ def test_an_opinion_below_the_threshold_is_no_other_turn_and_the_record_keeps_it
     }
     assert listed[unsure] == []
     assert listed[sure] == [{"detector": "rotation", "turn": 90, "confidence": 0.9}]
-    library.queue.dismiss([unsure])
+    library.queue.dismiss(unedited(unsure))
     (record,), _ = state.list_decisions(user_state(library.config_dir), 0, 10)
     (kept,) = record["detail"]["opinions"]
     assert (kept["turn"], kept["confidence"], kept["detector"]["above_threshold"]) == (180, 0.2, False)
@@ -189,7 +194,7 @@ def test_an_edited_fixed_or_dismissed_photo_gets_an_opinion_and_no_proposal(libr
     library.stub.assets[trashed].trashed = True
     library.stub.assets[shared].owned = False
     library.queue_photos(dismissed)
-    library.queue.dismiss([dismissed])
+    library.queue.dismiss(unedited(dismissed))
     library.journal(fixed, [])
     library.model.answers = {each: SIDEWAYS for each in library.ids}
     document = library.run()
@@ -223,7 +228,7 @@ def test_a_photo_answered_above_the_mark_still_gets_its_opinion(library: Library
     assert library.mark() == position(first)
     library.images.failures = {}
     library.queue_photos(answered)
-    library.queue.dismiss([answered, first])
+    library.queue.dismiss(unedited(answered, first))
     library.run()
     assert library.mark() == position(library.order[7])
     assert answered in library.opinions()
@@ -406,7 +411,7 @@ def test_an_answer_that_lands_while_a_photo_is_judged_keeps_the_opinion_and_no_p
         if asset != target:
             return
         if answer == "dismiss":
-            library.queue.dismiss([target])
+            library.queue.dismiss(unedited(target))
         else:
             library.journal(target, ROTATE, "sent")
 
@@ -594,7 +599,7 @@ def test_stored_opinions_propose_nothing_for_a_photo_with_a_row(library: Library
     for each in (pending, dismissed):
         stored(library, each, SIDEWAYS)
     library.queue_photos(pending, dismissed)
-    library.queue.dismiss([dismissed])
+    library.queue.dismiss(unedited(dismissed))
     document = library.run()
     assert (document["added"], document["updated"], document["kept"]) == (0, 0, 0)
     assert library.rows() == {pending: ("search", None, None), dismissed: ("search", None, None)}
@@ -615,7 +620,7 @@ def test_an_answer_given_during_the_stored_opinions_phase_is_never_overwritten(
             landed.append(answer)
             library.queue_photos(target)
             if answer == "dismiss":
-                library.queue.dismiss([target])
+                library.queue.dismiss(unedited(target))
             elif answer == "accept":
                 library.queue.accept(target, 270, edits_fingerprint([]))
             else:

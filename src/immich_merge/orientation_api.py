@@ -58,23 +58,29 @@ class FlagBody(_Body):
 
 
 class AssetIdsBody(_Body):
-    """The assets a dismiss, a restore, an unpair, an undo, a face detection request, or a turn's removal acts on."""
+    """The assets a restore, an unpair, an undo, a face detection request, or a turn's removal acts on."""
 
     asset_ids: Annotated[list[str], Field(min_length=1, max_length=ASSET_IDS_MAX)]
 
 
-class DismissBody(AssetIdsBody):
-    """The assets a dismiss acts on, and what it says of them: already the right way up, or no clear way up."""
+class DismissItem(_Body):
+    """One photo, with the edit fingerprint its card showed."""
 
+    asset_id: str
+    edits_fingerprint: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class DismissBody(_Body):
+    """The photos a dismiss acts on, and what it says of them: already the right way up, or no clear way up."""
+
+    items: Annotated[list[DismissItem], Field(min_length=1, max_length=ASSET_IDS_MAX)]
     answer: DismissAnswer = "upright"
 
 
-class TurnBody(_Body):
+class TurnBody(DismissItem):
     """One accepted turn, with the edit fingerprint its card showed."""
 
-    asset_id: str
     turn: Literal[90, 180, 270]
-    edits_fingerprint: Annotated[str, Field(min_length=1, max_length=128)]
 
 
 class CorrectBody(_Body):
@@ -150,7 +156,10 @@ def build_router() -> APIRouter:
 
     @router.post("/dismiss", **answers(models.StatusChanged, 422, 502, 503))
     def dismiss(user: CurrentUser, body: DismissBody, client: ClientHeader = "script") -> dict[str, Any]:
-        return run(user, lambda queue: queue.dismiss(body.asset_ids, body.answer, client))
+        return run(
+            user,
+            lambda queue: queue.dismiss([(i.asset_id, i.edits_fingerprint) for i in body.items], body.answer, client),
+        )
 
     @router.post("/restore", **answers(models.StatusChanged, 422, 502, 503))
     def restore(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, Any]:

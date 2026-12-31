@@ -64,6 +64,11 @@ def make_queue(tmp_path: Path, stub: StubImmich) -> Orientation:
     return Orientation(user_state(tmp_path), stub.suspect_reads(), lambda: ImmichClient(URL, KEY, transport=transport))
 
 
+def carded(stub: StubImmich, *asset_ids: str) -> list[tuple[str, str]]:
+    """A dismissal's items, as cards read now would give them."""
+    return [(each, edits_fingerprint(stub.assets[each].edits if each in stub.assets else [])) for each in asset_ids]
+
+
 def journal_change(
     config_dir: Path, asset: str, outcome: str, after: list[dict[str, Any]], undo_of: int | None = None
 ) -> int:
@@ -321,7 +326,10 @@ def test_dismiss_and_restore_act_only_on_a_suspect_showing_pending_or_dismissed(
     )
     journal_change(tmp_path, A, "verified", ROTATE_90)
     queue = make_queue(tmp_path, stub)
-    answer = queue.dismiss([A, B, C, C, D])
+    with pytest.raises(SuspectError) as repeated:
+        queue.dismiss(carded(stub, C, C))
+    assert (repeated.value.status, rows(tmp_path)[C].status) == (422, "pending")
+    answer = queue.dismiss(carded(stub, A, B, C, D))
     assert answer == {
         "changed": [C],
         "skipped": [
@@ -330,7 +338,7 @@ def test_dismiss_and_restore_act_only_on_a_suspect_showing_pending_or_dismissed(
             {"asset_id": D, "status": None},
         ],
     }
-    assert queue.dismiss([C])["skipped"] == [{"asset_id": C, "status": "dismissed"}]
+    assert queue.dismiss(carded(stub, C))["skipped"] == [{"asset_id": C, "status": "dismissed"}]
     assert queue.restore([C]) == {"changed": [C], "skipped": []}
     assert rows(tmp_path)[C].status == "pending"
     with pytest.raises(SuspectError):
@@ -487,7 +495,7 @@ def test_the_listing_filters_and_pages(tmp_path: Path) -> None:
         "counts": queue.page(None, None, "any", 1, 0)["counts"],
         "suspects": [],
     }
-    queue.dismiss([A])
+    queue.dismiss(carded(stub, A))
     assert [entry["asset_id"] for entry in queue.page(None, "dismissed", "any", 10, 0)["suspects"]] == [A]
 
 
@@ -681,7 +689,7 @@ def test_a_search_result_names_only_a_built_in_prompt_as_its_detector(tmp_path: 
     stub.smart_results = [A]
     queue = make_queue(tmp_path, stub)
     queue.search(prompt, 5)
-    queue.dismiss([A])
+    queue.dismiss(carded(stub, A))
     (record,), _ = state.list_decisions(user_state(tmp_path), 0, 10)
     assert record["detail"]["proposed"] == {
         "source": "search",

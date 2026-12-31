@@ -843,6 +843,7 @@ It takes a flag where the photo is not queued, then `POST /api/orientation/turns
 A plan never asks for a turn of a photo whose pair partner here it already asks to turn, going up by asset id here.
 The file's photos of the one left out are listed as `cannot_turn`, as a later plan lists them once the turn landed.
 A dismissal is asked for only where its answer is known and the photo here has the edits it was said of.
+Each names the fingerprint of the edits the photo here has, so a photo edited since the plan is skipped.
 Those are also the edits the file's photo wants.
 A photo that the file turned after dismissing it asks for the turn, and its dismissal is listed.
 A dismissal of a turned picture waits while its photo is turned.
@@ -3982,7 +3983,9 @@ A save that fails leaves the view where it is, names the failed photo, and offer
 A failure that lands while the one-at-a-time view does not show that photo's walk is listed as a message, with its photo's name.
 That is so after a filter change, in the grid, and while another tab is open.
 A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
+The photo there also has to have the edits the card showed.
 Otherwise the page says which answer is stored.
+A dismissal skipped because the photo changed says that the answer was not saved, and the next read shows the photo as it is.
 A photo dismissed or corrected again after a failure stays on screen, since it may hold another answer.
 A turn accepted again for a photo with no stored answer goes on.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
@@ -4315,8 +4318,8 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `GET /api/orientation/turns` | `{turns}`, the accepted turns in the order they were accepted, each `{turn, suspect}` with the suspect as the listing answers it. It deletes each turn that is out of date rather than answering it |
 | `POST /api/orientation/turns` | `{asset_id, turn, edits_fingerprint}` accepts a turn and answers `{asset_id, turn}`. It replaces the asset's earlier turn. The same turn again keeps its place, and one an earlier bulk accept took becomes the user's own. 409 where the suspect no longer shows pending or the photo's edits have another fingerprint |
 | `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
-| `POST /api/orientation/dismiss` | `{asset_ids, answer}` dismisses suspects and deletes their accepted turns. `answer` is `upright` (the default) or `unclear`. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
-| `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
+| `POST /api/orientation/dismiss` | `{items: [{asset_id, edits_fingerprint}], answer}` dismisses suspects and deletes their accepted turns. Each item names the edit fingerprint its card showed. A photo whose live edits have another fingerprint, or that the read does not find, is skipped and keeps its row, accepted turn, and record. `answer` is `upright` (the default) or `unclear`. 422 for an asset named twice. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
+| `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer shape as dismiss |
 | `POST /api/orientation/correct` | `{asset_id, answer, edits_fingerprint}` replaces a dismissed suspect's answer and answers `{asset_id, answer}`. `answer` is `upright`, `unclear`, or a turn of 90, 180, or 270. One transaction writes what a restore and then a dismiss or an accept would write. The answer the photo already holds changes nothing and records nothing. 409, with nothing changed, where the suspect shows another status, or the photo's edits have another fingerprint |
 | `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 422 where a turn is not stored as accepted. 403 for a live run on an untested version, 409 while any run is active |

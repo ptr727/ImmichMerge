@@ -191,7 +191,12 @@ def _answer(
     turn = {"asset_id": turned, "turn": 90, "edits_fingerprint": UNTURNED}
     ok(client, "POST", "/api/orientation/turns", json=turn)
     run("/api/orientation/apply", {"items": [turn]})
-    ok(client, "POST", "/api/orientation/dismiss", json={"asset_ids": [dismissed], "answer": "unclear"})
+    ok(
+        client,
+        "POST",
+        "/api/orientation/dismiss",
+        json={"items": [{"asset_id": dismissed, "edits_fingerprint": UNTURNED}], "answer": "unclear"},
+    )
     return dismissal, confirmation, turned, dismissed, loose[3]
 
 
@@ -542,7 +547,8 @@ def mixed(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     stub.assets[uid("here still")].kind = "VIDEO"
     for name, answer in (("dismissed", "upright"), ("said", "unclear"), ("judged", "unclear")):
         ok(client, "POST", "/api/orientation/flags", json={"asset_id": uid(f"here {name}")})
-        ok(client, "POST", "/api/orientation/dismiss", json={"asset_ids": [uid(f"here {name}")], "answer": answer})
+        item = {"asset_id": uid(f"here {name}"), "edits_fingerprint": UNTURNED}
+        ok(client, "POST", "/api/orientation/dismiss", json={"items": [item], "answer": answer})
 
     file = {
         "ann1": ("p1", "ann", 0),
@@ -770,6 +776,26 @@ def test_a_dismissal_of_the_turned_picture_waits_for_the_turn_of_its_photo(tmp_p
     assert "/api/orientation/dismiss" not in {each["path"] for each in first["requests"]}
     # The tab shows the photo fixed once it is turned, so it takes no dismissal.
     assert listed(replay_all(client, export)[-1]) == {("dismissed_turn", "cannot_turn"): [["p"]]}
+
+
+def test_a_planned_dismissal_names_the_edits_its_photo_has_here(tmp_path: Path) -> None:
+    client, stub = world(tmp_path, {}, {}, ["p"])
+    stub.assets[uid("here p")].edits = list(ROTATE)
+    fingerprint = edits_fingerprint(ROTATE)
+    export = document(
+        {},
+        {},
+        edits={"p": ROTATE},
+        dismissed_turns=[{"asset_id": "p", "answer": "unclear", "edits_fingerprint": fingerprint}],
+    )
+
+    plans = replay_all(client, export)
+
+    bodies = [each["body"] for each in plans[0]["requests"] if each["path"] == "/api/orientation/dismiss"]
+    item = {"asset_id": uid("here p"), "edits_fingerprint": fingerprint}
+    assert bodies == [{"items": [item], "answer": "unclear"}]
+    record = ok(client, "GET", "/api/decisions")["decisions"]
+    assert [each["detail"]["edits_fingerprint"] for each in record if each["action"] == "dismiss"] == [fingerprint]
 
 
 def linked(tmp_path: Path, *pairs: tuple[str, str]) -> None:

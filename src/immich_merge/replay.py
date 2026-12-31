@@ -474,7 +474,7 @@ def _plan_dismissed_turns(
     entries = {each["asset_id"]: each for each in export["dismissed_turns"]}
     wants = file_wants(export)
     flags: set[str] = set()
-    dismiss: dict[str, set[str]] = defaultdict(set)
+    dismiss: dict[str, dict[str, str]] = defaultdict(dict)
     matched: set[str] = set()
     for file_ids, here_ids in groups:
         matched.update(file_ids)
@@ -505,11 +505,12 @@ def _plan_dismissed_turns(
         fingerprints = {entries[each]["edits_fingerprint"] for each in said}
         for here_id in here_ids:
             status = library.queued.get(here_id)
+            here = edits_fingerprint(library.edits.get(here_id, []))
             reason: Reason | None = None
             if status == "dismissed":
                 if library.dismiss_answers.get(here_id) != answer:
                     reason = "dismissed_here"
-            elif edits_fingerprint(library.edits.get(here_id, [])) not in fingerprints:
+            elif here not in fingerprints:
                 if here_id in turned:
                     plan.waiting_answers.update((each,) for each in said)
                 else:
@@ -519,7 +520,7 @@ def _plan_dismissed_turns(
             else:
                 if status is None:
                     flags.add(here_id)
-                dismiss[answer].add(here_id)
+                dismiss[answer][here_id] = here
             if reason is not None:
                 for each in said:
                     plan.unmatched("dismissed_turn", reason, each)
@@ -527,10 +528,10 @@ def _plan_dismissed_turns(
         plan.unmatched("dismissed_turn", "photo_unmatched", asset_id)
     for asset_id in sorted(flags):
         plan.ask("turns", "/api/orientation/flags", {"asset_id": asset_id})
-    for answer, asset_ids in sorted(dismiss.items()):
-        ordered = sorted(asset_ids)
+    for answer, compared in sorted(dismiss.items()):
+        ordered = [{"asset_id": asset_id, "edits_fingerprint": compared[asset_id]} for asset_id in sorted(compared)]
         for start in range(0, len(ordered), ASSET_IDS_MAX):
-            body = {"asset_ids": ordered[start : start + ASSET_IDS_MAX], "answer": answer}
+            body = {"items": ordered[start : start + ASSET_IDS_MAX], "answer": answer}
             plan.ask("turns", "/api/orientation/dismiss", body)
 
 

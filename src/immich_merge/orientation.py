@@ -1375,10 +1375,16 @@ class Orientation:
         return {"asset_id": canonical, "added": added}
 
     def dismiss(
-        self, asset_ids: Sequence[str], answer: DismissAnswer = "upright", client: Client = "script"
+        self, items: Sequence[tuple[str, str]], answer: DismissAnswer = "upright", client: Client = "script"
     ) -> dict[str, Any]:
-        """Dismiss each suspect showing `pending`, recording what the user says of the photo."""
-        return self._set_status(asset_ids, "dismissed", client, answer)
+        """Dismiss each suspect showing `pending`, recording what the user says of the photo.
+
+        An item names its photo and the fingerprint of the edits its card showed.
+        A photo that has other edits now, or that the read does not find, is skipped.
+        """
+        ids = _unique_ids([asset_id for asset_id, _ in items])
+        carded = {asset_id: fingerprint for asset_id, (_, fingerprint) in zip(ids, items, strict=True)}
+        return self._set_status(ids, "dismissed", client, answer, carded)
 
     def restore(self, asset_ids: Sequence[str], client: Client = "script") -> dict[str, Any]:
         """Return each suspect showing `dismissed` to `pending`.
@@ -1393,6 +1399,7 @@ class Orientation:
         target: Literal["pending", "dismissed"],
         client: Client,
         answer: DismissAnswer = "upright",
+        carded: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         ids = list(dict.fromkeys(_check_ids(asset_ids)))
         mark = state.change_mark(self._user)
@@ -1405,6 +1412,8 @@ class Orientation:
             seen = _seen(session, sorted(wanted)) if target == "dismissed" else {}
         shown = {asset_id: shown_status(by_id[asset_id], fixed, partners) for asset_id in wanted}
         blocked = {asset_id for asset_id, status in shown.items() if status not in ("pending", "dismissed")}
+        if carded is not None:
+            blocked |= {a for a in wanted if a not in seen or seen[a].edits_fingerprint != carded[a]}
         changed = state.set_suspect_status(
             self._user,
             [asset_id for asset_id in ids if asset_id in wanted],

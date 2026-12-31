@@ -1044,7 +1044,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       url: string,
       action: "Dismiss" | "Restore" | "Correction" | "Unpair",
       onAnswer: (result: T) => void | Promise<void>,
-      extra?: { answer: DismissAnswer },
+      payload: object = { asset_ids: [id] },
       own?: { body: object; failed: (error: unknown) => Promise<void> },
     ) => {
       busyRef.current = new Set(busyRef.current).add(id);
@@ -1057,7 +1057,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       setRetrying(id, true, asked);
       // The card's own accept may still be on its way, and reaches the server first.
       // A correction counts for the leave prompt from the press on, since leaving would lose it.
-      const sent = own === undefined ? settled().then(() => postJson<T>(url, { asset_ids: [id], ...extra })) : sendTurnWrite([id], () => postJson<T>(url, own.body));
+      const sent = own === undefined ? settled().then(() => postJson<T>(url, payload)) : sendTurnWrite([id], () => postJson<T>(url, own.body));
       sent
         .then(
           async (result) => {
@@ -1119,16 +1119,21 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (!restoring && shown === "dismissed") {
         return storedSuspect(suspect, "dismissed").then((stored) => {
           const held = stored?.dismiss_answer ?? null;
-          if (held === answer) return taken();
+          // The stored answer is this one only where the photo still has the edits the card showed.
+          const moved = stored !== null && stored.edits_fingerprint !== suspect.edits_fingerprint;
+          if (held === answer && !moved) return taken();
           const as = held === "upright" ? " as already upright" : held === "unclear" ? " as Can't tell" : "";
-          notTaken(`Not changed: it was already dismissed${as}. ${nextStep}`, { status: "dismissed", dismiss_answer: held });
+          const why = moved ? "Not saved: the photo changed since its card showed it, and it was already dismissed" : "Not changed: it was already dismissed";
+          notTaken(`${why}${as}. ${nextStep}`, stored ?? { status: "dismissed", dismiss_answer: held });
         });
       }
       const text =
         shown === null
           ? "Not changed: the photo is no longer in the queue."
           : shown === suspect.status
-            ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
+            ? restoring
+              ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
+              : "Not saved: the photo or its pair partner changed. Answer again once it shows as it is now."
             : `Not changed: it shows ${statusLabel(shown).toLowerCase()} now.`;
       // A restore of a photo that shows pending already needs no answer.
       if (restoring && shown === "pending") {
@@ -1160,7 +1165,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         `/api/orientation/${restoring ? "restore" : "dismiss"}`,
         restoring ? "Restore" : "Dismiss",
         (result) => takeStatus(suspect, restoring, answer, result, sentUnder),
-        !restoring && answer === "unclear" ? { answer } : undefined,
+        restoring ? undefined : { items: [{ asset_id: id, edits_fingerprint: suspect.edits_fingerprint }], ...(answer === "unclear" && { answer }) },
       );
       // A restore leaves the photo to be answered.
       return !restoring;
