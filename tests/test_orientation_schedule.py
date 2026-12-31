@@ -10,8 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, assert_timed, make_env, user_state, wait_for
-from support import asset_id as asset_id_of
+from support import KEY, assert_timed, asset_id, make_env, user_state, wait_for
 from test_clip_scan import Library, embedding_of
 
 from immich_merge import state
@@ -38,10 +37,6 @@ from immich_merge.orientation_schedule import (
 from immich_merge.workbench import Workbench
 
 URL = "http://immich-server.example.invalid:2283"
-
-
-def asset_id(n: int) -> str:
-    return f"00000000-0000-4000-8000-{n:012d}"
 
 
 A, B, C = asset_id(1), asset_id(2), asset_id(3)
@@ -513,9 +508,9 @@ def test_a_tick_runs_one_clip_scan_and_reports_its_answer(tmp_path: Path) -> Non
     answer = last["steps"]["clip"]
     assert (answer["state"], answer["error"], answer["added"]) == ("finished", None, 3)
     assert {asset: row[1] for asset, row in library.rows().items()} == {
-        asset_id_of(5): 270,
-        asset_id_of(6): 180,
-        asset_id_of(7): 90,
+        asset_id(5): 270,
+        asset_id(6): 180,
+        asset_id(7): 90,
     }
 
 

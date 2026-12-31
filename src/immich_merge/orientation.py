@@ -336,7 +336,9 @@ class PostgresSuspectReads:
 
 
 class PostgresEmbeddingReads:
-    """The production reads, which resolve the key's owner on each call and map a failure to `ReadFailedError`."""
+    """The production `EmbeddingReads`, which resolve the key's owner on each call and map a failure to
+    `ReadFailedError`.
+    """
 
     def __init__(self, url: str, resolve_owner: Callable[[], str]) -> None:
         self._url = url
