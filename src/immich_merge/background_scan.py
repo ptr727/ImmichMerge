@@ -43,10 +43,14 @@ class ScanEndedError(Exception):
 
 
 class ScanHandle:
-    """The scan one `begin` started: its thread, its own stop event, and its final state document once it ended."""
+    """The scan one `begin` started: its thread, its own stop event, and its state documents.
+
+    `begun` is the document as it started, and `final` the one once it ended.
+    """
 
     def __init__(self) -> None:
         self.thread: threading.Thread | None = None
+        self.begun: dict[str, Any] = {}
         self.final: dict[str, Any] | None = None
         self.stop = threading.Event()
         self.ended = False
@@ -153,8 +157,7 @@ class BackgroundScan[P: Plan, S: Progress]:
 
     def start(self) -> dict[str, Any]:
         """Start a scan in the background and answer its state document, with the refusals of `begin`."""
-        self.begin()
-        return self.document()
+        return self.begin().begun
 
     def begin(self, **started: Any) -> ScanHandle:
         """Check what the scan needs and start it in the background, handing back the scan it started.
@@ -186,6 +189,7 @@ class BackgroundScan[P: Plan, S: Progress]:
             with self._guard:
                 handle.thread = thread
                 self._thread = thread
+                handle.begun = self._snapshot()
                 thread.start()
         except BaseException:
             if plan is not None:

@@ -119,6 +119,9 @@ class RotationScan(BackgroundScan[_Plan, RotationProgress]):
             return str(error)
         return None
 
+    def start(self) -> dict[str, Any]:
+        return self._described(super().start())
+
     def stop(self, run: str | None = None) -> dict[str, Any]:
         return self._described(super().stop(run))
 

@@ -3,6 +3,7 @@
 import io
 import signal
 import socket
+import threading
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
@@ -179,3 +180,26 @@ class FakeImages:
 
     def close(self) -> None:
         self.closed += 1
+
+
+class HandoverGuard:
+    """A lock that calls `hand_over` once, right after a release by the thread that made it.
+
+    `ready` says which release that is, the first one unless given.
+    """
+
+    def __init__(self, hand_over: Callable[[], None], ready: Callable[[], bool] = lambda: True) -> None:
+        self.hand_over = hand_over
+        self.ready = ready
+        self.lock = threading.Lock()
+        self.owner = threading.get_ident()
+        self.used = False
+
+    def __enter__(self) -> None:
+        self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+        if not self.used and threading.get_ident() == self.owner and self.ready():
+            self.used = True
+            self.hand_over()

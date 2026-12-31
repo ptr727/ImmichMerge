@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, FakeImages, assert_timed, asset_id, make_env, png, user_state, wait_for
+from support import KEY, FakeImages, HandoverGuard, assert_timed, asset_id, make_env, png, user_state, wait_for
 from test_duplicate_engines import graded, textured_scene
 
 from immich_merge import duplicates, state
@@ -426,30 +426,6 @@ def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
         library.search.stop()
 
 
-class HandoverGuard:
-    """A guard whose first release in the thread that made it ends the running search and starts another."""
-
-    def __init__(self, search: Duplicates, engine: FakeEngine) -> None:
-        self.search = search
-        self.engine = engine
-        self.lock = threading.Lock()
-        self.owner = threading.get_ident()
-        self.next: str | None = None
-        self.used = False
-
-    def __enter__(self) -> None:
-        self.lock.acquire()
-
-    def __exit__(self, *_error: object) -> None:
-        self.lock.release()
-        if self.used or threading.get_ident() != self.owner:
-            return
-        self.used = True
-        self.engine.release.set()
-        self.search.join(10)
-        self.next = self.search.find()["run"]
-
-
 @pytest.mark.parametrize("request_name", ["find", "stop"])
 def test_a_request_answers_for_its_own_search_where_another_starts_at_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request_name: Literal["find", "stop"]
@@ -461,14 +437,20 @@ def test_a_request_answers_for_its_own_search_where_another_starts_at_once(
     if request_name == "stop":
         run = library.search.find()["run"]
         assert engine.reached.wait(10)
-    guard = HandoverGuard(library.search, engine)
-    monkeypatch.setattr(library.search, "_guard", guard)
+    later: list[str] = []
+
+    def hand_over() -> None:
+        engine.release.set()
+        library.search.join(10)
+        later.append(library.search.find()["run"])
+
+    monkeypatch.setattr(library.search, "_guard", HandoverGuard(hand_over))
     document = library.search.find() if run is None else library.search.stop(run)
     library.search.join(10)
     assert document["state"] == "running"
-    assert guard.next not in (None, document["run"])
     assert run in (None, document["run"])
-    assert library.search.document()["run"] == guard.next
+    assert later == [library.search.document()["run"]]
+    assert document["run"] not in later
 
 
 def test_a_shutdown_stops_a_search_and_refuses_the_next(tmp_path: Path) -> None:
