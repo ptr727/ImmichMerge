@@ -3956,6 +3956,8 @@ The view holds its photo by asset id, never by its place in the listing, since a
 The photo on screen changes only at the user's press, and an answer means what the screen shows.
 A live apply or undo that changes the photo on screen leaves it there, in its new state, taking no answer.
 It leaves the view at the next press of Next or Previous.
+The turn an apply made is ringed only while the picture is the one from before it.
+Where a read already showed the photo turned, the current picture is ringed.
 A pointer's press on the page's controls above the view hands the focus back to it, unless the control opens a dialog.
 The rows of **Find photos** are the exception, and keep the focus.
 While the focus is outside the view and its answer bar, or a control there has gone, no key answers the photo.
@@ -4345,7 +4347,10 @@ While a run of any kind is active, every apply and undo is off, and so is "Detec
 When a named apply or undo run ends, the tab reads what became of each photo from `GET /api/merge/{run_id}`.
 Until that is answered, it still names the run and holds the actions off.
 It then settles the run as it does the one its panel follows.
-It drops the spent turns, updates the photos it holds one at a time, and reads the queue again.
+It updates the photos it holds one at a time, drops the turns the run spent, and reads the queue again.
+The panel tells every outcome, so the turns its run spent leave without a message.
+A named run has no panel, so only a turn whose outcome is `verified` leaves so.
+Any other turn it spent leaves with the message for a dropped turn (Review above), once the run is settled.
 A run that ended while another tab was open is settled so on coming back.
 A 404 means the run is another user's, so only the queue is read again.
 The tab does not name the run or the detection request that its own open confirmation may have started.

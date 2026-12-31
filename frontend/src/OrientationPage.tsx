@@ -16,7 +16,7 @@ import PageMessages, { type PageMessage } from "./PageMessages";
 import { ScanRow } from "./ScanControls";
 import { useScanRow } from "./scanPanel";
 import type { Density } from "./CandidateGrid";
-import { MERGE_POLL_MS, useLocationChange, usePollLoop, useSize } from "./hooks";
+import { useLocationChange, useMergePolling, useSize } from "./hooks";
 import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, toggled, withIds, withoutIds, withoutKeys, type MoveKey } from "./logic";
 import { activeRunName, plural, scanNote, searchNote } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
@@ -622,7 +622,6 @@ async function storedSuspect(suspect: Suspect, status: "pending" | "dismissed"):
 }
 
 const NO_PHOTOS: ReadonlySet<string> = new Set();
-const endRetry = () => MERGE_POLL_MS;
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
   const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, otherRuns, setOtherRuns, view, setView, selected, setSelected, layout, setLayout, walk, setWalk } = session;
@@ -723,24 +722,28 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     pendingRef.current = query.status === "pending";
   });
   const settleRun = useCallback(
-    (ended: OrientationRun) => {
+    (ended: OrientationRun, inPanel: boolean) => {
       setOtherRuns((previous) => previous.filter((other) => other.run_id !== ended.run_id));
       const spent = spentTurns(ended);
-      if (spent.length > 0) forget(spent);
+      const turned = new Set(ended.items.filter((item) => item.outcome === "verified").map((item) => item.asset_id));
+      // With no panel to tell what became of a photo that was not turned, the read's own message says its turn is gone.
+      const silent = inPanel ? spent : spent.filter((id) => turned.has(id));
+      if (silent.length > 0) forget(silent);
       // The one-at-a-time view holds photos the filter may never list again, so it drops those the run changed.
       const changed = ended.kind === "undo" && ended.mode === "live" ? ended.items.map((item) => item.asset_id) : spent;
       if (changed.length > 0) {
         setHold(versionRef.current + 1);
         const mode = pendingRef.current ? "open" : "any";
-        const after = (assetId: string): RunResult => {
-          const item = ended.items.find((found) => found.asset_id === assetId);
+        const after = (shown: Suspect): RunResult => {
+          const item = ended.items.find((found) => found.asset_id === shown.asset_id);
           if (item?.outcome !== "verified") {
             const what = item === undefined ? "The run that just ended included this photo" : `The run that just ended, for this photo: ${outcomeLabel(item, ended.kind)}`;
             return { patch: { undo: null }, turn: 0, text: what };
           }
+          // A read during the run can have shown the photo as the run left it, or answered since.
           return ended.kind === "apply"
-            ? { patch: { status: "fixed", undo: null }, turn: item.turn ?? 0, text: "The run that just ended fixed this photo" }
-            : { patch: { status: "pending", undo: null }, turn: 0, text: "The run that just ended undid this photo's fix" };
+            ? { patch: { status: "fixed", undo: null }, turn: item.edits_fingerprint === shown.edits_fingerprint ? (item.turn ?? 0) : 0, text: "The run that just ended fixed this photo" }
+            : { patch: { status: shown.status === "fixed" ? "pending" : shown.status, undo: null }, turn: 0, text: "The run that just ended undid this photo's fix" };
         };
         setWalk((previous) => removeSeen(previous, changed, mode, after));
       }
@@ -754,24 +757,19 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     if (otherTurnRun !== null) setOtherRuns((previous) => (previous.some((other) => other.run_id === otherTurnRun.run_id) ? previous : [...previous, otherTurnRun]));
   }, [otherTurnRun, setOtherRuns]);
   const endingId = ending?.run_id ?? null;
-  const endError = usePollLoop<OrientationRun>(endingId === null ? null : `/api/merge/${encodeURIComponent(endingId)}`, {
-    onAnswer: useCallback(
-      (answer: OrientationRun) => {
-        if (answer.state === "running") return MERGE_POLL_MS;
-        settleRun(answer);
-        return null;
-      },
-      [settleRun],
-    ),
-    // Not a run of this user's, so none of its photos are here.
-    onMissing: useCallback(() => {
-      setOtherRuns((previous) => previous.filter((other) => other.run_id !== endingId));
-      setHold(versionRef.current + 1);
-      refresh();
-    }, [endingId, refresh, setOtherRuns]),
-    firstMs: 0,
-    retryMs: endRetry,
-  });
+  const onEnd = useCallback(
+    (answer: OrientationRun) => {
+      if (answer.state === "done") settleRun(answer, false);
+    },
+    [settleRun],
+  );
+  // Not a run of this user's, so none of its photos are here.
+  const onMissing = useCallback(() => {
+    setOtherRuns((previous) => previous.filter((other) => other.run_id !== endingId));
+    setHold(versionRef.current + 1);
+    refresh();
+  }, [endingId, refresh, setOtherRuns]);
+  const endError = useMergePolling<OrientationRun>(endingId, onEnd, { firstMs: 0, onMissing });
 
   const runState = run === null ? null : `${run.run_id}:${run.state}`;
   const seenRunState = useRef(runState);
@@ -779,7 +777,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     const before = seenRunState.current;
     seenRunState.current = runState;
     if (runState === null || runState === before || !runState.endsWith(":done")) return;
-    if (runRef.current !== null) settleRun(runRef.current);
+    if (runRef.current !== null) settleRun(runRef.current, true);
   }, [runState, settleRun]);
 
   const { width } = useSize(scrollEl);

@@ -326,7 +326,7 @@ export interface RunResult {
 }
 
 // Drops the photos a run changed, but for the one on screen, which stays in its new state until the user leaves it.
-export function removeSeen(walk: Walk, assetIds: readonly string[], mode: SeekMode, after: (assetId: string) => RunResult): Walk {
+export function removeSeen(walk: Walk, assetIds: readonly string[], mode: SeekMode, after: (shown: Suspect) => RunResult): Walk {
   const changed = new Set(assetIds);
   const onScreen = currentSeen(walk)?.suspect ?? null;
   const stays = onScreen !== null && changed.has(onScreen.asset_id) ? onScreen : null;
@@ -339,7 +339,7 @@ export function removeSeen(walk: Walk, assetIds: readonly string[], mode: SeekMo
   const rest = { ...walk, trail, errors, at: Math.max(0, before - 1) };
   if (anchor === undefined) return rest;
   if (stays !== null) {
-    const { patch, turn, text } = after(stays.asset_id);
+    const { patch, turn, text } = after(stays);
     return patchSeen({ ...rest, at: before, ran: { id: stays.asset_id, turn, text, edits: stays.edits_fingerprint } }, stays.asset_id, patch);
   }
   if (kept(anchor)) return { ...rest, at: before };

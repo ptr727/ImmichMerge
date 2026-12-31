@@ -472,7 +472,11 @@ export function useHere(): RefObject<boolean> {
 
 // Polls a run's state until the caller passes null, and stops with the component.
 // A failed poll is reported and retried.
-export function useMergePolling<T extends { state: string } = MergeRun>(runId: string | null, onState: (run: T) => void): string | null {
+export function useMergePolling<T extends { state: string } = MergeRun>(
+  runId: string | null,
+  onState: (run: T) => void,
+  { firstMs = MERGE_POLL_MS, onMissing = null }: Partial<Pick<PollLoop<T>, "firstMs" | "onMissing">> = {},
+): string | null {
   const onAnswer = useCallback(
     (run: T) => {
       const running = run.state === "running";
@@ -482,7 +486,7 @@ export function useMergePolling<T extends { state: string } = MergeRun>(runId: s
     },
     [runId, onState],
   );
-  return usePollLoop(runId === null ? null : `/api/merge/${encodeURIComponent(runId)}`, { onAnswer, onMissing: null, firstMs: MERGE_POLL_MS, retryMs: mergeRetry });
+  return usePollLoop(runId === null ? null : `/api/merge/${encodeURIComponent(runId)}`, { onAnswer, onMissing, firstMs, retryMs: mergeRetry });
 }
 
 export interface PollLoop<T> {

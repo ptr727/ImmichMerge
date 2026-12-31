@@ -579,6 +579,8 @@ Accepted turns are stored on the server, so they survive a reload, and another b
 A turn you picked but did not accept stays in the browser, so a reload drops it.
 The tool drops an accepted turn once its photo is fixed, dismissed, or edited in Immich.
 Where you did not do that yourself, the page says which photo lost its turn.
+It does not say so where a run that the page named has turned the photo.
+Where the page shows a run's progress, the results there tell of each photo instead.
 An answer that was not stored stays listed until a later try saves it, or you close its message.
 
 Space toggles the focused card's selection, so a second press deselects it.

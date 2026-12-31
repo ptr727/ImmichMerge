@@ -1376,9 +1376,87 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     await waitFor(() => expect(shown()).toBe(suspect(3).asset_id));
   });
 
+  describe("that spends an accepted turn", () => {
+    // What each outcome leaves of photo 1, or null where it leaves the queue.
+    const cases: [string, Partial<Suspect> | null, string][] = [
+      ["changed", { edits_fingerprint: "elsewhere" }, "the photo's edits changed"],
+      ["mismatch", { edits_fingerprint: "elsewhere" }, "the photo's edits changed"],
+      ["partner fixed", { status: "partner fixed" }, "the photo shows partner fixed now"],
+      ["unknown", { status: "fixed", edits_fingerprint: "turned" }, "the photo shows fixed now"],
+      ["interrupted", { status: "fixed", edits_fingerprint: "turned" }, "the photo shows fixed now"],
+      ["not a suspect", null, "the photo is no longer listed here"],
+    ];
+    const verified: [string, Partial<Suspect> | null] = ["verified", { status: "fixed", edits_fingerprint: "turned" }];
+    const end = async (server: Server, outcome: string, left: Partial<Suspect> | null) => {
+      server.queue = [...(left === null ? [] : [{ ...server.queue[0], ...left }]), ...server.queue.slice(1)];
+      server.run = null;
+      server.ended = { ...turning, state: "done", outcome: "partial", done: 1, items: [{ ...turning.items[0], turn: 90, edits_fingerprint: suspect(1).edits_fingerprint, outcome }] };
+      await comeBack();
+      await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"), { timeout: 3000 });
+    };
+    const dropped = () => screen.queryByTestId("turn-dropped")?.textContent;
+    // A read while the run goes on finds the turn gone already.
+    const readMeanwhile = async (server: Server, left: Partial<Suspect> | null) => {
+      const reads = server.gets.length;
+      server.queue = [...(left === null ? [] : [{ ...server.queue[0], ...left }]), ...server.queue.slice(1)];
+      fireEvent.click(button("Refresh"));
+      await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+      await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"));
+      expect(dropped()).toBeUndefined();
+    };
+
+    it.each(cases)("says that the turn is gone where the outcome is %s", async (outcome, left, why) => {
+      const { server } = await open();
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      server.run = turning;
+      await comeBack();
+      await waitFor(() => expect(note()).not.toBeNull());
+      await end(server, outcome, left);
+      await waitFor(() => expect(dropped()).toContain(`Photo 000001: its accepted 90° turn was dropped, since ${why}`));
+    });
+
+    it("holds that message back while the run goes on, and gives it at the end", async () => {
+      const { server } = await open();
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      server.run = turning;
+      await comeBack();
+      await waitFor(() => expect(note()).not.toBeNull());
+      await readMeanwhile(server, { edits_fingerprint: "elsewhere" });
+      await end(server, "changed", {});
+      await waitFor(() => expect(dropped()).toContain("since the photo's edits changed"));
+    });
+
+    it.each([false, true])("says nothing of a turn that landed, with a read before the end: %s", async (early) => {
+      const { server } = await open();
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      server.run = turning;
+      await comeBack();
+      await waitFor(() => expect(note()).not.toBeNull());
+      if (early) await readMeanwhile(server, verified[1]);
+      const reads = server.gets.length;
+      await end(server, ...verified);
+      await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+      await waitFor(() => expect(card(1).dataset.status).toBe("fixed"));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(dropped()).toBeUndefined();
+    });
+
+    it("leaves it to the panel for the run it follows", async () => {
+      const { server } = await open();
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      server.run = turning;
+      await comeBack();
+      fireEvent.click(await screen.findByRole("button", { name: "Show progress" }));
+      await end(server, "changed", { edits_fingerprint: "elsewhere" });
+      await waitFor(() => expect(screen.getByTestId("run-summary").textContent).toContain("edits changed"));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(dropped()).toBeUndefined();
+    });
+  });
+
   describe("that changes photos seen one at a time", () => {
     const shown = () => screen.queryByTestId("single-photo")?.dataset.assetId ?? null;
-    const items = (outcome: string | null) => [1, 2].map((n) => ({ asset_id: suspect(n).asset_id, turn: 90 as const, outcome, detail: null, change_id: null }));
+    const items = (outcome: string | null) => [1, 2].map((n) => ({ asset_id: suspect(n).asset_id, turn: 90 as const, edits_fingerprint: suspect(n).edits_fingerprint, outcome, detail: null, change_id: null }));
     const running: OrientationRun = { ...turning, totals: { assets: 2 }, items: items(null) };
     const over: OrientationRun = { ...running, state: "done", outcome: "completed", done: 2, items: items("verified") };
 
@@ -1420,6 +1498,45 @@ describe("a run started elsewhere while the Orientation page is open", () => {
       end(server);
       await comeBack();
       await settled(server);
+    });
+
+    const followed = async () => fireEvent.click(await screen.findByRole("button", { name: "Show progress" }));
+    const answerWith = (server: Server, kind: "apply" | "undo", outcome: string) => {
+      server.run = null;
+      server.ended = { ...over, kind, items: items(outcome) };
+    };
+
+    it.each(["named", "followed"])("rings only the current picture where a read already showed the photo turned, for a run that is %s", async (how) => {
+      const server = await named();
+      fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+      await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
+      server.queue = server.queue.map((item, n) => (n < 2 ? { ...item, status: "fixed", edits_fingerprint: "turned" } : item));
+      fireEvent.click(button("Refresh"));
+      await waitFor(() => expect(screen.getByTestId("single-photo").dataset.status).toBe("fixed"));
+      if (how === "followed") await followed();
+      answerWith(server, "apply", "verified");
+      if (how === "named") await comeBack();
+      await waitFor(() => expect(screen.getByTestId("ran-status").textContent).toBe("The run that just ended fixed this photo"), { timeout: 3000 });
+      const ringed = screen.getAllByTestId("turn-tile").filter((tile) => tile.getAttribute("aria-pressed") === "true");
+      expect(ringed.map((tile) => tile.dataset.angle)).toEqual(["0"]);
+    });
+
+    it.each([
+      ["apply", "fixed", "The run that just ended fixed this photo"],
+      ["undo", "dismissed", "The run that just ended undid this photo's fix"],
+    ] as const)("shows a photo dismissed during a live %s as %s", async (kind, status, text) => {
+      const server = await named();
+      act(() => screen.getAllByTestId("turn-tile").forEach((tile) => void fireEvent.load(tile.querySelector("img")!)));
+      fireEvent.keyDown(document.body, { key: "d" });
+      await waitFor(() => expect(server.queue[1].status).toBe("dismissed"));
+      await waitFor(() => expect(shown()).toBe(suspect(3).asset_id));
+      fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+      expect(shown()).toBe(suspect(2).asset_id);
+      expect(screen.getByTestId("single-photo").dataset.status).toBe("dismissed");
+      answerWith(server, kind, "verified");
+      await comeBack();
+      await waitFor(() => expect(screen.getByTestId("ran-status").textContent).toBe(text));
+      expect(screen.getByTestId("single-photo").dataset.status).toBe(status);
     });
 
     it("does so on coming back, where it ended while another tab was open", async () => {
@@ -2087,7 +2204,7 @@ describe("one photo at a time", () => {
         started_at: "2026-01-01T00:00:00+00:00",
         finished_at: "2026-01-01T00:00:01+00:00",
         totals: { assets: 1 },
-        items: [{ asset_id: id(n), turn: 90, outcome, detail: null }],
+        items: [{ asset_id: id(n), turn: 90, edits_fingerprint: suspect(n).edits_fingerprint, outcome, detail: null }],
       }) as unknown as OrientationRun;
 
     function Runs({ n, outcome, kind }: { n: number; outcome: string; kind: "apply" | "undo" }) {
