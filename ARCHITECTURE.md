@@ -2221,7 +2221,6 @@ A progress bar shows while the run has a total.
   It starts over for another run, phase, or total, and after a gap of over 30 seconds between polls.
   It also starts over after a computer sleeps, which only the wall clock counts.
   It goes away once a run makes no progress for 30 seconds, while a stop finishes, and while polls fail.
-  A run with further steps to come says it is for this step.
   The duplicate search can also end at a limit of what it adds.
   The row takes the sooner end, and counts the limit only once it moved by 5 in the window.
 - **How the last run ended** shows as finished, stopped, or failed, and how long ago.

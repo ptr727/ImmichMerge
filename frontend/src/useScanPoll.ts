@@ -8,7 +8,7 @@ export const SCAN_IDLE_POLL_MS = 60_000;
 export const RUNNING_REFRESH_MS = 30_000;
 
 export const ACTION_TIMEOUT_MS = 15_000;
-// A start answers only after its checks, which try each machine learning URL in turn.
+// A start answers only after its checks, which read from Immich, so it gets longer than a stop.
 export const START_TIMEOUT_MS = 60_000;
 
 export type ScanRefresh = "running" | "ended";
