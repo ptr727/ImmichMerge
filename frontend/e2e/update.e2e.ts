@@ -13,16 +13,18 @@ const NEWER = "999.0.0";
 
 interface Server {
   version: string;
-  page: string;
 }
 
+// The specs run on a build that was given no version, so each page loaded after this call gets one before its own scripts run.
+// A route cannot serve the page instead, since off localhost the browser then blocks the scripts of that page.
+const buildAs = (page: Page, version: string) =>
+  page.addInitScript((content) => {
+    document.addEventListener("readystatechange", () => document.head.prepend(Object.assign(document.createElement("meta"), { name: "immichmerge-version", content })), { once: true });
+  }, version);
+
 async function serve(page: Page, theme: "dark" | "light"): Promise<Server> {
-  const server: Server = { version: BUILT, page: BUILT };
-  // The specs run on a build that was given no version, so the page gets one here.
-  await page.route((url) => url.pathname === "/", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, body: (await response.text()).replace("<head>", `<head><meta name="immichmerge-version" content="${server.page}">`) });
-  });
+  const server: Server = { version: BUILT };
+  await buildAs(page, BUILT);
   await page.route("**/api/session", (route) => route.fulfill({ json: { required: true, signed_in: true, name: NAME } }));
   await page.route("**/api/status", async (route) => {
     const response = await route.fetch();
@@ -85,7 +87,8 @@ test("Reload keeps the address, and the new page says nothing", async ({ page })
   await page.goto(`${SMALL}/#/settings`);
   await expect(page.getByRole("heading", { name: "Settings", level: 2 })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  server.version = server.page = NEWER;
+  server.version = NEWER;
+  await buildAs(page, NEWER);
   await expect(notice(page)).toBeVisible({ timeout: 15_000 });
   const loaded = page.waitForEvent("load");
   await page.getByRole("button", { name: "Reload" }).click();
