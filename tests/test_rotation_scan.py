@@ -418,6 +418,29 @@ def test_an_answer_that_lands_while_a_photo_is_judged_keeps_the_opinion_and_no_p
     assert document["added"] == document["updated"] == 0
 
 
+def test_a_change_verified_while_a_batch_is_read_keeps_its_photo_from_a_proposal(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = library.order[0]
+    library.model.answers = {target: SIDEWAYS}
+    proposable = Orientation.proposable
+    landed: list[str] = []
+
+    def changed_meanwhile(queue: Orientation, asset_ids: list[str]) -> tuple[set[str], set[str], set[str]]:
+        found = proposable(queue, asset_ids)
+        if target in asset_ids and not landed:
+            landed.append(target)
+            library.journal(target, ROTATE, "verified")
+        return found
+
+    monkeypatch.setattr(Orientation, "proposable", changed_meanwhile)
+    document = library.run()
+    assert landed == [target]
+    assert library.opinions()[target].turn == SIDEWAYS.turn
+    assert target not in library.rows()
+    assert document["added"] == 0
+
+
 def test_edits_fixes_and_the_change_mark_are_read_again_for_each_batch(
     library: Library, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,6 +1,6 @@
 """The rotation model's scan (ARCHITECTURE.md section 14, Rotation Model).
 
-It runs in the background by the lifecycle of `background_scan`, beside a CLIP scan where one runs.
+It runs in the background by the lifecycle of `background_scan`.
 It looks once at each photo's unedited thumbnail, and writes nothing to Immich.
 Each judged photo's opinion, and its proposal where there is one, land in one `state.db` transaction.
 Before it reads a picture, it proposes what stored opinions of photos with no queue row already say.

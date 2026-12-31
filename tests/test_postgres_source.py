@@ -567,10 +567,8 @@ def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pyte
     for resolver in (owner_lookup, lambda: "not-a-uuid"):
         reads = orientation.PostgresEmbeddingReads(URL, resolver)
         for call in (
-            reads.count,
             lambda reads=reads: reads.sample(1),
             lambda reads=reads: reads.read([ASSET_A]),
-            lambda reads=reads: reads.edited([ASSET_A]),
             lambda reads=reads: list(reads.stream(10)),
         ):
             with pytest.raises(orientation.ReadFailedError):
@@ -579,10 +577,8 @@ def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pyte
     monkeypatch.setattr(orientation, "connect_read_only", failing_connect)
     reads = orientation.PostgresEmbeddingReads(URL, lambda: ASSET_B)
     for call in (
-        reads.count,
         lambda: reads.sample(1),
         lambda: reads.read([ASSET_A]),
-        lambda: reads.edited([ASSET_A]),
         lambda: list(reads.stream(10)),
         reads.smart_search_state,
     ):

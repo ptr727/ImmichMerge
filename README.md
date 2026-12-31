@@ -42,7 +42,7 @@ A release is published weekly on Monday, or on demand.
 - Keeps your `settings.json` and the history in `state.db`. The first start updates the layout of `state.db` by itself.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
 - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
-- Adds a rotation model that finds sideways photos for the Orientation tab, and runs it in the automatic scans. It needs no admin key, smart search, or machine learning.
+- Replaces the CLIP scan with a rotation model that finds sideways photos for the Orientation tab, and runs it in the automatic scans. It needs no admin key, smart search, or machine learning.
 - Adds a view that ranks one person's faces by how unlike the rest each is. You can move the wrong ones to another person or to unassigned, with undo.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
 - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
@@ -139,10 +139,10 @@ GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, 
 
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
 It also needs `GRANT SELECT ON asset_exif TO peoplemerge_ro;`, since the tool reads the original size of an asset with a crop, rotate, or mirror edit to place its faces.
-It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector and the Duplicates page read the stored search embeddings.
+It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the Duplicates page reads the stored search embeddings.
 A role without that grant still passes the Database card's schema check.
 The setup list on the Status page shows Access to search embeddings as failed.
-Only the CLIP scan and the duplicate search are refused, naming the missing grant.
+Only the duplicate search is refused, naming the missing grant.
 The Status page names any table the role cannot read, and says where `smart_search` is missing or not granted.
 
 ### 2. Create the API Key
@@ -171,8 +171,6 @@ Without sign-in, anyone who can reach the tool can try an Immich password there,
 Where password login is turned off in Immich, edit the key in Immich instead.
 
 An optional second key, from an admin account, lets the Settings page show Immich's face recognition settings and job queues.
-The CLIP detector also needs it, since `adminConfig.read` is how a scan reads Immich's CLIP model and service URLs.
-Without it every CLIP scan is refused.
 Give it `adminConfig.read` and `queue.read`.
 Add `adminConfig.update` only if you want the tool to change those settings.
 
@@ -287,13 +285,10 @@ The health check, the API document at `/openapi.json`, and the files of the page
 | `IMMICHMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
 | `IMMICHMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
 | `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
-| `IMMICHMERGE_ML_URL` | URL of Immich's machine-learning service, which replaces the URLs in Immich's config for the CLIP detector, such as `http://immich-machine-learning:3003` | unset |
 | `IMMICHMERGE_ROTATION_MODEL` | Path of the rotation model file the image holds, which the image sets | unset |
 | `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
-The CLIP detector needs the tool's container on Immich's Docker network, since Immich publishes no port for its machine-learning service.
-It also needs the admin API key, and machine learning and CLIP turned on in Immich.
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
 
 `settings.json` holds the tool's own settings.
@@ -1127,7 +1122,7 @@ uv run python scripts/rotation_score.py --export immichmerge-export.json
 
 It reads only that file, and it prints totals only, with no id, name, or path of a photo.
 The totals count the photos of your library, so put only their rates in a public place.
-A card that was accepted in bulk counts only once its turn is applied.
+A turn that an earlier version accepted in bulk counts only once it is applied.
 
 - **The sample** counts the photos the model judged, and those above its threshold.
   It says how many of its proposals have an answer to score, and why the others have none.

@@ -38,7 +38,6 @@ from immich_merge.immich_schema import (
     PERSON_FACES_SQL,
     SMART_SEARCH_BY_ID_COPY_SQL,
     SMART_SEARCH_COPY_SQL,
-    SMART_SEARCH_COUNT_SQL,
     SMART_SEARCH_SAMPLE_SQL,
     connect_read_only,
 )
@@ -499,14 +498,6 @@ class EmbeddingReads(Protocol):
         """Whether `smart_search` is granted, missing, or not granted."""
         ...
 
-    def count(self) -> int:
-        """How many assets a scan can score."""
-        ...
-
-    def edited(self, asset_ids: Sequence[str]) -> set[str]:
-        """The named assets that now carry an edit."""
-        ...
-
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         """Up to `size` of their ids, in an order that one seed repeats."""
         ...
@@ -529,12 +520,6 @@ class SmartSearchReads:
     def __init__(self, url: str, owner: str) -> None:
         self._url = url
         self._owner = check_uuid(owner, "the owner id")
-
-    def count(self) -> int:
-        """How many admitted assets with no edit have a `smart_search` row."""
-        with connect_read_only(self._url) as conn:
-            row = conn.execute(SMART_SEARCH_COUNT_SQL, (self._owner,)).fetchone()
-        return int(row[0]) if row else 0
 
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         """Up to `size` of those assets' ids, chosen by a hash of each id and the seed, so one seed repeats."""

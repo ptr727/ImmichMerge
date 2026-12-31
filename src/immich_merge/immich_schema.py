@@ -57,7 +57,7 @@ REQUIRED: dict[str, list[str]] = {
 }
 
 OPTIONAL: dict[str, list[str]] = {"smart_search": ["assetId", "embedding"]}
-"""Columns the CLIP detector's reads name, kept out of REQUIRED so an older role still passes the check.
+"""Columns the embedding reads name, kept out of REQUIRED so an older role still passes the check.
 
 The schema tests hold the queries to this list. At runtime only the table's presence and grant are checked.
 """
@@ -246,11 +246,10 @@ _SMART_SEARCH_ASSETS: LiteralString = (
     + ORIENTATION_CONDITIONS
     + ' AND NOT EXISTS (SELECT 1 FROM asset_edit WHERE asset_edit."assetId" = asset.id)'
 )
-"""The admitted assets the CLIP detector scores, with a smart_search row and no edit, since an edit can postdate it.
+"""The admitted assets the embedding reads take, with a smart_search row and no edit, since an edit can postdate it.
 
 The owner is the first parameter, and each query built on this adds its own after it.
 """
-SMART_SEARCH_COUNT_SQL: LiteralString = "SELECT count(*) " + _SMART_SEARCH_ASSETS
 
 SMART_SEARCH_SAMPLE_SQL: LiteralString = (
     "SELECT asset.id::text " + _SMART_SEARCH_ASSETS + " ORDER BY md5(asset.id::text || %s), asset.id LIMIT %s"

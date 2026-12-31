@@ -42,7 +42,10 @@ UNTOUCHED = (
 
 @dataclass(frozen=True)
 class Kind:
-    """One kind of queue row, and what the migration does to it: keeps it, takes its turn away, or deletes it."""
+    """One kind of queue row, and what the migration does to it.
+
+    It is kept, gone, cleared to the duplicate scan, or left flagged, both of which take its turn away.
+    """
 
     number: int
     fate: str
@@ -53,6 +56,8 @@ class Kind:
     accepted: bool = False
     changes: tuple[tuple[str, str, bool], ...] = ()
     """Each journaled change as its mode, its outcome, and whether it is an undo."""
+    records: tuple[str, ...] = ()
+    """The actions the decision record holds of the photo, oldest first."""
 
 
 KINDS = {
@@ -78,6 +83,21 @@ KINDS = {
     "from a text search": Kind(20, "kept", source="search", turn=None),
     "flagged": Kind(21, "kept", source="flag", turn=None),
     "imported": Kind(22, "kept", source="import"),
+    "flagged and proposed since": Kind(23, "flagged", records=("flag",)),
+    "flagged since its turn": Kind(24, "flagged", turn=None, records=("flag",)),
+    "flagged and paired": Kind(25, "flagged", pair=26, records=("flag",)),
+    "the flagged one's partner": Kind(26, "kept", source="duplicates"),
+    "flagged and named as a partner": Kind(27, "flagged", records=("flag",)),
+    "the row that names the flagged one": Kind(28, "kept", source="duplicates", pair=27),
+    "flagged and accepted": Kind(29, "kept", accepted=True, records=("flag", "accept")),
+    "flagged, then a turn taken back": Kind(30, "flagged", records=("flag", "accept", "take_back")),
+    "flagged, then dismissed": Kind(31, "kept", status="dismissed", records=("flag", "dismiss")),
+    "dismissed, with a flag as its last record": Kind(35, "kept", status="dismissed", records=("flag",)),
+    "a flag taken back": Kind(32, "gone", records=("flag", "dismiss", "restore")),
+    "flagged again after that": Kind(33, "flagged", records=("flag", "dismiss", "flag")),
+    "flagged and undone since": Kind(
+        34, "flagged", changes=(("live", "verified", False), ("live", "verified", True)), records=("flag",)
+    ),
 }
 
 
@@ -131,6 +151,9 @@ def insert_kind(conn: sqlite3.Connection, owner: str, kind: Kind) -> None:
             bulk=1,
             accepted_at=STAMP,
         )
+    for action in kind.records:
+        record = {"kind": "turn", "action": action, "detail_json": json.dumps({"asset_id": asset})}
+        insert(conn, "decisions", owner_id=owner, decided_at=STAMP, **record)
     for mode, outcome, undo in kind.changes:
         insert(
             conn,
@@ -219,7 +242,9 @@ def test_the_migration_takes_only_the_unanswered_cards_and_the_clip_data(tmp_pat
     for owner in OWNERS:
         for name, kind in KINDS.items():
             key = (owner, asset_id(kind.number))
-            expected = {"gone": None, "kept": before[key], "cleared": before[key] | cleared}[kind.fate]
+            fates = {"gone": None, "kept": before.get(key), "cleared": before[key] | cleared}
+            fates["flagged"] = before[key] | cleared | {"source": "flag"}
+            expected = fates[kind.fate]
             assert after.get(key) == expected, f"{name} of {owner!r}"
     assert {table: rows(tmp_path, table) for table in UNTOUCHED} == untouched
     assert rows(tmp_path, "turn_opinions") == rotation
@@ -241,6 +266,21 @@ def test_what_one_owner_holds_keeps_no_card_of_another(tmp_path: Path) -> None:
 
     assert (UNCLAIMED, photo) not in queue(tmp_path)
     assert queue(tmp_path)[("another-user", photo)]["source"] == "clip"
+
+
+def test_one_owners_flag_and_dismissal_leave_anothers_alone(tmp_path: Path) -> None:
+    write_before(tmp_path, (UNCLAIMED,))
+    flagged, unflagged = KINDS["flagged and proposed since"], KINDS["unanswered"]
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn, conn:
+        for kind, action in ((flagged, "dismiss"), (unflagged, "flag")):
+            record = {"kind": "turn", "action": action, "detail_json": json.dumps({"asset_id": asset_id(kind.number)})}
+            insert(conn, "decisions", owner_id="another-user", decided_at=STAMP, **record)
+
+    open_state(tmp_path).close()
+
+    after = queue(tmp_path)
+    assert after[(UNCLAIMED, asset_id(flagged.number))]["source"] == "flag"
+    assert (UNCLAIMED, asset_id(unflagged.number)) not in after
 
 
 def test_a_second_start_changes_nothing(tmp_path: Path) -> None:

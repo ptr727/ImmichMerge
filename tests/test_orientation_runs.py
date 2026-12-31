@@ -644,10 +644,10 @@ def test_a_read_that_admits_none_of_the_photos_keeps_every_turn_and_shows_and_ap
     harness = Harness(tmp_path, stub)
     harness.suspect(A, B, C)
     items = accept(harness, (B, 270))
-    harness.queue.accept_bulk([(A, 90, edits_fingerprint([]))])
+    harness.queue.accept(A, 90, edits_fingerprint([]))
     away = {asset: stub.assets.pop(asset) for asset in (A, B)}
     assert held(harness) == []
-    assert harness.queue.accept_bulk([]) == {"turns": []}
+    assert harness.queue.turns() == {"turns": []}
     document = harness.finish(harness.queue.apply(items, accepted_only=True))
     assert [item["outcome"] for item in document["items"]] == ["not a suspect"]
     assert harness.writes() == []
@@ -768,20 +768,6 @@ def test_an_undo_spends_no_turn(tmp_path: Path) -> None:
     harness.finish(harness.queue.apply(items[:1], accepted_only=True))
     harness.undo(A)
     assert held(harness) == [(B, 90)]
-
-
-def test_a_bulk_accept_passes_over_the_users_own_turn_and_a_photo_whose_edits_moved_on(tmp_path: Path) -> None:
-    stub = make_stub(A, B, C)
-    harness = Harness(tmp_path, stub)
-    harness.suspect(A, B, C)
-    accept(harness, (A, 270))
-    items = [(each, 90, edits_fingerprint([])) for each in (A, B, C)]
-    stub.assets[C].edits = [*ROTATE_90]
-    answer = harness.queue.accept_bulk(items)
-    assert [(each["suspect"]["asset_id"], each["turn"], each["bulk"]) for each in answer["turns"]] == [
-        (A, 270, False),
-        (B, 90, True),
-    ]
 
 
 def test_the_startup_sweep_spends_the_turn_of_an_interrupted_apply(tmp_path: Path) -> None:
@@ -967,28 +953,6 @@ def test_a_flag_records_the_proposal_it_replaces_and_a_standing_flag_records_not
     assert [each["action"] for each in records(harness)][-2:] == ["dismiss", "flag"]
 
 
-def test_a_bulk_accept_records_what_it_adds_and_what_it_drops(tmp_path: Path) -> None:
-    stub = make_stub(A, B, C)
-    harness = Harness(tmp_path, stub)
-    harness.suspect(A, B, C, turn=90)
-    unedited = edits_fingerprint([])
-    harness.queue.accept(C, 90, unedited)
-    harness.queue.accept_bulk([(A, 90, unedited), (B, 90, unedited), (C, 180, unedited)], "page")
-    first = records(harness)[-1]["id"]
-    assert actions(harness)[1:] == [("accept", A, "page", True, None), ("accept", B, "page", True, None)]
-    harness.queue.accept_bulk([(A, 90, unedited), (B, 90, unedited)])
-    assert records(harness, first) == []
-    harness.queue.accept_bulk([(A, 180, unedited)])
-    assert actions(harness, first) == [
-        ("take_back", A, "script", True, None),
-        ("take_back", B, "script", True, None),
-        ("accept", A, "script", True, None),
-    ]
-    later = records(harness)[-1]["id"]
-    harness.queue.accept(A, 180, unedited, "page")
-    assert actions(harness, later) == [("accept", A, "page", False, None)]
-
-
 def test_a_refused_accept_or_an_unreadable_database_records_nothing(tmp_path: Path) -> None:
     stub = make_stub()
     harness = Harness(tmp_path, stub)
@@ -1072,51 +1036,13 @@ def test_the_startup_sweep_records_each_change_it_closes_once(tmp_path: Path) ->
     assert (record["detail"]["change_id"], record["detail"]["outcome"]) == (change_id, "interrupted")
 
 
-def test_a_bulk_accept_takes_back_only_a_turn_it_no_longer_names(tmp_path: Path) -> None:
-    stub = make_stub(A, B, C)
-    harness = Harness(tmp_path, stub)
-    harness.suspect(A, B, C, turn=90)
-    unedited = edits_fingerprint([])
-    everything = [(A, 90, unedited), (B, 90, unedited), (C, 90, unedited)]
-    harness.queue.accept_bulk(everything)
-    first = records(harness)[-1]["id"]
-    # A's edits moved on and B was trashed, so both are still named and the server finds them stale.
-    stub.assets[A].edits = [*ROTATE_90]
-    stub.assets[B].trashed = True
-    harness.queue.accept_bulk(everything)
-    assert records(harness, first) == []
-    harness.queue.accept_bulk([(A, 90, unedited)])
-    assert actions(harness, first) == [("take_back", C, "script", True, None)]
-
-
-@pytest.mark.parametrize("still_current", [True, False])
-def test_a_bulk_accept_takes_back_no_turn_that_was_out_of_date(tmp_path: Path, still_current: bool) -> None:
-    stub = make_stub(A, B, C, D)
-    harness = Harness(tmp_path, stub)
-    harness.suspect(A, B, C, D, turn=90)
-    unedited = edits_fingerprint([])
-    harness.queue.accept_bulk([(A, 90, unedited), (B, 90, unedited), *([(D, 90, unedited)] if still_current else [])])
-    first = records(harness)[-1]["id"]
-    stub.assets[A].edits = [*ROTATE_90]
-    stub.assets[B].trashed = True
-    # The page leaves a card that went stale out of its request, so neither A nor B is named.
-    harness.queue.accept_bulk([(C, 90, unedited)])
-    taken_back = [("take_back", D, "script", True, None)] if still_current else []
-    assert actions(harness, first) == [*taken_back, ("accept", C, "script", True, None)]
-    assert held(harness) == [(C, 90)]
-
-
-@pytest.mark.parametrize("bulk", [False, True])
-def test_an_accept_of_a_held_turn_is_recorded_again_after_another_answer(tmp_path: Path, bulk: bool) -> None:
+def test_an_accept_of_a_held_turn_is_recorded_again_after_another_answer(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub(A))
     harness.suspect(A)
     unedited = edits_fingerprint([])
 
     def decide() -> None:
-        if bulk:
-            harness.queue.accept_bulk([(A, 90, unedited)])
-        else:
-            harness.queue.accept(A, 90, unedited)
+        harness.queue.accept(A, 90, unedited)
 
     decide()
     harness.queue.flag(A)

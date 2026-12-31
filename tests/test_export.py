@@ -742,19 +742,19 @@ def test_a_queued_photo_nothing_else_names_has_its_opinion_and_no_photo(library:
     assert waiting not in {photo["asset_id"] for photo in document["photos"]}
 
 
-def test_the_opinions_of_both_detectors_are_exported_as_stored(library: Library) -> None:
+def test_the_opinions_of_every_detector_are_exported_as_stored(library: Library) -> None:
     named = library.asset_of[library.faces_of[library.named[0]][0]]
     look(library.user, named, 0.5, True)
-    upright = state.Opinion(named, "clip", 0, None, "print", {"name": "clip", "stage": 1})
+    upright = state.Opinion(named, "earlier", 0, None, "print", {"name": "earlier", "stage": 1})
     queue(library.user, named)
-    state.record_upright_opinions(library.user, [upright], set(), NO_MARK)
+    state.record_rotation_look(library.user, upright, None, set(), NO_MARK)
     assert library.client.get("/api/export").json()["opinions"] == [
         {
             "asset_id": named,
             "turn": 0,
             "confidence": None,
             "edits_fingerprint": "print",
-            "detector": {"name": "clip", "stage": 1},
+            "detector": {"name": "earlier", "stage": 1},
         },
         {
             "asset_id": named,

@@ -42,7 +42,6 @@ import psycopg
 from PIL import ExifTags, Image
 
 from immich_merge import interrupt
-from immich_merge.immich_client import MachineLearningServiceError, choose_ml_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
@@ -109,6 +108,10 @@ class HarnessError(Exception):
     """A failure of the harness or of the environment it runs in, as opposed to a failing test."""
 
 
+class MachineLearningNotReady(Exception):  # noqa: N818 - the name is the wait's vocabulary
+    """The machine-learning service did not answer its ping."""
+
+
 class CheckFailed(Exception):  # noqa: N818 - the name is the wait's vocabulary
     """Raised by a wait's check when the check cannot work, as opposed to the condition not holding yet."""
 
@@ -121,7 +124,7 @@ def wait_until(what: str, check: Callable[[], bool], timeout: float, interval: f
     """Poll a check until it holds, the bound passes, or it raises CheckFailed; report which, and raise unless met.
 
     A connection that is not up yet counts as the condition not holding. A check returns False, or lets
-    httpx.TransportError, psycopg.OperationalError, or MachineLearningServiceError out, for that.
+    httpx.TransportError, psycopg.OperationalError, or MachineLearningNotReady out, for that.
     Any other failure reaches the caller as it is.
     """
     started = time.monotonic()
@@ -138,7 +141,7 @@ def wait_until(what: str, check: Callable[[], bool], timeout: float, interval: f
             break
         except (httpx.TransportError, psycopg.OperationalError) as error:
             detail = type(error).__name__
-        except MachineLearningServiceError as error:
+        except MachineLearningNotReady as error:
             detail = str(error)
         if time.monotonic() + interval > deadline:
             break
@@ -315,12 +318,20 @@ class Immich:
 
 
 def ml_ready(url: str, transport: httpx.BaseTransport | None = None) -> bool:
-    """Hold once the machine-learning service answers its ping, or raise MachineLearningServiceError naming why not.
+    """Hold once the machine-learning service answers its ping, or raise MachineLearningNotReady naming why not.
 
     A face or smart search job that runs before it does can end recorded as completed, with no row written.
     """
-    choose_ml_url([url], transport=transport)
-    return True
+    with httpx.Client(base_url=url, timeout=httpx.Timeout(10.0, connect=5.0), transport=transport) as client:
+        try:
+            response = client.get("/ping")
+        except httpx.HTTPError as error:
+            reason = f"The service is unreachable: {type(error).__name__}"
+        else:
+            if response.status_code == 200 and response.text.strip().strip('"') == "pong":
+                return True
+            reason = f"The service answered HTTP {response.status_code} to its ping"
+    raise MachineLearningNotReady(f"No machine-learning service answered at: {url} ({reason})")
 
 
 def prepare_config(config: dict[str, Any], min_faces: int) -> dict[str, Any]:

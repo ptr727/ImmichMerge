@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 21
+API_VERSION = 22
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -26,7 +26,7 @@ type Turn = Literal[90, 180, 270]
 type Box = tuple[int, int, int, int]
 type RunPhase = Literal["running", "done"]
 type Outcome = Literal["completed", "partial", "stopped", "failed", "simulated", "interrupted"]
-type ClipState = Literal["idle", "running", "finished", "stopped", "failed"]
+type ScanState = Literal["idle", "running", "finished", "stopped", "failed"]
 type RestoreStatus = Literal[
     "pending",
     "restored",
@@ -805,15 +805,10 @@ class Suspect(TypedDict):
 class SuspectCounts(TypedDict):
     source: dict[Source, int]
     status: dict[Status, int]
-    compared: int
 
 
 class SuspectsPage(TypedDict):
-    """One page of the suspects a query matches, how many it matches in all, and counts.
-
-    `source` and `status` count the whole queue.
-    `compared` counts the pending cards, among the matches of the other filters, that the rotation comparison takes.
-    """
+    """One page of the suspects a query matches, how many it matches in all, and counts of the whole queue."""
 
     total: int
     counts: SuspectCounts
@@ -845,44 +840,11 @@ class SearchStep(SearchAnswer):
     prompt: str
 
 
-class ClipClassifier(TypedDict):
-    model: str
-    version: str
-    holdout_accuracy: float
-
-
-class ClipModelCheck(TypedDict):
-    answers: int
-    median_cosine: float | None
-    below_floor_share: float | None
-
-
-class ClipAnswer(TypedDict):
-    """The progress of a CLIP scan."""
-
-    run: str | None
-    state: ClipState
-    phase: Literal["checking", "training", "scoring", "confirming"] | None
-    done: int
-    total: int
-    added: int
-    updated: int
-    kept: int
-    unscored: int
-    error: str | None
-    note: str | None
-    started_at: str | None
-    ended_at: str | None
-    started_by: Literal["schedule", "person"] | None
-    classifier: ClipClassifier | None
-    model_check: ClipModelCheck | None
-
-
 class RotationAnswer(TypedDict):
     """The progress of a rotation model scan."""
 
     run: str | None
-    state: ClipState
+    state: ScanState
     phase: Literal["queued", "library"] | None
     done: int
     total: int
@@ -964,7 +926,6 @@ class AcceptedTurn(TypedDict):
 
 class StoredTurn(TypedDict):
     turn: Turn
-    bulk: bool
     suspect: Suspect
 
 

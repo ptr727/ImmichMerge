@@ -182,7 +182,6 @@ def test_smart_search_reads_admit_the_owners_editable_unedited_images_with_a_row
         scratch.run(INSERT_EMBEDDING, (asset, [float(n), 1.0, 2.0]))
     scratch.run(INSERT_EDIT, (edited, "rotate", '{"angle": 90}', 0))
     reads = SmartSearchReads(scratch.options, MINE)
-    assert reads.count() == 3
     assert sorted(reads.sample(10, seed=1)) == sorted(kept)
     assert len(reads.sample(2, seed=1)) == 2
     assert reads.sample(2, seed=1) == reads.sample(2, seed=1)
