@@ -1,6 +1,22 @@
 import { fireEvent } from "@testing-library/react";
 import { vi } from "vitest";
+import { APP_HEADER } from "./api";
 import type { GroupingResult, GroupingStatus, PersonGroup, PhotoAnalysisState, Pipeline, RotationScanState, Status, StoredTurn, StoreStatus, Suspect, Turn } from "./types";
+
+export const FROM_APP = new Headers({ [APP_HEADER]: "app" });
+
+// The two replies of a proxy that a write has to take as a lost answer, each with the reason the page then gives.
+export const PROXY_REPLIES = [
+  ["a gateway timeout", () => new Response("<html>Gateway Timeout</html>", { status: 504 }), "something between this page and the tool answered HTTP 504"],
+  ["a JSON 200", () => new Response("{}", { status: 200 }), "something between this page and the tool answered HTTP 200"],
+] as const;
+
+export function proxied(matches: (url: string, init?: RequestInit) => boolean, reply: () => Response) {
+  const app = globalThis.fetch;
+  const fetch = vi.fn((url: string, init?: RequestInit) => (matches(url, init) ? Promise.resolve(reply()) : app(url, init)));
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
 
 export class IdleObserver {
   observe(): void {}
@@ -52,11 +68,11 @@ export function serveFlag(asset: unknown, answer: { status: number; body: unknow
     vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/orientation/flags") {
         posts.push(JSON.parse(String(init?.body)));
-        const reply = { ok: answer.status < 400, status: answer.status, json: () => Promise.resolve(answer.body), text: () => Promise.resolve(JSON.stringify(answer.body)) };
+        const reply = { headers: FROM_APP, ok: answer.status < 400, status: answer.status, json: () => Promise.resolve(answer.body), text: () => Promise.resolve(JSON.stringify(answer.body)) };
         return hold ? new Promise((resolve) => held.push(() => resolve(reply))) : Promise.resolve(reply);
       }
-      if (url.startsWith("/api/assets/")) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(structuredClone(asset)) });
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ person_id: "anchor", total: 0, faces: [] }) });
+      if (url.startsWith("/api/assets/")) return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(structuredClone(asset)) });
+      return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve({ person_id: "anchor", total: 0, faces: [] }) });
     }),
   );
   return { posts, release: (count) => held.splice(0, count ?? held.length).forEach((resolve) => resolve()) };
@@ -97,7 +113,7 @@ export function fetchAnswering(body: unknown) {
     if (url.startsWith("/api/merges")) return [];
     return url.startsWith("/api/pipeline") ? quietPipeline : body;
   };
-  return vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(answer(url)) }));
+  return vi.fn((url: string) => Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(answer(url)) }));
 }
 
 export const groupsStore: StoreStatus = {
@@ -154,7 +170,7 @@ export interface GroupsServer {
 }
 
 const reply = (code: number, body: unknown) =>
-  Promise.resolve({ ok: code >= 200 && code < 300, status: code, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: code >= 200 && code < 300, status: code, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
 
 // Starting a grouping makes the status running at the requested cap, and stopping makes it cancelled.
 export function serveGroups(server: GroupsServer): GroupsServer {
