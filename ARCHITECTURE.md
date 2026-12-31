@@ -3365,7 +3365,7 @@ Per-user support is planned, and the others are built.
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
 | P15 | The face phase: the detection request, its confirmation, and the link fallback. It reads the readiness P12 records | The request is gated and journaled against the stub, and refuses an asset that is not a ready fix |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
-| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library informs the floors and the threshold |
+| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also a read-only spike script, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library informs the floors and the threshold |
 | P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version, and the stub tests run training, both stages, and the writes (section 14, CLIP Detector) |
 
 ## 12. Verify Before Relying On
@@ -4157,16 +4157,16 @@ This part records the method, the match bar, and what public photos measured.
 
 **Method.**
 
-- `scripts/turn_classifier.py` selects, encodes, trains, and compares, and `scripts/turn_classifier_photos.jsonl` is its photo list.
+- A training script selected, encoded, trained, and compared, and `scripts/turn_classifier_photos.jsonl` is its photo list.
 - The list comes from the `images-with-rotation` metadata of the test and validation sets.
   It holds 5,000 photos recorded upright, sampled with a fixed seed, and all 1,986 recorded as needing a turn.
 - Open Images records the counterclockwise turn that makes a photo upright, so its 90 is 270 here.
 - A photo carrying an EXIF orientation is skipped, since the recorded turn may or may not count it.
   That left out 11 photos, all of them recorded as needing a turn.
 - Immich's own v3.4.2 service encoded the photos on a CPU, with the `v2` model files.
-- The script keeps each revision's encodes apart, and the classifier file names the revision it was trained on.
-- It trains on 4,000 upright photos with the app's own training code and settings, and holds out 1,000.
-  No photo recorded as needing a turn is trained on.
+- The script kept each revision's encodes apart, and the classifier file named the revision it was trained on.
+- It trained on 4,000 upright photos with the app's own training code and settings, and held out 1,000.
+  No photo recorded as needing a turn was trained on.
 
 **Results on public photos**, at the 0.25 threshold:
 

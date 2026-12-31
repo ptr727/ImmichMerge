@@ -638,10 +638,10 @@ The [operations document][operations-tools] says how to run each script and what
 | --- | --- |
 | `scripts/bench_candidates.py` | Candidate search speed on synthetic data |
 | `scripts/outlier_bench.py` | Finding faces of other people mixed into one person, on synthetic data |
-| `scripts/clip_spike.py` | Sideways photo detection on a library copy |
-| `scripts/turn_classifier.py` | Classifier training and scoring on public photos |
-| `scripts/rotation_bench.py` | Ready-made rotation models on the classifier's public photos |
+| `scripts/rotation_bench.py` | Ready-made rotation models on public photos |
 | `scripts/duplicate_bench.py` | Duplicate detection on labeled pairs |
+
+Commit `1b80226` is the last with `clip_spike.py`, `turn_classifier.py`, and the `clip` command of the rotation bench.
 
 When an experiment is repeated or a new one is run, add its date, its method, and its limits here.
 Keep a result that a later one replaces, and say what replaced it.
