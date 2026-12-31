@@ -111,7 +111,7 @@ Two controls change Immich even in dry run.
 The Settings page changes Immich's settings and your People preferences, once you allow that there.
 
 Immich cannot undo a merge, but the tool can undo its own live merges.
-It recreates each deleted person and moves their faces back.
+It recreates each deleted person and moves its faces back.
 The recreated person has a new id, so a link or a share that points at the old one does not follow.
 A face you moved or deleted since the merge stays where it is.
 
@@ -129,18 +129,20 @@ The example publishes the port on loopback only, with [sign-in][sign-in] off.
 Under **Check setup**, fix each item marked **Fail**.
 The **Status** page lists every item, with a fix where one is known.
 
-**First merge**, in dry run:
+**First merge**, rehearsed in dry run:
 
 1. Open the **Workbench** and press a person's card.
 2. Check the candidates, and press each one that is the same person to select it.
 3. Press the **Merge** button, or M, and then **Simulate merge**.
 4. Read the **Merge report**.
-5. Once the simulated merges look right, [turn dry run off][turn-off-dry-run] and merge again.
+5. Fix sideways photos in the [Orientation tab][orientation-tab], since their face crops can group the wrong faces. Accept each turn, press **Apply N accepted**, and then **Simulate N turns**.
+6. Once the simulated turns and merges look right, [turn dry run off][turn-off-dry-run].
+7. Apply the turns again, have Immich [detect faces again][detecting-faces-again] on those photos, and then merge for real.
 
 **The other pages:**
 
 - **Groups** finds unnamed people who resemble each other. It merges them, and can name or hide the one it keeps.
-- **Orientation** finds sideways and upside-down photos, so use it before you merge for real. It rotates photos and can have Immich detect their faces again. [Turning Photos][turning-photos] says what each answer means.
+- **Orientation** finds sideways and upside-down photos. It changes their rotate edits and can have Immich detect their faces again. [Turning Photos][turning-photos] says what each answer means.
 - **Duplicates** records whether two photos are copies, and changes nothing in Immich. [How to Answer][how-to-answer] gives the rules.
 
 ## Setup
@@ -1290,11 +1292,13 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [create-api-key]: #2-create-the-api-key
 [create-database-role]: #1-create-the-read-only-database-role
 [decision-record]: #the-decision-record
+[detecting-faces-again]: #detecting-faces-again
 [duplicates-page]: #the-duplicates-page
 [export-answers]: #export-your-answers
 [go-live]: #go-live
 [how-to-answer]: #how-to-answer
 [move-answers]: #move-your-answers-to-another-library
+[orientation-tab]: #the-orientation-tab
 [prepare-files]: #3-prepare-the-files
 [requirements]: #requirements
 [set-up-script]: #set-up-the-script
