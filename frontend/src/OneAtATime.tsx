@@ -692,7 +692,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
       </div>
       {upcoming !== null && <img src={suspectImageUrl(upcoming)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />}
 
-      <div className="flex flex-col gap-1 border-t border-line bg-panel px-3 py-2 text-sm sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3" data-testid="answer-bar" style={{ "--answers": (unsaved.length > 0 ? 1 : 0) + (error !== undefined ? 1 : 0) + 2 } as CSSProperties}>
+      {/* The second column is as wide for any number of accepted turns, so none of them moves an answer. */}
+      <div className="flex flex-col gap-1 border-t border-line bg-panel px-3 py-2 text-sm sm:grid sm:grid-cols-[minmax(0,1fr)_21rem] sm:gap-x-3 xl:grid-cols-[minmax(0,1fr)_22.5rem] 2xl:grid-cols-[minmax(0,1fr)_27rem]" data-testid="answer-bar" style={{ "--answers": (unsaved.length > 0 ? 1 : 0) + (error !== undefined ? 1 : 0) + 2 } as CSSProperties}>
         {unsaved.length > 0 && (
           <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
             <span>
@@ -859,7 +860,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
         {/* One line on a phone, so the accepted turns cost the photo no height. */}
         <div className="flex items-center justify-between gap-2 sm:contents">
           {/* On a phone the filters stand under the count, within the height of the buttons beside it. */}
-          <div className="ml-auto flex min-w-0 flex-col items-end justify-center max-sm:flex-1 max-sm:text-xs max-sm:leading-3.5 max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0">
+          <div className="ml-auto flex min-w-0 flex-col items-end justify-center max-sm:h-8 max-sm:flex-1 max-sm:text-xs max-sm:leading-3.5 max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0 sm:whitespace-nowrap sm:[&_progress]:min-w-0 sm:[&>div]:max-w-full sm:[&>div]:flex-nowrap">
             {progress !== null ? (
               <Progress noun="Photos" done={progress.answered} left={progress.left} />
             ) : (
@@ -872,13 +873,17 @@ export default function OneAtATime(props: OneAtATimeProps) {
             {narrow && chips}
           </div>
           {/* Beside the buttons on a wider screen, and reserved while empty, so nothing moves when the first turn is accepted. */}
-          <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible max-sm:w-0 max-sm:overflow-hidden max-sm:whitespace-nowrap" : ""}`} data-testid="accepted-bar">
-            <span data-testid="accepted-count" className="font-semibold tabular-nums max-sm:sr-only">
-              {plural(accepted.length, "turn", "turns")} accepted
+          <div className={`flex items-center justify-end gap-2 max-sm:order-first max-sm:shrink-0 sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible max-sm:w-0 max-sm:overflow-hidden max-sm:whitespace-nowrap" : ""}`} data-testid="accepted-bar">
+            {/* Wrapped out of sight as a whole where it has no room, since a number cut short reads as another one. */}
+            <span className="flex h-5 min-w-0 flex-1 flex-wrap justify-end overflow-hidden max-sm:sr-only">
+              <span className="h-5" />
+              <span data-testid="accepted-count" className="font-semibold whitespace-nowrap tabular-nums">
+                {plural(accepted.length, "turn", "turns")} accepted
+              </span>
             </span>
             <button
               type="button"
-              className={buttonClass}
+              className={`${buttonClass} max-sm:px-2`}
               disabled={accepted.length === 0}
               title={accepted.length === 0 ? "No turn has been accepted yet" : "Take every accepted turn out of the queue"}
               onClick={pressed(props.onClearAccepted)}
@@ -887,7 +892,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             </button>
             <button
               type="button"
-              className={primaryClass}
+              className={`${primaryClass} max-sm:px-2`}
               disabled={accepted.length === 0 || runBlock !== null}
               title={
                 runBlock ??

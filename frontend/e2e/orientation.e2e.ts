@@ -978,13 +978,12 @@ test.describe("Orientation tab", () => {
     }
   });
 
-  test("keeps the answer row and the photo where they are with ten accepted turns, one at a time", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 720 });
-    let ten = false;
+  test("keeps the answer row and the photo where they are for any number of accepted turns, one at a time", async ({ page }) => {
+    let accepted = 0;
+    const suspects = await (await page.request.get(`${SMALL}/api/orientation/suspects?status=pending&offset=0&limit=1`)).json();
     await page.route("**/api/orientation/turns", async (route) => {
-      if (!ten || route.request().method() !== "GET") return route.continue();
-      const listed = await (await page.request.get(`${SMALL}/api/orientation/suspects?status=pending&offset=0&limit=100`)).json();
-      const turns = Array.from({ length: 10 }, (_, n) => ({ turn: 90, suspect: { ...listed.suspects[1], asset_id: `not-listed-${n}` } }));
+      if (accepted === 0 || route.request().method() !== "GET") return route.continue();
+      const turns = Array.from({ length: accepted }, (_, n) => ({ turn: 90, suspect: { ...suspects.suspects[0], asset_id: `not-listed-${n}` } }));
       await route.fulfill({ json: { turns } });
     });
     const places = () =>
@@ -994,15 +993,33 @@ test.describe("Orientation tab", () => {
           return [box.x, box.y, box.width, box.height].map(Math.round).join(",");
         }),
       );
+    const bar = page.getByTestId("answer-bar");
     await openOrientation(page, SMALL);
     await chooseLayout(page, "One at a time");
-    await expect(page.getByTestId("turn-tile")).toHaveCount(4);
-    await expect(page.getByTestId("accepted-count")).toBeHidden();
-    const before = await places();
-    ten = true;
-    await page.getByRole("button", { name: "Refresh" }).click();
-    await expect(page.getByTestId("accepted-count")).toHaveText("10 turns accepted");
-    expect(await places()).toEqual(before);
+    for (const size of [
+      { width: 1280, height: 720 },
+      { width: 1920, height: 1080 },
+      { width: 1024, height: 768 },
+      { width: 768, height: 1024 },
+      { width: 640, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      accepted = 0;
+      await page.setViewportSize(size);
+      await page.reload();
+      await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
+      await expect(page.getByTestId("turn-tile")).toHaveCount(4);
+      await expect(bar.getByRole("link", { name: "Open in Immich" })).toBeVisible();
+      const before = await places();
+      for (const count of [10, 1000, 100_000]) {
+        accepted = count;
+        await page.getByRole("button", { name: "Refresh" }).click();
+        const apply = bar.getByRole("button", { name: `Apply ${count} accepted` });
+        await expect(apply).toBeInViewport({ ratio: 1 });
+        await expect(bar.getByRole("button", { name: "Clear", exact: true })).toBeInViewport({ ratio: 1 });
+        expect(await places(), `${count} turns at ${size.width}`).toEqual(before);
+      }
+    }
   });
 
   test("the source actions queue what the scan and the smart search find", async ({ page }) => {

@@ -1344,6 +1344,35 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     expect(server.gets.length).toBeGreaterThan(reads);
   });
 
+  it("goes to no photo one at a time that a run it did not start is changing, or has changed since the last read", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    const server = serve([suspect(1), suspect(2), suspect(3)]);
+    render(<Harness />);
+    const shown = () => screen.queryByTestId("single-photo")?.dataset.assetId ?? null;
+    await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
+    server.run = turning;
+    await comeBack();
+    await waitFor(() => expect(note()?.textContent).toContain(turnText));
+    for (const n of [2, 3]) {
+      fireEvent.keyDown(document.body, { key: "ArrowRight" });
+      expect(shown()).toBe(suspect(n).asset_id);
+    }
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(shown()).toBe(suspect(2).asset_id);
+
+    let release = () => {};
+    server.gate = new Promise<void>((resolve) => (release = resolve));
+    server.queue = [{ ...server.queue[0], status: "fixed" }, ...server.queue.slice(1)];
+    server.run = null;
+    await comeBack();
+    await waitFor(() => expect(note()).toBeNull());
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(shown()).toBeNull();
+    server.gate = null;
+    await act(async () => release());
+    await waitFor(() => expect(shown()).toBe(suspect(3).asset_id));
+  });
+
   it("does not read the queue again when a merge ends", async () => {
     const { server } = await open();
     server.run = merge;
@@ -2053,7 +2082,7 @@ describe("one photo at a time", () => {
       key("f");
       expect(tiles()[0].dataset.angle).toBe("90");
       key("f");
-      // The first photo still unanswered, so none is passed over.
+      // Right comes back the way Previous went, so none is passed over.
       key("ArrowRight");
       expect(shown()).toBe(id(3));
       key("b");
