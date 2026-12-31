@@ -595,6 +595,33 @@ MIGRATIONS: list[str] = [
     CREATE INDEX photo_features_versions
         ON photo_features (owner_id, asset_id, preview_version, features_version, failure);
     """,
+    # The CLIP scan is removed, so a card it raised that still waits for an answer goes to the rotation scan.
+    # A pair keeps its row under the duplicate scan, without the turn.
+    # A row with an accepted turn, or with a change that may have landed, holds an answer or offers an undo.
+    """
+    CREATE TEMP TABLE unanswered_clip AS
+    SELECT owner_id, asset_id FROM orientation_suspects
+    WHERE source = 'clip' AND status = 'pending' AND proposed_turn IS NOT NULL;
+    DELETE FROM unanswered_clip WHERE (owner_id, asset_id) IN (SELECT owner_id, asset_id FROM accepted_turns);
+    DELETE FROM unanswered_clip WHERE (owner_id, asset_id) IN (
+        SELECT owner_id, asset_id FROM asset_edit_changes
+        WHERE mode = 'live' AND outcome IN ('sent', 'verified', 'unknown', 'interrupted')
+    );
+    UPDATE orientation_suspects SET source = 'duplicates', proposed_turn = NULL, confidence = NULL,
+        proposal_fingerprint = NULL, detector_json = NULL
+    WHERE (owner_id, asset_id) IN (SELECT owner_id, asset_id FROM unanswered_clip)
+        AND (
+            pair_asset_id IS NOT NULL OR (owner_id, asset_id) IN (
+                SELECT owner_id, pair_asset_id FROM orientation_suspects WHERE pair_asset_id IS NOT NULL
+            )
+        );
+    DELETE FROM orientation_suspects
+    WHERE source = 'clip' AND (owner_id, asset_id) IN (SELECT owner_id, asset_id FROM unanswered_clip);
+    DROP TABLE unanswered_clip;
+    DELETE FROM turn_opinions WHERE detector = 'clip';
+    DROP TABLE clip_checks;
+    DROP TABLE clip_classifiers;
+    """,
 ]
 
 _OWNED_TABLES = (
@@ -602,7 +629,6 @@ _OWNED_TABLES = (
     "asset_edit_changes",
     "immich_job_requests",
     "decisions",
-    "clip_classifiers",
     "orientation_suspects",
     "dismissals",
     "confirmations",
@@ -615,7 +641,7 @@ _OWNED_TABLES = (
     "rotation_marks",
     "photo_features",
 )
-"""Every table whose rows belong to a user. `clip_checks` follows its classifier's owner."""
+"""Every table whose rows belong to a user."""
 
 
 UNCLAIMED = ""
