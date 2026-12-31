@@ -40,7 +40,7 @@ import {
 } from "./duplicates";
 import type { Density } from "./CandidateGrid";
 import DuplicateCard, { AnswerLine, CARD_WIDTHS, CHOICES, HOW_TO_ASK, MAYBE_REVISED, NOT_SETTLED } from "./DuplicateCard";
-import { CardSizeControl, useStoredDensity } from "./gridControls";
+import { CardSizeControl, inSight, useStoredDensity } from "./gridControls";
 import { useSize, useZoomGestures } from "./hooks";
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
 import { cardRows, columnsFor, fitRect, moveFocus, withoutKeys, type MoveKey } from "./logic";
@@ -306,11 +306,7 @@ const cardElement = (key: string) => document.querySelector<HTMLElement>(`[data-
 // Whether less than half of a card's photos shows, after a scroll took them away.
 function outOfView(card: HTMLElement | null, grid: HTMLElement | null): boolean {
   const photo = card?.querySelector("figure button");
-  if (!photo || grid === null) return false;
-  const box = photo.getBoundingClientRect();
-  const frame = grid.getBoundingClientRect();
-  const shown = Math.min(box.bottom, frame.bottom, window.innerHeight) - Math.max(box.top, frame.top, 0);
-  return box.height > 0 && shown < Math.min(box.height, frame.height) / 2;
+  return !!photo && grid !== null && !inSight(photo, grid);
 }
 
 function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advice }: PaneProps) {

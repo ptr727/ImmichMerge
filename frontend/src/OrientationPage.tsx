@@ -9,15 +9,15 @@ import { field, Segmented } from "./controls";
 import { filtersFromHash, writeFilters } from "./filterAddress";
 import FiltersMenu, { FilterChips } from "./FiltersMenu";
 import FindPhotos from "./FindPhotos";
-import { CardSizeControl, useStoredDensity } from "./gridControls";
+import { CardSizeControl, inSight, useStoredDensity } from "./gridControls";
 import { RefreshIcon } from "./icons";
 import GridNote from "./GridNote";
 import PageMessages, { type PageMessage } from "./PageMessages";
 import { ScanRow } from "./ScanControls";
 import { useScanRow } from "./scanPanel";
 import type { Density } from "./CandidateGrid";
-import { useLocationChange, useSize } from "./hooks";
-import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, toggled, withIds, withoutIds, type MoveKey } from "./logic";
+import { useLocationChange, useMergePolling, useSize } from "./hooks";
+import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, toggled, withIds, withoutIds, withoutKeys, type MoveKey } from "./logic";
 import { activeRunName, plural, scanNote, searchNote } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
@@ -124,11 +124,7 @@ const UNANSWERED = "Its answer is removed, and it is unanswered again.";
 // What a saved answer takes away, which is its photo's message.
 // A restore or an unpair takes only its own failure.
 function withoutSaved(held: ReadonlyMap<string, Unsaved>, assetId: string, saved: Asked): ReadonlyMap<string, Unsaved> {
-  const own = held.get(assetId);
-  if (own === undefined || (saved !== "answer" && own.asked !== saved)) return held;
-  const next = new Map(held);
-  next.delete(assetId);
-  return next;
+  return saved !== "answer" && held.get(assetId)?.asked !== saved ? held : withoutKeys(held, [assetId]);
 }
 
 // A message says it is being tried again only while what it is about is what was sent.
@@ -169,6 +165,9 @@ export interface OrientationSession {
   // The tab's apply or undo run, running or ended, until the user closes its results.
   run: OrientationRun | null;
   setRun: Dispatch<SetStateAction<OrientationRun | null>>;
+  // The apply and undo runs the watch has found, each until how it ended is read.
+  otherRuns: readonly OrientationRun[];
+  setOtherRuns: Dispatch<SetStateAction<readonly OrientationRun[]>>;
   view: OrientationView;
   setView: (view: OrientationView) => void;
   // The cards selected for "Apply N selected", by asset, kept like the review so a visit to another tab does not lose them.
@@ -184,6 +183,7 @@ export function useOrientationSession(): OrientationSession {
   const [query, setQueryState] = useState<SuspectQuery>(() => filtersFromHash(window.location.hash) ?? DEFAULT_SUSPECT_QUERY);
   const [focusIndex, setFocusIndex] = useState(0);
   const [run, setRun] = useState<OrientationRun | null>(null);
+  const [otherRuns, setOtherRuns] = useState<readonly OrientationRun[]>([]);
   const [view, setView] = useState<OrientationView>("suspects");
   const [selected, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
   const [unsaved, setUnsaved] = useState(NO_UNSAVED);
@@ -238,7 +238,7 @@ export function useOrientationSession(): OrientationSession {
   // A removal that failed leaves no note to come back once the turn leaves for another reason.
   if (untrue && said?.accepted?.turn === null) setSaid(null);
   const note = said === null || untrue ? null : said.text;
-  return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, followAddress, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, selected, setSelected, layout, setLayout, walk, setWalk };
+  return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, followAddress, turns, focusIndex, setFocusIndex, scroll, run, setRun, otherRuns, setOtherRuns, view, setView, selected, setSelected, layout, setLayout, walk, setWalk };
 }
 
 interface Listing {
@@ -603,13 +603,6 @@ interface Props {
   confirming: boolean;
 }
 
-// Whether at least half of the card is in the grid's window. A grid with no size, as a test's has, shows all of it.
-function inSight(card: HTMLElement, grid: HTMLElement): boolean {
-  const window = grid.getBoundingClientRect();
-  const box = card.getBoundingClientRect();
-  return window.height === 0 || Math.min(box.bottom, window.bottom) - Math.max(box.top, window.top) >= box.height / 2;
-}
-
 // Up to three photos by name, with a count of the rest.
 const namesOf = (ids: readonly string[]): string => `${ids.slice(0, 3).map((id) => photoLabel({ asset_id: id })).join(", ")}${ids.length > 3 ? ` and ${ids.length - 3} more` : ""}`;
 
@@ -631,7 +624,7 @@ async function storedSuspect(suspect: Suspect, status: "pending" | "dismissed"):
 const NO_PHOTOS: ReadonlySet<string> = new Set();
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
-  const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, selected, setSelected, layout, setLayout, walk, setWalk } = session;
+  const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, otherRuns, setOtherRuns, view, setView, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
   const narrow = useNarrow();
   const filterKey = queryKey(query);
@@ -639,9 +632,11 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const runActive = runningRun(run);
   // The run the panel follows is this page's own, whichever tab started it, and any other holds the actions off too.
   const { run: activeRun, error: slotError } = useRunWatch();
-  const otherRun = runActive ? null : activeRun;
+  // One started elsewhere that is over, named and held off as before until how it ended is read.
+  const ending = otherRuns.find((other) => other.run_id !== activeRun?.run_id && other.run_id !== run?.run_id) ?? null;
+  const otherRun = runActive ? null : (activeRun ?? ending);
   const otherTurnRun = otherRun !== null && isOrientationRun(otherRun) ? otherRun : null;
-  const turnRun = runActive ? run : otherTurnRun;
+  const turnRun = runActive ? run : (otherTurnRun ?? ending);
   const runningIds = useMemo(() => (turnRun === null || turnRun.mode === "dry_run" ? NO_PHOTOS : new Set(turnRun.items.map((item) => item.asset_id))), [turnRun]);
   const [version, setVersion] = useState(0);
   // The read the one-at-a-time view waits for after a run, counted like `version` and dropped with it.
@@ -720,52 +715,70 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     };
   }, [setRun]);
 
-  // An apply or undo run that was only named here changed the queue too, once it has ended.
-  const namedTurnRun = useRef<string | null>(null);
-  useEffect(() => {
-    const before = namedTurnRun.current;
-    namedTurnRun.current = otherTurnRun?.run_id ?? null;
-    if (before === null || before === activeRun?.run_id) return;
-    setHold(versionRef.current + 1);
-    refresh();
-  }, [activeRun, otherTurnRun, refresh]);
-
   // A run that ends changed the queue, so the grid reads it again.
   // A live apply's spent turns leave the review then, since a read under a status filter may never show those photos again.
   const pendingRef = useRef(query.status === "pending");
   useLayoutEffect(() => {
     pendingRef.current = query.status === "pending";
   });
+  const settleRun = useCallback(
+    (ended: OrientationRun, inPanel: boolean) => {
+      setOtherRuns((previous) => previous.filter((other) => other.run_id !== ended.run_id));
+      const spent = spentTurns(ended);
+      const turned = new Set(ended.items.filter((item) => item.outcome === "verified").map((item) => item.asset_id));
+      // With no panel to tell what became of a photo that was not turned, the read's own message says its turn is gone.
+      const silent = inPanel ? spent : spent.filter((id) => turned.has(id));
+      if (silent.length > 0) forget(silent);
+      // The one-at-a-time view holds photos the filter may never list again, so it drops those the run changed.
+      const changed = ended.kind === "undo" && ended.mode === "live" ? ended.items.map((item) => item.asset_id) : spent;
+      if (changed.length > 0) {
+        setHold(versionRef.current + 1);
+        const mode = pendingRef.current ? "open" : "any";
+        const after = (shown: Suspect): RunResult => {
+          const item = ended.items.find((found) => found.asset_id === shown.asset_id);
+          if (item?.outcome !== "verified") {
+            const what = item === undefined ? "The run that just ended included this photo" : `The run that just ended, for this photo: ${outcomeLabel(item, ended.kind)}`;
+            return { patch: { undo: null }, turn: 0, text: what };
+          }
+          // A read during the run can have shown the photo as the run left it, or answered since.
+          return ended.kind === "apply"
+            ? { patch: { status: "fixed", undo: null }, turn: item.edits_fingerprint === shown.edits_fingerprint ? (item.turn ?? 0) : 0, text: "The run that just ended fixed this photo" }
+            : { patch: { status: shown.status === "fixed" ? "pending" : shown.status, undo: null }, turn: 0, text: "The run that just ended undid this photo's fix" };
+        };
+        setWalk((previous) => removeSeen(previous, changed, mode, after));
+      }
+      refresh();
+    },
+    [refresh, forget, setWalk, setOtherRuns],
+  );
+
+  // The watch says only that a run has ended, so what became of each photo is read from the run itself.
+  useEffect(() => {
+    if (otherTurnRun !== null) setOtherRuns((previous) => (previous.some((other) => other.run_id === otherTurnRun.run_id) ? previous : [...previous, otherTurnRun]));
+  }, [otherTurnRun, setOtherRuns]);
+  const endingId = ending?.run_id ?? null;
+  const onEnd = useCallback(
+    (answer: OrientationRun) => {
+      if (answer.state === "done") settleRun(answer, false);
+    },
+    [settleRun],
+  );
+  // Not a run of this user's, so none of its photos are here.
+  const onMissing = useCallback(() => {
+    setOtherRuns((previous) => previous.filter((other) => other.run_id !== endingId));
+    setHold(versionRef.current + 1);
+    refresh();
+  }, [endingId, refresh, setOtherRuns]);
+  const endError = useMergePolling<OrientationRun>(endingId, onEnd, { firstMs: 0, onMissing });
+
   const runState = run === null ? null : `${run.run_id}:${run.state}`;
   const seenRunState = useRef(runState);
   useEffect(() => {
     const before = seenRunState.current;
     seenRunState.current = runState;
     if (runState === null || runState === before || !runState.endsWith(":done")) return;
-    const ended = runRef.current;
-    if (ended !== null) {
-      const spent = spentTurns(ended);
-      if (spent.length > 0) forget(spent);
-      // The one-at-a-time view holds photos the filter may never list again, so it drops those the run changed.
-      const changed = ended.kind === "undo" && ended.mode === "live" ? ended.items.map((item) => item.asset_id) : spent;
-      if (changed.length > 0) {
-        setHold(versionRef.current + 1);
-        const mode = pendingRef.current ? "open" : "any";
-        const after = (assetId: string): RunResult => {
-          const item = ended.items.find((found) => found.asset_id === assetId);
-          if (item?.outcome !== "verified") {
-            const what = item === undefined ? "The run that just ended included this photo" : `The run that just ended, for this photo: ${outcomeLabel(item, ended.kind)}`;
-            return { patch: { undo: null }, turn: 0, text: what };
-          }
-          return ended.kind === "apply"
-            ? { patch: { status: "fixed", undo: null }, turn: item.turn ?? 0, text: "The run that just ended fixed this photo" }
-            : { patch: { status: "pending", undo: null }, turn: 0, text: "The run that just ended undid this photo's fix" };
-        };
-        setWalk((previous) => removeSeen(previous, changed, mode, after));
-      }
-    }
-    refresh();
-  }, [runState, refresh, forget, setWalk]);
+    if (runRef.current !== null) settleRun(runRef.current, true);
+  }, [runState, settleRun]);
 
   const { width } = useSize(scrollEl);
   const columns = width > 0 ? columnsFor(width - PAD * 2, SUSPECT_SIZES[density], GAP) : 4;
@@ -969,7 +982,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   );
   const closeUnsaved = useCallback(
     (id: string) => {
-      setUnsaved((previous) => new Map([...previous].filter(([other]) => other !== id)));
+      setUnsaved((previous) => withoutKeys(previous, [id]));
       setWalk((previous) => clearError(previous, id));
     },
     [setUnsaved, setWalk],
@@ -1489,7 +1502,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
 
   const otherText = otherRun === null ? null : `${activeRunName(otherRun)} is active, so ${view === "fixed" ? "face detection cannot be requested" : "no photo can be turned"} until it ends.`;
   const runBlock = runActive ? "An apply or undo run is active" : otherText;
-  const runNote = otherText !== null && !confirming && <OtherRunNote text={otherText} error={slotError} onShow={otherTurnRun === null ? null : () => setRun(otherTurnRun)} />;
+  const runNote = otherText !== null && !confirming && <OtherRunNote text={otherText} error={activeRun === null ? endError : slotError} onShow={otherTurnRun === null ? null : () => setRun(otherTurnRun)} />;
 
   const select = {
     disabled: count === 0,
@@ -1507,15 +1520,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     if (document.activeElement === document.body || bar.current?.contains(document.activeElement)) focusPage();
   }, [barShown, single, view, focusPage]);
 
-  // A turn the run that is going spends is dropped by its reads too, which the run's own results say.
-  const running = runActive ? new Set((run?.items ?? []).map((item) => item.asset_id)) : null;
+  // A turn the run that is going spends is dropped by its reads too, which its end settles.
+  const running = turnRun === null ? null : new Set(turnRun.items.map((item) => item.asset_id));
   // Why it was dropped is read from the listing, so the message waits for the read that goes with the turns.
   const why = (id: string, fingerprint: string): string => {
     const found = [...pages.values()].flat().find((item) => item.asset_id === id);
     if (found === undefined && !whole) return "it changed elsewhere, or the photo is not in what has been read of the list";
     if (found === undefined) return "the photo is no longer listed here, so it was answered, edited, or taken out of the queue";
     if (found.status !== "pending") return `the photo shows ${statusLabel(found.status).toLowerCase()} now`;
-    return found.edits_fingerprint !== fingerprint ? "the photo's edits changed" : "the turn was taken back in another browser";
+    return found.edits_fingerprint !== fingerprint ? "the photo's edits changed" : "the turn was taken back in another browser, or a run used it";
   };
   // The one-at-a-time view alerts a failed answer on its own photo, and this list takes it over once that is left.
   const shownDrops = [...dropped].filter(([id]) => running?.has(id) !== true && readVersion === version);

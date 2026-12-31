@@ -45,6 +45,8 @@ interface Server {
   refuse: boolean;
   // What `GET /api/merge/current` and the run's own read answer, and 404 while it is null.
   run: ActiveRun | null;
+  // What a run that is over answers to a read of it.
+  ended: OrientationRun | null;
   rotation: object;
   schedule: Record<string, unknown>;
   turns: TurnsServer;
@@ -56,7 +58,7 @@ const IDLE_SCHEDULE = { interval_hours: 6, next_run_at: null, running: false, la
 const MOVED_ON = "The photo's answer was not changed, since the photo moved on.";
 
 function serve(queue: Suspect[]): Server {
-  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, rotation: ROTATION_IDLE, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
+  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, ended: null, rotation: ROTATION_IDLE, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
   const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
@@ -99,6 +101,7 @@ function serve(queue: Suspect[]): Server {
         };
         return server.postGate === null ? answerPost() : server.postGate.then(answerPost);
       }
+      if (server.ended !== null && parsed.pathname === `/api/merge/${server.ended.run_id}`) return answer(server.ended);
       if (parsed.pathname.startsWith("/api/merge/")) {
         return server.run === null ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
       }
@@ -1373,6 +1376,199 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     await waitFor(() => expect(shown()).toBe(suspect(3).asset_id));
   });
 
+  describe("that spends an accepted turn", () => {
+    // What each outcome leaves of photo 1, or null where it leaves the queue.
+    const cases: [string, Partial<Suspect> | null, string][] = [
+      ["changed", { edits_fingerprint: "elsewhere" }, "the photo's edits changed"],
+      ["mismatch", { edits_fingerprint: "elsewhere" }, "the photo's edits changed"],
+      ["partner fixed", { status: "partner fixed" }, "the photo shows partner fixed now"],
+      ["unknown", { status: "fixed", edits_fingerprint: "turned" }, "the photo shows fixed now"],
+      ["interrupted", { status: "fixed", edits_fingerprint: "turned" }, "the photo shows fixed now"],
+      ["unknown", {}, "the turn was taken back in another browser, or a run used it"],
+      ["not a suspect", null, "the photo is no longer listed here"],
+    ];
+    const verified: [string, Partial<Suspect> | null] = ["verified", { status: "fixed", edits_fingerprint: "turned" }];
+    const end = async (server: Server, outcome: string, left: Partial<Suspect> | null) => {
+      server.queue = [...(left === null ? [] : [{ ...server.queue[0], ...left }]), ...server.queue.slice(1)];
+      server.run = null;
+      if (outcome === "unknown") server.turns.held.length = 0;
+      server.ended = { ...turning, state: "done", outcome: "partial", done: 1, items: [{ ...turning.items[0], turn: 90, edits_fingerprint: suspect(1).edits_fingerprint, outcome }] };
+      await comeBack();
+      await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"), { timeout: 3000 });
+    };
+    const dropped = () => screen.queryByTestId("turn-dropped")?.textContent;
+    // A read while the run goes on finds the turn gone already.
+    const readMeanwhile = async (server: Server, left: Partial<Suspect> | null) => {
+      const reads = server.gets.length;
+      server.queue = [...(left === null ? [] : [{ ...server.queue[0], ...left }]), ...server.queue.slice(1)];
+      fireEvent.click(button("Refresh"));
+      await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+      await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"));
+      expect(dropped()).toBeUndefined();
+    };
+
+    it.each(cases)("says that the turn is gone where the outcome is %s", async (outcome, left, why) => {
+      const { server } = await open();
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      server.run = turning;
+      await comeBack();
+      await waitFor(() => expect(note()).not.toBeNull());
+      await end(server, outcome, left);
+      await waitFor(() => expect(dropped()).toContain(`Photo 000001: its accepted 90° turn was dropped, since ${why}`));
+    });
+
+    it("holds that message back while the run goes on, and gives it at the end", async () => {
+      const { server } = await open();
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      server.run = turning;
+      await comeBack();
+      await waitFor(() => expect(note()).not.toBeNull());
+      await readMeanwhile(server, { edits_fingerprint: "elsewhere" });
+      await end(server, "changed", {});
+      await waitFor(() => expect(dropped()).toContain("since the photo's edits changed"));
+    });
+
+    it.each([false, true])("says nothing of a turn that landed, with a read before the end: %s", async (early) => {
+      const { server } = await open();
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      server.run = turning;
+      await comeBack();
+      await waitFor(() => expect(note()).not.toBeNull());
+      if (early) await readMeanwhile(server, verified[1]);
+      const reads = server.gets.length;
+      await end(server, ...verified);
+      await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+      await waitFor(() => expect(card(1).dataset.status).toBe("fixed"));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(dropped()).toBeUndefined();
+    });
+
+    it("leaves it to the panel for the run it follows", async () => {
+      const { server } = await open();
+      await waitFor(() => expect(server.turns.held).toHaveLength(1));
+      server.run = turning;
+      await comeBack();
+      fireEvent.click(await screen.findByRole("button", { name: "Show progress" }));
+      await end(server, "changed", { edits_fingerprint: "elsewhere" });
+      await waitFor(() => expect(screen.getByTestId("run-summary").textContent).toContain("edits changed"));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(dropped()).toBeUndefined();
+    });
+  });
+
+  describe("that changes photos seen one at a time", () => {
+    const shown = () => screen.queryByTestId("single-photo")?.dataset.assetId ?? null;
+    const items = (outcome: string | null) => [1, 2].map((n) => ({ asset_id: suspect(n).asset_id, turn: 90 as const, edits_fingerprint: suspect(n).edits_fingerprint, outcome, detail: null, change_id: null }));
+    const running: OrientationRun = { ...turning, totals: { assets: 2 }, items: items(null) };
+    const over: OrientationRun = { ...running, state: "done", outcome: "completed", done: 2, items: items("verified") };
+
+    // The view on photo 2, gone to from photo 1, while a run that holds both is only named.
+    async function named() {
+      window.localStorage.setItem("immichmerge.orientationLayout", "single");
+      const server = serve([suspect(1), suspect(2), suspect(3), suspect(4)]);
+      render(<Toggle />);
+      await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
+      fireEvent.keyDown(document.body, { key: "ArrowRight" });
+      expect(shown()).toBe(suspect(2).asset_id);
+      server.run = running;
+      await comeBack();
+      await waitFor(() => expect(note()?.textContent).toContain(turnText));
+      return server;
+    }
+    const end = (server: Server) => {
+      server.queue = server.queue.map((item, n) => (n < 2 ? { ...item, status: "fixed" } : item));
+      server.run = null;
+      server.ended = over;
+    };
+    const settled = async (server: Server) => {
+      await waitFor(() => expect(screen.getByTestId("ran-status").textContent).toBe("The run that just ended fixed this photo"));
+      expect(shown()).toBe(suspect(2).asset_id);
+      expect(note()).toBeNull();
+      act(() => screen.getAllByTestId("turn-tile").forEach((tile) => void fireEvent.load(tile.querySelector("img")!)));
+      for (const key of ["2", "Enter", "d", "x"]) fireEvent.keyDown(document.body, { key });
+      expect(server.posts).toEqual([]);
+      expect(shown()).toBe(suspect(2).asset_id);
+      expect(button("Previous photo").getAttribute("aria-disabled")).toBe("true");
+      await waitFor(() => {
+        fireEvent.keyDown(document.body, { key: "ArrowRight" });
+        expect(shown()).toBe(suspect(3).asset_id);
+      });
+    };
+
+    it("leaves the photo on screen fixed and taking no answer, and drops the other", async () => {
+      const server = await named();
+      end(server);
+      await comeBack();
+      await settled(server);
+    });
+
+    const followed = async () => fireEvent.click(await screen.findByRole("button", { name: "Show progress" }));
+    const answerWith = (server: Server, kind: "apply" | "undo", outcome: string) => {
+      server.run = null;
+      server.ended = { ...over, kind, items: items(outcome) };
+    };
+
+    it.each(["named", "followed"])("rings only the current picture where a read already showed the photo turned, for a run that is %s", async (how) => {
+      const server = await named();
+      fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+      await waitFor(() => expect(shown()).toBe(suspect(1).asset_id));
+      server.queue = server.queue.map((item, n) => (n < 2 ? { ...item, status: "fixed", edits_fingerprint: "turned" } : item));
+      fireEvent.click(button("Refresh"));
+      await waitFor(() => expect(screen.getByTestId("single-photo").dataset.status).toBe("fixed"));
+      if (how === "followed") await followed();
+      answerWith(server, "apply", "verified");
+      if (how === "named") await comeBack();
+      await waitFor(() => expect(screen.getByTestId("ran-status").textContent).toBe("The run that just ended fixed this photo"), { timeout: 3000 });
+      const ringed = screen.getAllByTestId("turn-tile").filter((tile) => tile.getAttribute("aria-pressed") === "true");
+      expect(ringed.map((tile) => tile.dataset.angle)).toEqual(["0"]);
+    });
+
+    it.each([
+      ["apply", "fixed", "The run that just ended fixed this photo"],
+      ["undo", "dismissed", "The run that just ended undid this photo's fix"],
+    ] as const)("shows a photo dismissed during a live %s as %s", async (kind, status, text) => {
+      const server = await named();
+      act(() => screen.getAllByTestId("turn-tile").forEach((tile) => void fireEvent.load(tile.querySelector("img")!)));
+      fireEvent.keyDown(document.body, { key: "d" });
+      await waitFor(() => expect(server.queue[1].status).toBe("dismissed"));
+      await waitFor(() => expect(shown()).toBe(suspect(3).asset_id));
+      fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+      expect(shown()).toBe(suspect(2).asset_id);
+      expect(screen.getByTestId("single-photo").dataset.status).toBe("dismissed");
+      answerWith(server, kind, "verified");
+      await comeBack();
+      await waitFor(() => expect(screen.getByTestId("ran-status").textContent).toBe(text));
+      expect(screen.getByTestId("single-photo").dataset.status).toBe(status);
+    });
+
+    it("does so on coming back, where it ended while another tab was open", async () => {
+      const server = await named();
+      fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+      end(server);
+      fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+      await settled(server);
+    });
+
+    it("keeps naming the run, and says why, until how it ended can be read", async () => {
+      const server = await named();
+      const real = globalThis.fetch;
+      let away = true;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string, init?: RequestInit) =>
+          away && url.endsWith("/api/merge/9") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"The database is away"}') }) : real(url, init),
+        ),
+      );
+      end(server);
+      await comeBack();
+      await waitFor(() => expect(note()?.textContent).toContain("Whether it has ended could not be read: The database is away"));
+      expect(note()?.textContent).toContain(turnText);
+      expect(screen.queryByTestId("ran-status")).toBeNull();
+      away = false;
+      await settled(server);
+    });
+  });
+
   it("does not read the queue again when a merge ends", async () => {
     const { server } = await open();
     server.run = merge;
@@ -2010,7 +2206,7 @@ describe("one photo at a time", () => {
         started_at: "2026-01-01T00:00:00+00:00",
         finished_at: "2026-01-01T00:00:01+00:00",
         totals: { assets: 1 },
-        items: [{ asset_id: id(n), turn: 90, outcome, detail: null }],
+        items: [{ asset_id: id(n), turn: 90, edits_fingerprint: suspect(n).edits_fingerprint, outcome, detail: null }],
       }) as unknown as OrientationRun;
 
     function Runs({ n, outcome, kind }: { n: number; outcome: string; kind: "apply" | "undo" }) {
@@ -3042,6 +3238,22 @@ describe("the apply bar, card size, and messages", () => {
     fireEvent.click(clear);
     expect(bar().hidden).toBe(true);
     expect(document.activeElement).toBe(card(1));
+  });
+
+  it.each([
+    ["the card, where it fills at least half of the grid", 0, "card"],
+    ["the card, at exactly half of the grid", 170, "card"],
+    ["the grid, where the card fills less than half of it", 200, "grid"],
+  ])("gives the focus in a grid shorter than its cards to %s", async (_, top, to) => {
+    await open([suspect(1)]);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.dataset.assetId === undefined ? new DOMRect(0, 0, 1366, 340) : new DOMRect(0, top, 474, 758);
+    });
+    press(1, " ");
+    const clear = screen.getByRole("button", { name: "Clear selection" });
+    act(() => clear.focus());
+    fireEvent.click(clear);
+    expect(document.activeElement).toBe(to === "card" ? card(1) : screen.getByTestId("suspect-grid"));
   });
 
   it("keeps the chosen card size for the next visit", async () => {
@@ -4358,14 +4570,18 @@ describe("correcting an answer one at a time", () => {
 
   const sentence = (end: string) => `Photo 000001 was not saved. Correction failed: ${MOVED_ON} ${end}`;
 
-  it("shows a photo edited since its answer as it is now, and corrects it on the next try", async () => {
-    const server = await answeredAs("upright");
+  it.each<["upright" | "unclear", string, "upright" | "unclear" | 180, () => void]>([
+    ["upright", "a turn", 180, () => answer("turn", "mouse", 3)],
+    ["upright", "X", "unclear", () => key("x")],
+    ["unclear", "D", "upright", () => key("d")],
+  ])("shows a photo edited since its answer of %s as it is now, and corrects it by %s on the next try", async (from, _, to, send) => {
+    const server = await answeredAs(from);
     server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, edits_fingerprint: "moved" } : item));
     let release = () => {};
     server.gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    answer("turn", "mouse", 3);
+    send();
     // The exact sentence, before the read is back and after it.
     await waitFor(() => expect(screen.getByTestId("unsaved").querySelector("span")!.textContent).toBe(sentence("The new answer may not have been saved.")));
     server.gate = null;
@@ -4375,9 +4591,9 @@ describe("correcting an answer one at a time", () => {
     expect(shown()).toBe(id(1));
     expect(ringed()).toBe(0);
     server.posts.length = 0;
-    answer("turn", "mouse", 3);
-    await waitFor(() => expect(posts(server)).toEqual([["correct", { asset_id: id(1), answer: 180, edits_fingerprint: "moved" }]]));
-    await waitFor(() => expect(stored(server)).toEqual([[id(1), 180]]));
+    send();
+    await waitFor(() => expect(posts(server)).toEqual([["correct", { asset_id: id(1), answer: to, edits_fingerprint: "moved" }]]));
+    await waitFor(() => expect(to === 180 ? stored(server) : server.queue[0].dismiss_answer).toEqual(to === 180 ? [[id(1), 180]] : to));
   });
 
   it("tells of a failed correction in the grid too", async () => {

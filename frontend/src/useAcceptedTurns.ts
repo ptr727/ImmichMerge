@@ -81,7 +81,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   }, []);
 
   const closeDrops = useCallback((assetIds: readonly string[]) => {
-    setDropped((previous) => (assetIds.some((id) => previous.has(id)) ? new Map([...previous].filter(([id]) => !assetIds.includes(id))) : previous));
+    setDropped((previous) => withoutKeys(previous, assetIds));
   }, []);
   const noteDrops = useCallback((before: Review, after: Review, skip: (assetId: string) => boolean) => {
     const lost = [...before].filter(([id, entry]) => entry.accepted && after.get(id)?.accepted !== true && !skip(id));

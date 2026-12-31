@@ -3849,7 +3849,8 @@ It shows once a card is selected or a turn is accepted.
 In the one-at-a-time view the accepted turns stand in the answer bar, whose room is kept while there are none.
 That room has a fixed width, so no number of accepted turns moves an answer button or shrinks a picture.
 Where the count has no room beside its buttons it is hidden whole, and **Apply N accepted** still names it.
-On a phone the filters that are on stand on a line of their own, which only a filter adds.
+In that view the filters that are on stand at the end of the facts line.
+On a phone they stand on a line of their own there, which only a filter adds.
 The question "Which way up should the photo be?" ends the panel's closed line, with a **Keys** button for the help.
 The help holds the rules.
 A failed scan stands first on that line, and the running scans and the notes are cut to make room for it.
@@ -3871,7 +3872,8 @@ The page's address holds those filters, as `#/orientation?source=rotation`, with
 `status=all` stands for every status.
 A change replaces the address and adds no history entry, and an address changed while the page is open is followed.
 An address naming no filter, as the header's link does, keeps the filters that are on.
-The source and the face count are named beside the count, each with a press that clears it.
+The source and the face count are named beside the count in the grid, and under the photo one at a time.
+A press on either name clears it.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
 Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too.
 The mark reads "Model says".
@@ -3954,6 +3956,8 @@ The view holds its photo by asset id, never by its place in the listing, since a
 The photo on screen changes only at the user's press, and an answer means what the screen shows.
 A live apply or undo that changes the photo on screen leaves it there, in its new state, taking no answer.
 It leaves the view at the next press of Next or Previous.
+The turn an apply made is ringed only while the picture is the one from before it.
+Where a read already showed the photo turned, the current picture is ringed.
 A pointer's press on the page's controls above the view hands the focus back to it, unless the control opens a dialog.
 The rows of **Find photos** are the exception, and keep the focus.
 While the focus is outside the view and its answer bar, or a control there has gone, no key answers the photo.
@@ -4311,7 +4315,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
 | `POST /api/orientation/dismiss` | `{asset_ids, answer}` dismisses suspects and deletes their accepted turns. `answer` is `upright` (the default) or `unclear`. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
-| `POST /api/orientation/correct` | `{asset_id, answer, edits_fingerprint}` replaces a dismissed suspect's answer and answers `{asset_id, answer}`. `answer` is `upright`, `unclear`, or a turn of 90, 180, or 270. One transaction writes what a restore and then a dismiss or an accept would write. The answer the photo already holds changes nothing and records nothing. 409, with nothing changed, where the suspect shows another status, or a turn's fingerprint is not that of the photo's edits |
+| `POST /api/orientation/correct` | `{asset_id, answer, edits_fingerprint}` replaces a dismissed suspect's answer and answers `{asset_id, answer}`. `answer` is `upright`, `unclear`, or a turn of 90, 180, or 270. One transaction writes what a restore and then a dismiss or an accept would write. The answer the photo already holds changes nothing and records nothing. 409, with nothing changed, where the suspect shows another status, or the photo's edits have another fingerprint |
 | `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 422 where a turn is not stored as accepted. 403 for a live run on an untested version, 409 while any run is active |
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |
@@ -4340,7 +4344,15 @@ An apply or undo run that is active when the tab opens gets its progress panel, 
 Any run that starts elsewhere later is only named, in a line under the actions.
 For an apply or undo run, a "Show progress" button on that line opens the panel.
 While a run of any kind is active, every apply and undo is off, and so is "Detect faces again" on the fixed list.
-The queue is read again when a named apply or undo run ends, since that run changed it.
+When a named apply or undo run ends, the tab reads what became of each photo from `GET /api/merge/{run_id}`.
+Until that is answered, it still names the run and holds the actions off.
+It then settles the run as it does the one its panel follows.
+It updates the photos it holds one at a time, drops the turns the run spent, and reads the queue again.
+The panel tells every outcome, so the turns its run spent leave without a message.
+A named run has no panel, so only a turn whose outcome is `verified` leaves so.
+Any other turn it spent leaves with the message for a dropped turn (Review above), once the run is settled.
+A run that ended while another tab was open is settled so on coming back.
+A 404 means the run is another user's, so only the queue is read again.
 The tab does not name the run or the detection request that its own open confirmation may have started.
 The 409 stays as the backstop for a run that starts between two reads of the watch.
 

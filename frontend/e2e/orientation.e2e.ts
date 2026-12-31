@@ -431,7 +431,7 @@ test.describe("Orientation tab", () => {
     await run.getByRole("button", { name: "Close" }).click();
   });
 
-  test("turns photos live, holds the workbench's merges while the run is active, then undoes a fix", async ({ page }) => {
+  test("turns photos live, holds the workbench's merges while the run is active, tells a second browser, then undoes a fix", async ({ page, browser }) => {
     test.skip(MERGE === "", "the live runs need the merge stub");
     const anchor = await firstPersonId(MERGE);
     await openOrientation(page, MERGE);
@@ -441,6 +441,11 @@ test.describe("Orientation tab", () => {
     await acceptTurn(page, 3, "4");
     await acceptTurn(page, 4, "2");
     await acceptTurn(page, 5, "3");
+    const other = await browser.newPage();
+    await openOrientation(other, MERGE);
+    await suspectCard(other, 1).focus();
+    await chooseLayout(other, "One at a time");
+    await expect(singlePhoto(other)).toHaveAttribute("data-asset-id", orientationAsset(1));
     await page.getByRole("button", { name: "Apply 5 accepted" }).click();
     const dialog = page.getByRole("dialog", { name: "Confirm turns" });
     await expect(dialog.getByTestId("edit-mode")).toHaveAttribute("data-mode", "live");
@@ -452,6 +457,7 @@ test.describe("Orientation tab", () => {
     await expect(run.getByRole("progressbar", { name: "Run progress" })).toBeVisible();
     // The run disables the button that opened the confirmation, so the grid's card takes the focus back.
     await expect(page.locator('[role="gridcell"][data-index]:focus')).toHaveCount(1);
+    await expect(other.getByTestId("other-run-note")).toContainText("An Orientation tab apply run is active");
 
     // The workbench names the run and offers no merge until it ends.
     await page.getByRole("link", { name: "Workbench" }).click();
@@ -467,6 +473,10 @@ test.describe("Orientation tab", () => {
     await expect(run.getByTestId("run-headline")).toHaveText("Turned all 5 photos");
     await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
     for (const n of [1, 2, 3, 4, 5]) await expect(runItem(page, n)).toHaveAttribute("data-outcome", "verified");
+    await expect(other.getByTestId("ran-status")).toHaveText("The run that just ended fixed this photo");
+    await expect(singlePhoto(other)).toHaveAttribute("data-asset-id", orientationAsset(1));
+    await expect(other.getByTestId("other-run-note")).toHaveCount(0);
+    await other.close();
     await run.getByRole("button", { name: "Close" }).click();
     // Closing the panel removes the focused button, so the grid's card takes the focus back.
     await expect(page.locator('[role="gridcell"][data-index]:focus')).toHaveCount(1);
