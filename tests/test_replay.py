@@ -23,6 +23,7 @@ from test_orientation_api import make_client
 from immich_merge import replay, state
 from immich_merge.face_store import AssetEdit, AssetRecord, AssignmentSnapshot, FaceSnapshot, PersonRecord
 from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.orientation import turned_edits
 from immich_merge.workbench import Workbench
 
 REPLAY = {"ImmichMerge-Client": "replay"}
@@ -191,7 +192,12 @@ def _answer(
     turn = {"asset_id": turned, "turn": 90, "edits_fingerprint": UNTURNED}
     ok(client, "POST", "/api/orientation/turns", json=turn)
     run("/api/orientation/apply", {"items": [turn]})
-    ok(client, "POST", "/api/orientation/dismiss", json={"asset_ids": [dismissed], "answer": "unclear"})
+    ok(
+        client,
+        "POST",
+        "/api/orientation/dismiss",
+        json={"items": [{"asset_id": dismissed, "edits_fingerprint": UNTURNED}], "answer": "unclear"},
+    )
     return dismissal, confirmation, turned, dismissed, loose[3]
 
 
@@ -542,7 +548,8 @@ def mixed(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     stub.assets[uid("here still")].kind = "VIDEO"
     for name, answer in (("dismissed", "upright"), ("said", "unclear"), ("judged", "unclear")):
         ok(client, "POST", "/api/orientation/flags", json={"asset_id": uid(f"here {name}")})
-        ok(client, "POST", "/api/orientation/dismiss", json={"asset_ids": [uid(f"here {name}")], "answer": answer})
+        item = {"asset_id": uid(f"here {name}"), "edits_fingerprint": UNTURNED}
+        ok(client, "POST", "/api/orientation/dismiss", json={"items": [item], "answer": answer})
 
     file = {
         "ann1": ("p1", "ann", 0),
@@ -770,6 +777,52 @@ def test_a_dismissal_of_the_turned_picture_waits_for_the_turn_of_its_photo(tmp_p
     assert "/api/orientation/dismiss" not in {each["path"] for each in first["requests"]}
     # The tab shows the photo fixed once it is turned, so it takes no dismissal.
     assert listed(replay_all(client, export)[-1]) == {("dismissed_turn", "cannot_turn"): [["p"]]}
+
+
+def test_a_planned_dismissal_names_the_edits_its_photo_has_here(tmp_path: Path) -> None:
+    client, stub = world(tmp_path, {}, {}, ["p"])
+    stub.assets[uid("here p")].edits = list(ROTATE)
+    fingerprint = edits_fingerprint(ROTATE)
+    export = document(
+        {},
+        {},
+        edits={"p": ROTATE},
+        dismissed_turns=[{"asset_id": "p", "answer": "unclear", "edits_fingerprint": fingerprint}],
+    )
+
+    plans = replay_all(client, export)
+
+    bodies = [each["body"] for each in plans[0]["requests"] if each["path"] == "/api/orientation/dismiss"]
+    item = {"asset_id": uid("here p"), "edits_fingerprint": fingerprint}
+    assert bodies == [{"items": [item], "answer": "unclear"}]
+    record = ok(client, "GET", "/api/decisions")["decisions"]
+    assert [each["detail"]["edits_fingerprint"] for each in record if each["action"] == "dismiss"] == [fingerprint]
+
+
+def test_a_planned_dismissal_over_two_requests_keeps_each_photo_with_its_own_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("immich_merge.replay.ASSET_IDS_MAX", 2)
+    edits = {name: turned_edits([], turn) for name, turn in (("p", 90), ("q", 180), ("r", 270))}
+    client, stub = world(tmp_path, {}, {}, list(edits))
+    for name, turned_here in edits.items():
+        stub.assets[uid(f"here {name}")].edits = turned_here
+    export = document(
+        {},
+        {},
+        edits=edits,
+        dismissed_turns=[
+            {"asset_id": name, "answer": "upright", "edits_fingerprint": edits_fingerprint(each)}
+            for name, each in edits.items()
+        ],
+    )
+
+    plan = plan_of(client, export)
+
+    bodies = [each["body"] for each in plan["requests"] if each["path"] == "/api/orientation/dismiss"]
+    assert [len(body["items"]) for body in bodies] == [2, 1]
+    sent = {item["asset_id"]: item["edits_fingerprint"] for body in bodies for item in body["items"]}
+    assert sent == {uid(f"here {name}"): edits_fingerprint(each) for name, each in edits.items()}
 
 
 def linked(tmp_path: Path, *pairs: tuple[str, str]) -> None:

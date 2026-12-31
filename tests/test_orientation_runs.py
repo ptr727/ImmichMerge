@@ -1,8 +1,8 @@
 """The Orientation tab's apply and undo runs, their change journal, and readiness, against the stub."""
 
 import sqlite3
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import Callable, Generator
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from immich_merge.orientation import (
     ReadFailedError,
     RunEnvironment,
     SuspectError,
+    SuspectSession,
     current_change,
     detection_running,
     fix_of,
@@ -121,6 +122,14 @@ class Harness:
         state.add_suspects(
             user_state(self.config_dir), proposals, set(), state.change_mark(user_state(self.config_dir))
         )
+
+    def carded(self, *ids: str) -> list[tuple[str, str]]:
+        """A dismissal's items, as cards read now would give them."""
+        assets = self.stub.assets
+        return [(each, edits_fingerprint(assets[each].edits if each in assets else [])) for each in ids]
+
+    def dismiss(self, *ids: str) -> dict[str, Any]:
+        return self.queue.dismiss(self.carded(*ids))
 
     def finish(self, document: dict[str, Any]) -> dict[str, Any]:
         """Wait at most five seconds for a run to end and answer its final document."""
@@ -605,7 +614,7 @@ def test_a_read_drops_a_turn_whose_suspect_or_edits_moved_on_and_keeps_the_rest_
     harness = Harness(tmp_path, stub)
     harness.suspect(A, B, C, D, E)
     accept(harness, (E, 180), (A, 90), (B, 90), (C, 90), (D, 270))
-    harness.queue.dismiss([A])
+    harness.dismiss(A)
     stub.assets[B].edits = [*ROTATE_90]
     del stub.assets[C]
     assert held(harness) == [(E, 180), (D, 270)]
@@ -684,7 +693,7 @@ def test_a_run_skips_each_turn_taken_back_changed_or_dismissed_while_it_goes(tmp
         queue = harnesses[0].queue
         queue.remove_turns([B])
         queue.accept(C, 180, edits_fingerprint([]))
-        queue.dismiss([D])
+        harnesses[0].dismiss(D)
 
     def previews_a(request: httpx.Request) -> bool:
         return A in request.url.path and request.url.path.endswith("/thumbnail")
@@ -899,8 +908,8 @@ def test_each_answer_is_recorded_once_with_the_photo_and_what_was_proposed(tmp_p
     harness.queue.accept(A, 90, edits_fingerprint([]), "page")
     harness.queue.remove_turns([A], "replay")
     harness.queue.remove_turns([A])
-    harness.queue.dismiss([A], "unclear", "page")
-    harness.queue.dismiss([A], "upright", "page")
+    harness.queue.dismiss(harness.carded(A), "unclear", "page")
+    harness.queue.dismiss(harness.carded(A), "upright", "page")
     harness.queue.restore([A])
     assert actions(harness) == [
         ("accept", A, "page", False, None),
@@ -948,7 +957,7 @@ def test_a_flag_records_the_proposal_it_replaces_and_a_standing_flag_records_not
     assert new["detail"]["proposed"] is None
     assert over["detail"]["proposed"]["turn"] == 180
     assert {row.proposed_turn for row in state.suspects(user_state(tmp_path))} == {None}
-    harness.queue.dismiss([A])
+    harness.dismiss(A)
     harness.queue.flag(A)
     assert [each["action"] for each in records(harness)][-2:] == ["dismiss", "flag"]
 
@@ -962,7 +971,7 @@ def test_a_refused_accept_or_an_unreadable_database_records_nothing(tmp_path: Pa
     stub.reads_fail = "the database is down"
     decisions: tuple[Callable[[], object], ...] = (
         lambda: harness.queue.accept(A, 90, edits_fingerprint([])),
-        lambda: harness.queue.dismiss([A]),
+        lambda: harness.dismiss(A),
     )
     for decide in decisions:
         with pytest.raises(ReadFailedError):
@@ -1057,9 +1066,9 @@ def test_bulk_follows_how_many_photos_the_request_named(tmp_path: Path) -> None:
     harness.suspect(A, turn=90)
     harness.queue.accept(A, 90, edits_fingerprint([]))
     harness.queue.remove_turns([A, B])
-    harness.queue.dismiss([A, B])
+    harness.dismiss(A, B)
     harness.queue.restore([A, B])
-    harness.queue.dismiss([A, A])
+    harness.dismiss(A)
     harness.queue.restore([A])
     assert [(each["action"], each["bulk"]) for each in records(harness)] == [
         ("accept", False),
@@ -1071,25 +1080,71 @@ def test_bulk_follows_how_many_photos_the_request_named(tmp_path: Path) -> None:
     ]
 
 
-def test_a_photo_the_read_does_not_find_is_recorded_with_no_edits(tmp_path: Path) -> None:
+def test_a_photo_the_read_does_not_find_is_skipped_and_records_nothing(tmp_path: Path) -> None:
     stub = make_stub(A)
     harness = Harness(tmp_path, stub)
-    harness.suspect(A)
+    harness.suspect(A, turn=90)
+    items = harness.carded(A)
     del stub.assets[A]
-    harness.queue.dismiss([A])
-    (record,) = records(harness)
-    assert record["detail"] == {
-        "asset_id": A,
-        "sha1": None,
-        "exif_orientation": None,
-        "original_width": None,
-        "original_height": None,
-        "answer": "upright",
-        "edits": None,
-        "edits_fingerprint": None,
-        "proposed": None,
-        "opinions": [],
-    }
+    assert harness.queue.dismiss(items) == {"changed": [], "skipped": [{"asset_id": A, "status": "pending"}]}
+    assert records(harness) == []
+    assert [row.status for row in state.suspects(user_state(tmp_path))] == ["pending"]
+
+
+def test_a_dismissal_of_other_edits_than_its_card_showed_keeps_the_photo_and_dismisses_the_rest(
+    tmp_path: Path,
+) -> None:
+    stub = make_stub(A, B, C)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A, B, C, turn=90)
+    accept(harness, (A, 90), (B, 90))
+    items = harness.carded(A, B, C)
+    stub.assets[B].edits = [*ROTATE_90]
+    before = len(records(harness))
+    assert harness.queue.dismiss(items) == {"changed": [A, C], "skipped": [{"asset_id": B, "status": "pending"}]}
+    assert [turn.asset_id for turn in state.accepted_turns(user_state(tmp_path))] == [B]
+    statuses = {row.asset_id: (row.status, row.proposed_turn) for row in state.suspects(user_state(tmp_path))}
+    assert statuses == {A: ("dismissed", 90), B: ("pending", 90), C: ("dismissed", 90)}
+    assert [(action, asset) for action, asset, *_ in actions(harness)[before:]] == [("dismiss", A), ("dismiss", C)]
+
+
+def test_a_dismissal_is_refused_where_the_tool_changed_the_photo_around_the_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The change lands after the first of the change mark and the live read, so only a mark taken first holds it."""
+    harness = Harness(tmp_path, make_stub(A))
+    harness.suspect(A, turn=90)
+    items = harness.carded(A)
+    landed: list[int] = []
+
+    def land() -> None:
+        if not landed:
+            user = user_state(tmp_path)
+            journal_id, _ = state.start_merge(user, None, {"items": []}, "live", {"items": []}, "apply")
+            change = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "verified")
+            landed.append(state.journal_change(user, change, clear_proposal=False))
+
+    real_mark = state.change_mark
+
+    def mark(user: state.UserState) -> state.ChangeMark:
+        found = real_mark(user)
+        land()
+        return found
+
+    reads = harness.stub.suspect_reads()
+
+    class Reads:
+        @contextmanager
+        def open(self) -> Generator[SuspectSession]:
+            with reads.open() as session:
+                yield session
+            land()
+
+    monkeypatch.setattr(state, "change_mark", mark)
+    queue = Orientation(user_state(tmp_path), Reads(), lambda: ImmichClient(URL, KEY))
+    assert queue.dismiss(items) == {"changed": [], "skipped": [{"asset_id": A, "status": "pending"}]}
+    assert landed
+    assert [row.status for row in state.suspects(user_state(tmp_path))] == ["pending"]
 
 
 @pytest.mark.parametrize("change", ["accept", "dismiss", "live", "outcome", "sweep"])
@@ -1109,7 +1164,7 @@ def test_a_record_that_cannot_be_added_rolls_its_decision_back(tmp_path: Path, c
         if change == "accept":
             harness.queue.accept(A, 90, edits_fingerprint([]))
         elif change == "dismiss":
-            harness.queue.dismiss([A])
+            harness.dismiss(A)
         elif change == "live":
             state.journal_change(
                 user_state(tmp_path),

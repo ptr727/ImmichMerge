@@ -1044,7 +1044,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       url: string,
       action: "Dismiss" | "Restore" | "Correction" | "Unpair",
       onAnswer: (result: T) => void | Promise<void>,
-      extra?: { answer: DismissAnswer },
+      payload: object = { asset_ids: [id] },
       own?: { body: object; failed: (error: unknown) => Promise<void> },
     ) => {
       busyRef.current = new Set(busyRef.current).add(id);
@@ -1057,7 +1057,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       setRetrying(id, true, asked);
       // The card's own accept may still be on its way, and reaches the server first.
       // A correction counts for the leave prompt from the press on, since leaving would lose it.
-      const sent = own === undefined ? settled().then(() => postJson<T>(url, { asset_ids: [id], ...extra })) : sendTurnWrite([id], () => postJson<T>(url, own.body));
+      const sent = own === undefined ? settled().then(() => postJson<T>(url, payload)) : sendTurnWrite([id], () => postJson<T>(url, own.body));
       sent
         .then(
           async (result) => {
@@ -1091,6 +1091,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     [single, refresh, release, scrollEl, settled, sendTurnWrite, onWalk, sayFailed, setNote, setRetrying],
   );
 
+  const readRow = useCallback(
+    async (suspect: Suspect, status: "pending" | "dismissed") => {
+      const stored = await storedSuspect(suspect, status);
+      if (stored !== null) match([stored]);
+      return stored;
+    },
+    [match],
+  );
+
   // What the server said to a dismiss or a restore of one photo.
   const takeStatus = useCallback(
     (suspect: Suspect, restoring: boolean, answer: DismissAnswer, result: StatusChange, sentUnder: string) => {
@@ -1117,18 +1126,23 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const shown = result.skipped.find((item) => item.asset_id === id)?.status ?? null;
       // A photo dismissed already may hold another answer, so only the same one, read back, counts as stored.
       if (!restoring && shown === "dismissed") {
-        return storedSuspect(suspect, "dismissed").then((stored) => {
+        return readRow(suspect, "dismissed").then((stored) => {
           const held = stored?.dismiss_answer ?? null;
-          if (held === answer) return taken();
+          // The stored answer is this one only where the photo still has the edits the card showed.
+          const moved = stored !== null && stored.edits_fingerprint !== suspect.edits_fingerprint;
+          if (held === answer && !moved) return taken();
           const as = held === "upright" ? " as already upright" : held === "unclear" ? " as Can't tell" : "";
-          notTaken(`Not changed: it was already dismissed${as}. ${nextStep}`, { status: "dismissed", dismiss_answer: held });
+          const why = moved ? "Not saved: the photo changed since its card showed it, and it was already dismissed" : "Not changed: it was already dismissed";
+          notTaken(`${why}${as}. ${nextStep}`, stored ?? { status: "dismissed", dismiss_answer: held });
         });
       }
       const text =
         shown === null
           ? "Not changed: the photo is no longer in the queue."
           : shown === suspect.status
-            ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
+            ? restoring
+              ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
+              : "Not saved: the photo or its pair partner changed. Answer again once it shows as it is now."
             : `Not changed: it shows ${statusLabel(shown).toLowerCase()} now.`;
       // A restore of a photo that shows pending already needs no answer.
       if (restoring && shown === "pending") {
@@ -1137,9 +1151,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         onWalk((previous) => patchSeen(previous, id, { status: shown }), sentUnder);
         return;
       }
+      if (!restoring && shown === suspect.status) {
+        return readRow(suspect, "pending").then((stored) => notTaken(text, stored ?? { status: shown }));
+      }
       notTaken(text, shown === null ? {} : { status: shown });
     },
-    [forget, patch, onWalk, say, sayFailed, saved, nextStep, single],
+    [forget, patch, onWalk, say, sayFailed, saved, nextStep, single, readRow],
   );
 
   // Dismisses a pending card with what the user says of the photo, or restores a dismissed one.
@@ -1160,7 +1177,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         `/api/orientation/${restoring ? "restore" : "dismiss"}`,
         restoring ? "Restore" : "Dismiss",
         (result) => takeStatus(suspect, restoring, answer, result, sentUnder),
-        !restoring && answer === "unclear" ? { answer } : undefined,
+        restoring ? undefined : { items: [{ asset_id: id, edits_fingerprint: suspect.edits_fingerprint }], ...(answer === "unclear" && { answer }) },
       );
       // A restore leaves the photo to be answered.
       return !restoring;
@@ -1201,12 +1218,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           if (held === null) return;
           if (held.turns.some((each) => each.suspect.asset_id === id && each.turn === answer)) return taken();
         }
-        const dismissed = await storedSuspect(suspect, "dismissed");
+        const dismissed = await readRow(suspect, "dismissed");
         if (dismissed !== null) {
           if (dismissed.dismiss_answer === answer) return taken();
           return tell("The new answer was not saved, and the old one stands.", dismissed);
         }
-        const pending = await storedSuspect(suspect, "pending");
+        const pending = await readRow(suspect, "pending");
         if (pending !== null) tell("The new answer was not saved.", pending);
       };
       onWalk((previous) => noteSending(previous, id, true), sentUnder);
@@ -1216,7 +1233,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       });
       return true;
     },
-    [refusedWhileBusy, sendForCard, onWalk, takeStatus, keepTurn, patch, saved, say, sayFailed, refresh],
+    [refusedWhileBusy, sendForCard, onWalk, takeStatus, keepTurn, patch, saved, say, sayFailed, refresh, readRow],
   );
 
   // Accept does what the card's pick calls for.
