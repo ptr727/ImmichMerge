@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
 import { LayoutSwitch, useStoredLayout, type Layout } from "./answerParts";
-import { failureText, getJson, isAbort, isLostAnswer, messageOf, postJson, readTurns, suspectsUrl } from "./api";
+import { afterLead, failureText, getJson, isAbort, isLostAnswer, messageOf, notKnown, postJson, readTurns, suspectsUrl } from "./api";
 import ApplyBar from "./ApplyBar";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
@@ -1049,6 +1049,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       onAnswer: (result: T) => void | Promise<void>,
       payload: object = { asset_ids: [id] },
       own?: { body: object; failed: (error: unknown) => Promise<void> },
+      readBack?: () => Promise<void>,
     ) => {
       busyRef.current = new Set(busyRef.current).add(id);
       setBusyIds((previous) => new Set(previous).add(id));
@@ -1083,7 +1084,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             const text = failureText(error, "to be saved", `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`);
             sayFailed(id, text, from, asked);
             onWalk((previous) => failAnswer(previous, id, { text, from, save: false }), sentUnder);
-            if (isLostAnswer(error)) refresh();
+            if (!isLostAnswer(error)) return;
+            refresh();
+            return readBack?.();
           },
         )
         .finally(() => {
@@ -1175,6 +1178,16 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const id = suspect.asset_id;
       const sentUnder = keyRef.current;
       if (!restoring) onWalk((previous) => noteSending(previous, id, true), sentUnder);
+      // After a lost answer the photo's row says what is stored, and where it shows the change made, that counts as answered.
+      const readBack = async () => {
+        const wanted = restoring ? "pending" : "dismissed";
+        const found = await readRow(suspect, wanted);
+        if (found !== null && (restoring || (found.dismiss_answer === answer && found.edits_fingerprint === suspect.edits_fingerprint))) {
+          return takeStatus(suspect, restoring, answer, { changed: [id], skipped: [] }, sentUnder);
+        }
+        const stored = found ?? (await readRow(suspect, restoring ? "dismissed" : "pending"));
+        if (stored !== null) onWalk((previous) => patchSeen(previous, id, stored), sentUnder);
+      };
       sendForCard<StatusChange>(
         id,
         suspect.status,
@@ -1182,11 +1195,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         restoring ? "Restore" : "Dismiss",
         (result) => takeStatus(suspect, restoring, answer, result, sentUnder),
         restoring ? undefined : { items: [{ asset_id: id, edits_fingerprint: suspect.edits_fingerprint }], ...(answer === "unclear" && { answer }) },
+        undefined,
+        readBack,
       );
       // A restore leaves the photo to be answered.
       return !restoring;
     },
-    [refusedWhileBusy, sendForCard, onWalk, say, takeStatus],
+    [refusedWhileBusy, sendForCard, onWalk, say, takeStatus, readRow],
   );
 
   // Replaces the answer of a dismissed photo, with a picture of it or "unclear".
@@ -1208,7 +1223,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const failed = async (error: unknown) => {
         const why = messageOf(error);
         const tell = (end: string, change: Partial<Suspect>) => {
-          const text = `Correction failed: ${why}${/[.!?]$/.test(why) ? "" : "."} ${end}`;
+          const text = isLostAnswer(error) ? notKnown("to be saved", error) : `Correction failed: ${why}${/[.!?]$/.test(why) ? "" : "."} ${end}`;
           const from = change.status ?? "dismissed";
           sayFailed(id, text, from, "answer");
           onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false }), sentUnder);
@@ -1275,7 +1290,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     for (const id of walk.queued) {
       const why = failed.get(id);
       if (why === undefined || review.get(id)?.accepted === true) continue;
-      onWalk((previous) => noteQueued(failAnswer(previous, id, { text: `Saving the turn failed: ${why}`, from: "pending", save: true }), id, false));
+      onWalk((previous) => noteQueued(failAnswer(previous, id, { text: afterLead("Saving the turn failed", why), from: "pending", save: true }), id, false));
     }
   }, [walk.queued, failed, review, onWalk]);
 

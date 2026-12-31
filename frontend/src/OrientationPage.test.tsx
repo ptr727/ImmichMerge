@@ -476,6 +476,36 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
   });
 
+  // The server takes the request, and a proxy answers in its place.
+  const answeredByProxy = (path: string) => {
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === path ? app(url, init).then(PROXY_REPLIES[0][1]) : app(url, init)));
+  };
+
+  it("counts a dismissal as made where the row read back after a lost answer shows it", async () => {
+    const server = serve([suspect(1), suspect(2)]);
+    answeredByProxy("/api/orientation/dismiss");
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    press(1, "1");
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it."));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    expect(server.queue[0].status).toBe("dismissed");
+  });
+
+  it("counts a restore as made where the row read back after a lost answer shows it", async () => {
+    const server = serve([suspect(1, { status: "dismissed", dismiss_answer: "upright" }), suspect(2)]);
+    answeredByProxy("/api/orientation/restore");
+    render(<Harness />);
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Restored to pending."));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    expect(server.queue[0].status).toBe("pending");
+  });
+
   it("has no Dismiss button, and a dismissed card offers Restore in place of Accept, naming Kept as is", async () => {
     const server = serve([suspect(1, { status: "dismissed", dismiss_answer: "upright" }), suspect(2)]);
     render(<Harness />);
@@ -1952,6 +1982,30 @@ describe("one photo at a time", () => {
     fireEvent.click(button(/^Remove answer/), { detail: 1 });
     expect(shown()).toBe(id(1));
     expect(button(/^Accept/).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it.each([
+    ["counts a dismissal whose answer was lost where the row shows it stored", true],
+    ["keeps a lost dismissal's message where the row shows none", false],
+  ])("%s", async (_name, stored) => {
+    const server = await open(queue(3));
+    const real = globalThis.fetch;
+    const sent = vi.fn();
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/dismiss")) return real(url, init);
+      sent();
+      return stored ? real(url, init).then(PROXY_REPLIES[0][1]) : Promise.resolve(PROXY_REPLIES[0][1]());
+    });
+    key("d");
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+    if (stored) {
+      await waitFor(() => expect(screen.getByTestId("answer-progress").textContent).toContain("1 of 3 answered"));
+      await waitFor(() => expect(screen.queryByTestId("unsaved")).toBeNull());
+      expect(server.queue[0].status).toBe("dismissed");
+    } else {
+      await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Not known to be saved"));
+      expect(server.queue[0].status).toBe("pending");
+    }
   });
 
   it("stays on its photo when a dismiss fails, names the failed one, and offers it first after the next answer", async () => {
@@ -4608,6 +4662,18 @@ describe("correcting an answer one at a time", () => {
     expect(facts()).toBe(to === "turn" ? "Turn 90° clockwise: queued for apply (1 queued)" : "Answered: Can't tell");
     expect(screen.queryByTestId("answer-error")).toBeNull();
     expect(server.posts.length).toBe(1);
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a correction is not known to be saved, and shows the stored answer", async (_name, reply, reason) => {
+    const server = await answeredAs("upright");
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/correct") ? Promise.resolve(reply()) : app(url, init)));
+    answer("unclear", "key", 2);
+    await waitFor(() => expect(unsaved()).toContain(`Photo 000001 was not saved. Not known to be saved: ${reason}.`));
+    expect(unsaved()).not.toContain("Correction failed");
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    expect(facts()).toBe("Answered: 1 is upright");
+    expect(server.queue[0].dismiss_answer).toBe("upright");
   });
 
   it("claims no stored answer where the list cannot be read after a failure", async () => {

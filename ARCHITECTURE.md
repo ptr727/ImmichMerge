@@ -3927,7 +3927,8 @@ A pick on a dismissed photo lasts only while that photo is on screen, and goes o
 A correction on its way counts for the prompt that asks before the page is left, as a turn write does.
 After a failed correction the page reads the queue again, and claims no stored answer until it has.
 It takes over the photo as read, its edits included, so a pick is made again on the picture now shown.
-The message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
+A refused correction's message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
+A lost one says only that it is not known to be saved, and goes where the read shows it stored.
 In the grid, a dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
 A queued card reads, for example, "Turn 180° queued".
@@ -4001,6 +4002,8 @@ The photo there also has to have the edits the card showed.
 Otherwise the page says which answer is stored.
 A dismissal skipped as still pending reads the photo's row back, and the card takes no answer until then.
 The page then says that the answer was not saved, and shows the photo as it is.
+A dismissal or restore whose answer is lost reads the row back too.
+It counts as made where the row shows it, and else is not known to be saved.
 A photo dismissed or corrected again after a failure stays on screen, since it may hold another answer.
 A turn accepted again for a photo with no stored answer goes on.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
