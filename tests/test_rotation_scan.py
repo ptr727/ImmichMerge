@@ -578,7 +578,7 @@ def test_stored_opinions_propose_nothing_for_a_photo_with_a_row(library: Library
     assert library.rows() == {pending: ("search", None, None), dismissed: ("search", None, None)}
 
 
-@pytest.mark.parametrize("answer", ["dismiss", "accept", "apply"])
+@pytest.mark.parametrize("answer", ["dismiss", "accept", "apply", "applied"])
 def test_an_answer_given_during_the_stored_opinions_phase_is_never_overwritten(
     library: Library, monkeypatch: pytest.MonkeyPatch, answer: str
 ) -> None:
@@ -597,7 +597,7 @@ def test_an_answer_given_during_the_stored_opinions_phase_is_never_overwritten(
             elif answer == "accept":
                 library.queue.accept(target, 270, edits_fingerprint([]))
             else:
-                library.journal(target, ROTATE, "sent")
+                library.journal(target, ROTATE, "sent" if answer == "apply" else "verified")
         return found
 
     monkeypatch.setattr(Orientation, "proposable", answered_meanwhile)
