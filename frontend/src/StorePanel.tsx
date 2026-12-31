@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Busy from "./Busy";
+import { afterLead } from "./api";
 import type { StoreStatus } from "./types";
 
 const number = new Intl.NumberFormat("en-US");
@@ -110,7 +111,7 @@ export default function StorePanel({
         <p>No faces were loaded, so the workbench has nothing to show. Loading starts over from the source and reads every face again.</p>
         {fetchError !== null && (
           <p role="alert" className="text-bad-fg" data-testid="refresh-error">
-            The load could not start: {fetchError}
+            {afterLead("The load could not start", fetchError)}
           </p>
         )}
         <button
@@ -134,7 +135,7 @@ export default function StorePanel({
         <p>Retrying starts the load again and re-reads every face from the source.</p>
         {fetchError !== null && (
           <p role="alert" className="text-bad-fg" data-testid="refresh-error">
-            The retry failed: {fetchError}
+            {afterLead("The retry failed", fetchError)}
           </p>
         )}
         {retry}

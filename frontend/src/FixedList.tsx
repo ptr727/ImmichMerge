@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ApiError, FIXED_PAGE, faceUrl, fixedImageUrl, immichLink, isAbort, messageOf, readFixed } from "./api";
+import { ApiError, FIXED_PAGE, afterLead, faceUrl, fixedImageUrl, immichLink, isAbort, messageOf, readFixed } from "./api";
 import DetectionConfirm, { detectionMode } from "./DetectionDialog";
 import { STORE_POLL_MS, useStore } from "./hooks";
 import { WarnIcon } from "./icons";
@@ -218,7 +218,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
     });
   };
   const storeProblem =
-    refreshFailure !== null ? `The face store could not be refreshed: ${refreshFailure}` : store.error !== null ? `The face store could not be read: ${store.error}` : null;
+    refreshFailure !== null ? afterLead("The face store could not be refreshed", refreshFailure) : store.error !== null ? `The face store could not be read: ${store.error}` : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -407,7 +407,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
           </div>
         )}
       </div>
-      {confirming && <DetectionConfirm assets={chosen} status={status} onDone={onDone} onCancel={() => setConfirming(false)} />}
+      {confirming && <DetectionConfirm assets={chosen} status={status} onDone={onDone} onCancel={() => setConfirming(false)} onUnknown={reread} />}
     </div>
   );
 }

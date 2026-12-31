@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import FixedList, { detectionNote, errorText, faceCounts, readinessText, reconcileSelection } from "./FixedList";
 import { useRunWatch } from "./runWatch";
-import { IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver } from "./testStubs";
 import type { FixedAsset, FixedPage, JobRequest, Status, StoreState, StoreStatus } from "./types";
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -55,7 +55,7 @@ const status: Status = {
 };
 
 const answer = (code: number, body: unknown) =>
-  Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", IdleObserver);

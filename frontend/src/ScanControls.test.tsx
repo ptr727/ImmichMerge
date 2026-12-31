@@ -5,7 +5,7 @@ import DuplicatesPage from "./DuplicatesPage";
 import PhotoAnalysis from "./PhotoAnalysis";
 import RotationScan from "./RotationScan";
 import { SETTLE_MS } from "./ScanControls";
-import { ANALYSIS_IDLE, ROTATION_IDLE, sizedObserver } from "./testStubs";
+import { ANALYSIS_IDLE, FROM_APP, PROXY_REPLIES, ROTATION_IDLE, proxied, sizedObserver } from "./testStubs";
 import type { RotationScanState } from "./types";
 import { ACTION_TIMEOUT_MS, SCAN_POLL_MS, START_TIMEOUT_MS } from "./useScanPoll";
 
@@ -22,7 +22,7 @@ function serve(initial: object) {
     reads: "answered" as "answered" | "hung" | "lost",
     late: null as ((body: object) => void) | null,
   };
-  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  const answer = (status: number, body: unknown) => Promise.resolve({ headers: FROM_APP, ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -162,7 +162,7 @@ describe("the scan row's button", () => {
     expect(off()).toBe(true);
     await later(1000);
     expect(server.signals[0].aborted).toBe(true);
-    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe("Stopping the rotation scan failed: the server did not answer"));
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe("Not known whether the stop arrived: the server did not answer."));
     expect(off()).toBe(false);
     expect(named("Stop rotation scan")).toBe(true);
     await act(async () => server.late?.(RUNNING));
@@ -231,11 +231,26 @@ describe("the scan row's button", () => {
     expect(screen.queryByTestId("rotation-poll-error")).toBeNull();
   });
 
+  it.each(PROXY_REPLIES)("says after %s that a start and a stop are not known to have arrived", async (_name, reply, reason) => {
+    await idle();
+    const stub = proxied((_url, init) => init?.method === "POST", reply);
+    const read = () => stub.mock.calls.filter(([, init]) => init?.method !== "POST").length;
+    const before = read();
+    fireEvent.click(button());
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe(`Not known whether the rotation scan started: ${reason}.`));
+    await waitFor(() => expect(read()).toBeGreaterThan(before));
+    cleanup();
+    await running();
+    proxied((_url, init) => init?.method === "POST", reply);
+    fireEvent.click(button());
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe(`Not known whether the stop arrived: ${reason}.`));
+  });
+
   it("shows why a start was lost and gives the button back", async () => {
     const server = await idle();
     server.refusal = "lost";
     fireEvent.click(button());
-    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toContain("Failed to fetch"));
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe("Not known whether the rotation scan started: the server did not answer."));
     expect(named("Start rotation scan")).toBe(true);
     expect(off()).toBe(false);
   });
@@ -244,7 +259,7 @@ describe("the scan row's button", () => {
     const server = await running();
     server.refusal = "lost";
     fireEvent.click(button());
-    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toContain("Failed to fetch"));
+    await waitFor(() => expect(screen.getByTestId("rotation-request-error").textContent).toBe("Not known whether the stop arrived: the server did not answer."));
     expect(named("Stop rotation scan")).toBe(true);
     expect(off()).toBe(false);
   });

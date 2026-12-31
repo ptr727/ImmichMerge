@@ -49,7 +49,7 @@ export default function RotationScan({ onChanged }: Props) {
         stop: "Stop the running rotation scan. What it found so far stays in the suspects.",
       }}
       scan={scan}
-      onStart={() => start(startRotationScan, "Starting the rotation scan")}
+      onStart={() => start(startRotationScan, "Starting the rotation scan", "the rotation scan")}
       blocked={unavailable}
       phase={rotationPhase}
       counts={rotationCounts}

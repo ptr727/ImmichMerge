@@ -106,7 +106,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
     setOpenError(null);
     setShown(SHOWN_STEP);
     setChosenCap(at);
-    start(() => startGrouping(at), "Starting the grouping");
+    start(() => startGrouping(at), "Starting the grouping", "the grouping");
   };
 
   const reread = () => {

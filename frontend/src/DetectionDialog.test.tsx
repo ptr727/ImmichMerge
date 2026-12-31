@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DetectionConfirm, { detectionLabel, detectionMode, detectionWarnings } from "./DetectionDialog";
-import { IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver, PROXY_REPLIES, proxied } from "./testStubs";
 import type { FixedAsset, JobRequest, Status } from "./types";
 
 function status(patch: { dryRun?: boolean; permissions?: string[] | null; present?: boolean; version?: string | null; allowed?: boolean } = {}): Status {
@@ -40,7 +40,7 @@ function fixedAsset(n: number, patch: Partial<FixedAsset> = {}): FixedAsset {
 }
 
 const answer = (code: number, body: unknown) =>
-  Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", IdleObserver);
@@ -123,6 +123,19 @@ describe("DetectionConfirm", () => {
     fireEvent.click(send);
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(rows, [id(1), id(2)]));
     expect(posts).toEqual([{ asset_ids: [id(1), id(2)] }]);
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that it is not known whether detection started, and asks for a read", async (_name, reply, reason) => {
+    serve(() => answer(200, []));
+    proxied((url) => url === "/api/orientation/refresh-faces", reply);
+    const onDone = vi.fn();
+    const onUnknown = vi.fn();
+    render(<DetectionConfirm assets={[fixedAsset(1)]} status={status({ dryRun: true })} onDone={onDone} onUnknown={onUnknown} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Each photo above is upright" }));
+    fireEvent.click(screen.getByRole("button", { name: "Simulate detecting faces on 1 photo" }));
+    await waitFor(() => expect(screen.getByTestId("detection-refusal").textContent).toBe(`Not known whether face detection started: ${reason}.`));
+    expect(onUnknown).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it("shows a refusal in the server's words and stays open", async () => {

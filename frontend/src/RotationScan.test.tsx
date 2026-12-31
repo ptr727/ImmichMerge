@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RotationScan from "./RotationScan";
 import { SETTLE_MS } from "./ScanControls";
-import { ROTATION_IDLE } from "./testStubs";
+import { FROM_APP, ROTATION_IDLE } from "./testStubs";
 import type { RotationScanState } from "./types";
 import { SCAN_IDLE_POLL_MS, SCAN_POLL_MS, START_TIMEOUT_MS } from "./useScanPoll";
 
@@ -20,7 +20,7 @@ function serve(initial: RotationScanState) {
   let holdingPost = false;
   let releasePost: ((refused?: { status: number; detail: string }) => void) | null = null;
   let release: ((late: RotationScanState) => void) | null = null;
-  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  const answer = (status: number, body: unknown) => Promise.resolve({ headers: FROM_APP, ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -28,7 +28,7 @@ function serve(initial: RotationScanState) {
       calls.push(`${method} ${url}`);
       if (method === "POST") bodies.push(String(init?.body));
       if (method === "POST" && faults.startLost) return Promise.reject(new TypeError("Failed to fetch"));
-      if (method === "GET" && faults.readFails) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve("Bad Gateway") });
+      if (method === "GET" && faults.readFails) return Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve("Bad Gateway") });
       if (method === "POST" && holdingPost) {
         holdingPost = false;
         return new Promise((resolve) => {
@@ -37,7 +37,7 @@ function serve(initial: RotationScanState) {
       }
       if (method === "POST" && refusal !== null) {
         if (refusal.detail !== null) return answer(refusal.status, { detail: refusal.detail });
-        return Promise.resolve({ ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
+        return Promise.resolve({ headers: FROM_APP, ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
       }
       if (method === "GET" && holding) {
         holding = false;

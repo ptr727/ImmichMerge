@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { ApiError, getJson, isAbort, isNotFound, messageOf, postJson } from "./api";
+import { ApiError, failureText, getJson, isAbort, isLostAnswer, isNotFound, messageOf, postJson } from "./api";
 import { isCurrentResponse } from "./logic";
 import { shortId } from "./merge";
 import { PEOPLE_PAGE, missingPages, pagesForRange, peopleUrl, queryKey } from "./people";
@@ -94,7 +94,7 @@ export function useStore(): StoreState {
         },
         (error: unknown): RefreshResult | Promise<RefreshResult> => {
           if (isAbort(error)) return { status: null, error: null };
-          const message = messageOf(error);
+          const message = failureText(error, "whether the refresh started");
           setState((previous) => ({ ...previous, refreshError: message }));
           return reread().then((status) => ({ status, error: message }));
         },
@@ -120,7 +120,8 @@ export function useStore(): StoreState {
       .catch((error: unknown) => {
         // A 409 means the load already ended, which the poll shows.
         if (error instanceof ApiError && error.status === 409) return;
-        setState((previous) => ({ ...previous, error: messageOf(error) }));
+        if (isLostAnswer(error)) setCancelSent(false);
+        setState((previous) => ({ ...previous, error: failureText(error, "whether the stop arrived") }));
       });
   }, []);
 
