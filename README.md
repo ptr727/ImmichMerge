@@ -883,15 +883,7 @@ wait_until /api/orientation/schedule '.running | not' &&
   get /api/orientation/schedule | jq '.last | {outcome, reason, steps}'
 ```
 
-Automatic scans do not run the CLIP scan, so start it and wait for it.
-
-```shell
-send POST /api/orientation/clip '{}' | jq '.state // .detail'
-wait_until /api/orientation/clip '.state != "running"' &&
-  get /api/orientation/clip | jq '{state, added, error, note}'
-```
-
-Read every page of the CLIP detector's proposals into a file.
+Read every page of the rotation model's proposals into a file.
 A page that cannot be read leaves the file empty, so a part of the list never passes for all of it.
 
 ```shell
@@ -899,7 +891,7 @@ read_proposals() {
   local offset=0 page count
   : > proposals.jsonl
   while true; do
-    page="$(get "/api/orientation/suspects?source=clip&status=pending&limit=500&offset=$offset")" &&
+    page="$(get "/api/orientation/suspects?source=rotation&status=pending&limit=500&offset=$offset")" &&
       count="$(jq -e '.suspects | arrays | length' <<<"$page")" ||
       { echo "Reading the proposals failed: $(reason "$page")"; : > proposals.jsonl; return 1; }
     [ "$count" -gt 0 ] || break
@@ -912,15 +904,18 @@ read_proposals
 ```
 
 Choose the turns to accept.
-This takes the ones the detector is at least 0.9 sure of.
-It leaves out a photo in a duplicate pair, and a proposal that may not match the photo's current edits.
-Look at the photos before you lower the number.
+This takes the ones the model is at least 0.99 sure of, and leaves out every 180 degree turn.
+On [one library][domain-rotation-test], about 95% of the proposals at 0.99 or above were right, and the 180 degree ones were mostly wrong.
+It also leaves out a photo in a duplicate pair, and a proposal that may not match the photo's current edits.
 
 ```shell
-jq -c 'select(.proposed_turn != null and .proposal_current and (.paired | not) and .confidence >= 0.9)
+jq -c 'select(.proposed_turn != null and .proposed_turn != 180 and .proposal_current and (.paired | not) and .confidence >= 0.99)
   | {asset_id, turn: .proposed_turn, edits_fingerprint}' proposals.jsonl > turns.jsonl
 wc -l turns.jsonl
 ```
+
+Look at the photos in `turns.jsonl` before you accept them, since some of the turns are wrong.
+An undo reverses an apply.
 
 Accept each turn.
 A photo that already holds a turn accepted on the Orientation page is left out, so your own choice stays.
@@ -1331,6 +1326,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [compose]: ./Docker/compose.yml
 [contributing]: ./CONTRIBUTING.md
 [domain]: ./DOMAIN.md
+[domain-rotation-test]: ./DOMAIN.md#the-test-that-decided-to-replace-local-training
 [history]: ./HISTORY.md
 [license]: ./LICENSE
 [openapi]: ./openapi.json
