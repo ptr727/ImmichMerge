@@ -59,6 +59,7 @@ See [Release History][history] for more detail and older versions.
 
 ## Table of Contents <!-- omit from toc -->
 
+- [Getting Started](#getting-started)
 - [Setup](#setup)
   - [Requirements](#requirements)
   - [1. Create the Read-Only Database Role](#1-create-the-read-only-database-role)
@@ -74,11 +75,15 @@ See [Release History][history] for more detail and older versions.
 - [The Orientation Tab](#the-orientation-tab)
   - [Automatic Scans](#automatic-scans)
   - [What Each Source Finds](#what-each-source-finds)
+  - [One Photo at a Time](#one-photo-at-a-time)
   - [Turning Photos](#turning-photos)
   - [Undo](#undo)
   - [Detecting Faces Again](#detecting-faces-again)
   - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
 - [The Duplicates Page](#the-duplicates-page)
+  - [How to Answer](#how-to-answer)
+  - [One Pair at a Time](#one-pair-at-a-time)
+  - [The Grid](#the-grid)
 - [The Decision Record](#the-decision-record)
   - [Export Your Answers](#export-your-answers)
 - [Using It From a Script](#using-it-from-a-script)
@@ -96,6 +101,49 @@ See [Release History][history] for more detail and older versions.
 - [Contributing](#contributing)
 - [3rd Party Tools](#3rd-party-tools)
 - [License](#license)
+
+## Getting Started
+
+ImmichMerge finds people and loose faces that look like a chosen person, and merges those you select.
+It starts in dry run: merges, face moves, photo turns, and detection requests are simulated until you [turn dry run off][turn-off-dry-run].
+Two things change Immich even in dry run.
+**Grant missing permissions** changes your API key, and the Settings page can change Immich's settings and your People preferences.
+
+Immich cannot undo a merge, but the tool can undo its own live merges: it recreates each deleted person and moves its faces back.
+That person gets a new id, so old links and shares do not follow, and faces you since moved or deleted are not put back.
+
+**Install and start**, once you meet the [requirements][requirements], with each step in full under [Setup][setup]:
+
+1. [Create the read-only database role][create-database-role].
+2. [Create the API key][create-api-key].
+3. [Prepare the files][prepare-files].
+4. [Start it][start-it].
+
+The example publishes the port on loopback only, with [sign-in][sign-in] off.
+
+**First run**: the **Pipeline** page opens first.
+Under **Check setup**, fix each item marked **Fail**.
+The **Status** page lists every item, with a fix where one is known.
+
+**First merge**, in dry run:
+
+1. Open the **Workbench** and press a person's card.
+2. Check the candidates, and press each one that is the same person to select it.
+3. Press the **Merge** button, or M, then **Simulate merge**, and read the **Merge report**.
+
+**Before you merge for real:**
+
+1. Open the [Orientation tab][orientation-tab], since faces from a sideways photo can be grouped with the wrong person. Under **Find photos**, press **Start rotation scan** unless it is running. A large library takes hours, and you can answer photos meanwhile.
+2. Accept a turn only where it makes the photo upright, and keep other photos as they are ([Turning Photos][turning-photos]). **Apply N accepted** can simulate first. With nothing to turn, go on.
+3. Once the simulated merges look right, [turn dry run off][turn-off-dry-run].
+4. Apply the accepted turns, then have Immich [detect faces again][detecting-faces-again] on those photos. Once Immich is done, press **Refresh** in the **Fixed photos** view. With no accepted turn, skip this step.
+5. Merge again, which now changes Immich.
+
+**The other pages:**
+
+- **Groups** finds unnamed people who look alike, merges them, and can name or hide the result.
+- **Orientation** turns sideways or upside-down photos, and can detect their faces again.
+- **Duplicates** records which photos are copies and changes nothing in Immich ([How to Answer][how-to-answer]).
 
 ## Setup
 
@@ -1241,15 +1289,24 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 <!-- Sections -->
 
 [automatic-scans]: #automatic-scans
+[create-api-key]: #2-create-the-api-key
+[create-database-role]: #1-create-the-read-only-database-role
 [decision-record]: #the-decision-record
+[detecting-faces-again]: #detecting-faces-again
 [duplicates-page]: #the-duplicates-page
 [export-answers]: #export-your-answers
 [go-live]: #go-live
+[how-to-answer]: #how-to-answer
 [move-answers]: #move-your-answers-to-another-library
+[orientation-tab]: #the-orientation-tab
+[prepare-files]: #3-prepare-the-files
+[requirements]: #requirements
 [set-up-script]: #set-up-the-script
 [setup]: #setup
 [sign-in]: #sign-in
+[start-it]: #4-start-it
 [turn-off-dry-run]: #5-turn-off-dry-run
+[turning-photos]: #turning-photos
 [upgrading]: #upgrading-from-immichpeoplemerge
 [upgrading-steps]: #upgrading
 
