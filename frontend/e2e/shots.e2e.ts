@@ -5,7 +5,9 @@ import {
   candidatesOf,
   cards,
   clearDismissals,
+  APP,
   openBrowser,
+  chooseLayout,
   openOrientation,
   orientationAsset,
   orientationFilter,
@@ -17,6 +19,7 @@ import {
   setSlider,
   suspectCard,
   suspectCards,
+  singlePhoto,
   useTheme,
 } from "./helpers";
 
@@ -389,12 +392,37 @@ for (const size of sizes) {
       await settle(page, problems);
       await take("27-orientation-grid");
 
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      await page.getByRole("dialog", { name: "Filters" }).waitFor();
+      await take("27b-orientation-filters");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Find photos" }).click();
+      await settle(page, problems);
+      await take("27c-orientation-find-photos");
+      await page.getByRole("button", { name: "Find photos" }).click();
+      await suspectCard(page, 3).focus();
+      await page.keyboard.press("Space");
+      await settle(page, problems);
+      await take("27d-orientation-apply-bar");
+      await page.keyboard.press("Escape");
+
+      await chooseLayout(page, "One at a time");
+      await singlePhoto(page).waitFor();
+      await settle(page, problems);
+      await take("40-orientation-one-at-a-time");
+      await page.keyboard.press("f");
+      await settle(page, problems);
+      await take("41-orientation-one-turn");
+      await page.keyboard.press("f");
+      await chooseLayout(page, "Grid");
+
       await orientationFilter(page, "Status", /^All/);
       await suspectCard(page, 8).waitFor();
       await settle(page, problems);
       await take("28-orientation-all-statuses");
       await orientationFilter(page, "Status", /^Pending/);
 
+      await page.getByRole("button", { name: "Find photos" }).click();
       await page.getByRole("button", { name: "Smart search" }).click();
       await page.getByRole("dialog", { name: "Smart search" }).waitFor();
       await take("29-orientation-search");
@@ -402,6 +430,7 @@ for (const size of sizes) {
 
       await page.getByTestId("schedule-interval").waitFor();
       await take("30-orientation-automatic-scans");
+      await page.getByRole("button", { name: "Find photos" }).click();
 
       await suspectCard(page, 1).focus();
       await page.keyboard.press("?");
@@ -550,16 +579,17 @@ for (const size of sizes) {
       const found = (await (await fetch(`${SMALL}/api/candidates?anchor=${anchor.people[0].id}`)).json()) as { candidates: { best_face: { asset_id: string } }[] };
       const assets = [...new Set(found.candidates.map((candidate) => candidate.best_face.asset_id))];
       const pairs = [0, 2].map((at) => ({ first: assets[at], second: assets[at + 1], first_size: [4000, 3000], second_size: [2000, 1500] }));
-      const document = { run: null as string | null, state: "idle", done: 0, total: 0, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
+      const document = { run: null as string | null, state: "idle", done: 0, total: 0, queued: 0, skipped: {}, error: null, started_at: null, ended_at: null, limit: 300, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
       let held = { ...document };
       let waiting: typeof pairs = [];
-      let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: null as number | null, skipped: 0, waiting_for: [] as string[], error: null };
+      let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: null as number | null, skipped: 0, waiting_for: [] as string[], error: null, started_at: null, ended_at: null };
       await page.route("**/api/analysis", (route) => route.fulfill({ json: analysis }));
       await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
       await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs: waiting } }));
       await page.route("**/api/duplicates/answers", (route) =>
         route.fulfill({
-          json: { first: pairs[0].first, second: pairs[0].second, answer: "same", category: "resized", verdicts: { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } } },
+          headers: APP,
+          json: { first: pairs[0].first, second: pairs[0].second, answer: "same", category: "resized", verdicts: { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } }, superseded_by: null },
         }),
       );
 
@@ -567,13 +597,19 @@ for (const size of sizes) {
       await page.getByTestId("duplicates-empty").waitFor();
       await take("41-duplicates-empty");
 
-      held = { ...document, run: "shot", state: "finished", done: 2, total: 2, waiting: 2 };
+      held = { ...document, run: "shot", state: "finished", done: 2, total: 2, queued: 2, waiting: 2 };
       waiting = pairs;
       analysis = { ...analysis, run: "shot", state: "running", waiting_for: ["thumbnailGeneration", "smartSearch"] };
       await page.reload();
       await expect(page.getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
       await settle(page, problems);
       await take("42-duplicates-pair");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowLeft");
+      await expect(page.getByTestId("last-answer")).toHaveText("This pair is not answered yet.");
+      await expect(page.getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
+      await settle(page, problems);
+      await take("46-duplicates-reopened-passed");
       waiting = pairs.slice(1);
       held = { ...held, same: 1, exportable: 1, waiting: 1 };
       await page.keyboard.press("s");
@@ -593,6 +629,73 @@ for (const size of sizes) {
       await expect(page.getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
       await settle(page, problems);
       await take("49-duplicates-analysis");
+      expect(problems, "image problems during the run").toEqual([]);
+    });
+  }
+}
+
+const gridSizes = [sizes[0], sizes[1], { name: "390x844", width: 390, height: 844 }];
+
+for (const size of gridSizes) {
+  for (const theme of themes) {
+    test(`duplicates grid screenshots ${size.name} ${theme}`, async ({ page }) => {
+      test.skip(LARGE === "", "run.sh skips every screenshot without the large corpus");
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await useTheme(page, theme);
+      const problems = watchImages(page);
+      const take = (state: string) => shot(page, size.name, theme, state);
+
+      const anchor = (await (await fetch(`${SMALL}/api/people?limit=1`)).json()) as { people: { id: string }[] };
+      const found = (await (await fetch(`${SMALL}/api/candidates?anchor=${anchor.people[0].id}`)).json()) as { candidates: { best_face: { asset_id: string } }[] };
+      const assets = [...new Set(found.candidates.map((candidate) => candidate.best_face.asset_id))];
+      const pairs = Array.from({ length: Math.floor(assets.length / 2) }, (_, at) => ({ first: assets[2 * at], second: assets[2 * at + 1], first_size: [4000, 3000], second_size: [2000, 1500] })).slice(0, 12);
+      const held = { run: "shot", state: "finished", done: pairs.length, total: pairs.length, queued: pairs.length, skipped: {}, error: null, started_at: null, ended_at: null, limit: 300, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs.length };
+      await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
+      await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs } }));
+      await page.route("**/api/duplicates/answers", (route) => {
+        const sent = route.request().postDataJSON() as { first: string; second: string; answer: string };
+        if (sent.answer === "different") return route.fulfill({ status: 500, headers: APP, json: { detail: "the disk is full" } });
+        const verdicts = { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } };
+        const skipped = sent.answer === "skip";
+        return route.fulfill({ headers: APP, json: { ...sent, category: skipped ? null : "resized", verdicts: skipped ? null : verdicts, superseded_by: null } });
+      });
+
+      await page.goto(`${SMALL}/#/duplicates`);
+      await chooseLayout(page, "Grid");
+      const cards = page.locator("[data-card]");
+      await expect(cards).toHaveCount(pairs.length);
+      await expect(cards.first().getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
+      await settle(page, problems);
+      await take("61-duplicates-grid");
+      await expect(cards.first()).toBeFocused();
+      await page.keyboard.press("s");
+      await expect(cards.nth(1)).toBeFocused();
+      await expect(cards.nth(1).getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
+      await page.keyboard.press("d");
+      await expect(page.getByTestId("unsaved")).toBeVisible();
+      await expect(cards.first().getByTestId("card-answer")).toBeVisible();
+      await settle(page, problems);
+      await take("62-duplicates-grid-answered");
+      await expect(cards.first()).not.toContainText(/signature|alignment/);
+      for (const card of (await cards.all()).slice(1)) await card.getByRole("button", { name: /^Skip/ }).click();
+      await expect(cards.first().getByTestId("card-answer")).toContainText("alignment");
+      await cards.first().scrollIntoViewIfNeeded();
+      await settle(page, problems);
+      await take("67-duplicates-grid-shown");
+      await page.getByRole("radio", { name: "Small cards" }).click();
+      await settle(page, problems);
+      await take("63-duplicates-grid-small");
+      await page.getByRole("radio", { name: "Large cards" }).click();
+      await settle(page, problems);
+      await take("64-duplicates-grid-large");
+      await page.keyboard.press("?");
+      await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
+      await take("65-duplicates-grid-help");
+      await page.keyboard.press("Escape");
+      await chooseLayout(page, "One at a time");
+      await expect(page.getByTestId("pair")).toBeVisible();
+      await settle(page, problems);
+      await take("66-duplicates-grid-to-single");
       expect(problems, "image problems during the run").toEqual([]);
     });
   }

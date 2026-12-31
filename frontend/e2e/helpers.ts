@@ -7,6 +7,8 @@ export interface PersonSummary {
   face_count: number;
 }
 
+export const APP = { "ImmichMerge-Answer": "app" };
+
 const PROBE = "/?interception-probe";
 const isProbe = (url: URL) => `${url.pathname}${url.search}` === PROBE;
 
@@ -188,8 +190,15 @@ export const suspectCards = (page: Page) => page.locator('[data-testid="suspect-
 export const suspectCard = (page: Page, n: number) => page.locator(`[data-asset-id="${orientationAsset(n)}"]`);
 
 // Picks an option of one of the Orientation tab's filters.
-export const orientationFilter = (page: Page, group: "Source" | "Status" | "Faces", option: RegExp) =>
-  page.getByRole("radiogroup", { name: group }).getByRole("radio", { name: option }).click();
+// The status stands in the review row, and the source and the faces in the Filters menu.
+export async function orientationFilter(page: Page, group: "Source" | "Status" | "Faces", option: RegExp): Promise<void> {
+  const radio = page.getByRole("radiogroup", { name: group }).getByRole("radio", { name: option });
+  if (group === "Status") return radio.click();
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await radio.click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Filters" })).toHaveCount(0);
+}
 
 export interface SuspectSummary {
   asset_id: string;
@@ -249,3 +258,9 @@ export const orientationRun = (page: Page) => page.getByTestId("orientation-run"
 
 // One photo's row in the run's results.
 export const runItem = (page: Page, n: number) => orientationRun(page).locator(`[data-testid="run-item"][data-run-asset="${orientationAsset(n)}"]`);
+
+export const singlePhoto = (page: Page) => page.getByTestId("single-photo");
+
+export async function chooseLayout(page: Page, layout: "One at a time" | "Grid"): Promise<void> {
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: layout }).click();
+}

@@ -1,7 +1,8 @@
-"""`scripts/rotation_score.py`: which answer is a photo's truth, which opinion counts, and what it prints."""
+"""`scripts/rotation_score.py`: which answer is a photo's truth, which photos count, and what it prints."""
 
 import json
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -48,9 +49,16 @@ def outcome(action: str, result: str = "verified", mode: str = "live", turn: int
     return record(action, client=None, bulk=None, mode=mode, outcome=result, after=after)
 
 
-def model(turn: int, above: bool = True, position: float = 0.1, revision: str = "r1") -> dict[str, Any]:
+def model(
+    turn: int,
+    above: bool = True,
+    position: float = 0.1,
+    revision: str = "r1",
+    confidence: float = 0.5,
+    fingerprint: str = UNEDITED,
+) -> dict[str, Any]:
     detail = {"name": "rotation", "revision": revision, "position": position, "above_threshold": above}
-    return {"turn": turn, "edits_fingerprint": UNEDITED, "detector": detail}
+    return {"turn": turn, "confidence": confidence, "edits_fingerprint": fingerprint, "detector": detail}
 
 
 def clip(turn: int, fingerprint: str = UNEDITED) -> dict[str, Any]:
@@ -186,19 +194,12 @@ def test_an_answer_with_edits_or_unknown_edits_gives_no_truth(edits: list[Any] |
     assert (answer.truth, answer.missing) == (None, reason)
 
 
-def test_the_answers_record_gives_the_opinion_the_export_lacks() -> None:
-    answered = accept(90, opinions=[clip(180)])
-    assert script.pick_opinions([], answered)["clip"]["turn"] == 180
-    assert script.pick_opinions([clip(270, "edited")], answered)["clip"]["turn"] == 180
-    assert script.pick_opinions([clip(270)], answered)["clip"]["turn"] == 270
-    assert script.pick_opinions([clip(270, "edited")], None) == {}
-
-
-def test_the_sample_is_the_marks_revision_at_or_below_its_position() -> None:
+def test_the_sample_is_the_marks_revision_at_or_below_its_position_and_unedited() -> None:
     photos: dict[str, Photo] = {
         "at": ([accept(90)], [model(90, position=0.5)]),
         "past": ([accept(90)], [model(90, position=0.51)]),
         "older": ([accept(90)], [model(90, revision="r0")]),
+        "edited": ([accept(90)], [model(90, fingerprint=edits_fingerprint(ROTATED))]),
         "clip-only": ([accept(90)], [clip(90)]),
     }
     assert len(script.sample(document(photos))) == 1
@@ -208,12 +209,10 @@ def test_the_model_proposes_only_a_turn_above_the_threshold() -> None:
     assert script.model_proposal(model(90)) == 90
     assert script.model_proposal(model(90, above=False)) is None
     assert script.model_proposal(model(0, above=False)) is None
-    assert script.clip_proposal(clip(0)) is None
-    assert script.clip_proposal(clip(180)) == 180
 
 
 def mixed() -> dict[str, Photo]:
-    """One photo for each cell of each block."""
+    """One photo for each outcome and each reason, and CLIP opinions that change none of them."""
     return {
         "both-right": ([accept(90)], [model(90), clip(90)]),
         "model-right": ([accept(90)], [model(90), clip(180)]),
@@ -235,7 +234,7 @@ def mixed() -> dict[str, Photo]:
     }
 
 
-def test_every_block_adds_up_and_a_missing_clip_opinion_is_in_no_comparison() -> None:
+def test_every_block_adds_up_and_a_clip_opinion_changes_nothing() -> None:
     export = document(mixed(), above=20)
     others: list[dict[str, Any]] = [
         {"kind": "person", "action": "merge", "client": "page", "mode": "live", "detail": {"anchor_id": "a"}},
@@ -246,7 +245,6 @@ def test_every_block_adds_up_and_a_missing_clip_opinion_is_in_no_comparison() ->
     assert counts["above"] == Counter(
         {"with a truth": 8, "no answer": 1, "unclear": 1, "answered while edited": 1, "not answered one by one": 2}
     )
-    assert counts["clip proposals"] == Counter({"with a truth": 5, "no answer": 1})
     assert counts["model"] == Counter(
         {
             "right": 3,
@@ -256,20 +254,31 @@ def test_every_block_adds_up_and_a_missing_clip_opinion_is_in_no_comparison() ->
             "not proposed, upright": 2,
         }
     )
-    assert counts["model"].total() == 12
-    assert counts["clip"] == Counter(
-        {
-            "right": 2,
-            "wrong turn": 1,
-            "wrong, upright": 2,
-            "not proposed, sideways": 1,
-            "not proposed, upright": 2,
-        }
-    )
-    assert counts["sideways"] == Counter({"both": 1, "only the model": 1, "only CLIP": 1, "neither": 1})
-    assert counts["upright"] == Counter({"both": 1, "only the model": 1, "only CLIP": 1, "neither": 1})
-    assert counts["sideways"].total() + counts["upright"].total() == counts["clip"].total()
-    assert counts["unknown"] == Counter({"right": 1, "wrong, upright": 1, "wrong turn": 1})
+    export["opinions"] = [each for each in export["opinions"] if each["detector"]["name"] == "rotation"]
+    assert script.tallies(script.sample(export)) == counts
+
+
+def test_the_table_counts_each_turn_at_its_confidence_or_above() -> None:
+    photos: dict[str, Photo] = {
+        "at-the-cutoff": ([accept(90)], [model(90, confidence=0.97)]),
+        "below-it": ([dismiss("upright")], [model(90, confidence=0.96)]),
+        "surest": ([accept(180)], [model(180, confidence=0.999)]),
+        "other-turn": ([accept(90)], [model(270, confidence=0.4)]),
+        "unanswered": ([], [model(90, confidence=0.999)]),
+        "not-proposed": ([accept(90)], [model(90, above=False, confidence=0.3)]),
+    }
+    table = script.by_cutoff(script.sample(document(photos)))
+    assert table[0.357, 90] == (2, 1)
+    assert table[0.97, 90] == (1, 1)
+    assert table[0.99, 90] == (0, 0)
+    assert table[0.99, 180] == (1, 1)
+    assert table[0.357, 270] == (1, 0)
+    assert table[0.636, 270] == (0, 0)
+
+
+def test_the_first_cutoff_is_the_apps_threshold() -> None:
+    assert script.CUTOFFS[0] == rotation_model.THRESHOLD
+    assert list(script.CUTOFFS) == sorted(script.CUTOFFS)
 
 
 def run(tmp_path: Path, export: object) -> int:
@@ -285,10 +294,11 @@ def test_the_totals_are_printed_with_no_id(tmp_path: Path, capsys: pytest.Captur
     assert "share of its proposals that are right: 3 of 8 (37.5%)" in printed
     assert "  photos judged: 24\n  photos above the threshold: 20\n" in printed
     assert "Photos above the threshold with no answer given one by one: 10.\n" in printed
-    assert "CLIP proposals with no answer given one by one: 1.\n" in printed
-    assert "  CLIP's proposals in the sample: 6\n    with a truth: 5\n    no answer: 1\n" in printed
-    assert "these totals are not final" in printed
-    assert "Finds that CLIP has not reached yet are missing from these totals.\n" in printed
+    assert "  0.357         all          8      3   37.5%\n" in printed
+    assert "  0.99          180          0      0    none\n" in printed
+    assert "so a sideways photo that nothing proposed is not counted as missed.\n" in printed
+    assert "These totals are not final while a card of one still waits" in printed
+    assert "CLIP" not in printed
     assert not any(name in printed for name in mixed() if "-" in name)
 
 
@@ -302,24 +312,13 @@ def test_with_nothing_waiting_and_no_proposal_nothing_is_divided(
     assert "not final" not in printed
 
 
-def test_a_clip_proposal_with_no_answer_keeps_the_totals_from_being_final(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    export = document({"one": ([], [model(0, above=False), clip(90)])})
-    assert run(tmp_path, export) == 0
-    printed = capsys.readouterr().out
-    assert "CLIP proposals with no answer given one by one: 1.\n" in printed
-    assert "not final" in printed
-
-
 def test_an_unapplied_bulk_accept_alone_keeps_the_totals_from_being_final(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    export = document({"one": ([accept(90, bulk=True)], [model(90), clip(90)])})
+    export = document({"one": ([accept(90, bulk=True)], [model(90)])})
     assert run(tmp_path, export) == 0
     printed = capsys.readouterr().out
     assert "Photos above the threshold with no answer given one by one: 1.\n" in printed
-    assert "CLIP proposals with no answer given one by one: 1.\n" in printed
     assert "not final" in printed
 
 
@@ -359,7 +358,7 @@ def test_the_export_of_the_app_is_scored(
         state.record_rotation_look(user, opinion, Proposal(each, "rotation", None, 90, 0.9, UNEDITED), set(), mark)
     state.advance_rotation_mark(user, rotation_model.REVISION, 0.9)
     upright = state.Opinion(dismissed, "clip", 0, None, UNEDITED, {"name": "clip"})
-    state.record_upright_opinions(user, [upright], set(), mark)
+    state.record_rotation_look(user, upright, None, set(), mark)
     seen = {each: state.Seen(edits=[], edits_fingerprint=UNEDITED) for each in photos}
     items = {each: TurnItem(each, 90, UNEDITED) for each in photos}
 
@@ -371,7 +370,14 @@ def test_the_export_of_the_app_is_scored(
 
     state.accept_turn(user, items[accepted], "page", seen)
     state.set_suspect_status(user, [dismissed], "dismissed", set(), {}, mark, "page", seen, "upright")
-    state.replace_bulk_turns(user, [items[applied], items[taken_back]], "page", seen)
+    state.accept_turn(user, items[applied], "page", seen)
+    state.accept_turn(user, items[taken_back], "page", seen)
+    # An earlier version's bulk accept stored these two, and nothing in the app writes such a record now.
+    with closing(state.open_state(user.config_dir)) as conn, conn:
+        conn.execute(
+            "UPDATE decisions SET bulk = 1 WHERE json_extract(detail_json, '$.asset_id') IN (?, ?)",
+            (applied, taken_back),
+        )
     apply(applied)
     state.accept_turn(user, items[undone], "page", seen)
     apply(undone, undo_of=apply(undone))
@@ -380,6 +386,34 @@ def test_the_export_of_the_app_is_scored(
     assert run(tmp_path, library.export()) == 0
     printed = capsys.readouterr().out
     assert "  photos judged: 5\n  photos above the threshold: 5\n    with a truth: 3\n    no answer: 2\n" in printed
-    assert "The rotation model: 3 photos with a truth and its opinion\n  proposals: 3\n    right: 2\n" in printed
-    assert "CLIP: 1 photos with a truth and its opinion" in printed
-    assert "upright photos: 1\n    proposed by both: 0\n    proposed by only the model: 1" in printed
+    assert "The rotation model: 3 photos with a truth\n  proposals: 3\n    right: 2\n" in printed
+    assert "  0.636          90          3      2   66.7%\n" in printed
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "truth", "reason"),
+    [
+        ("upright", "unclear", None, "unclear"),
+        ("unclear", "upright", 0, None),
+        ("upright", "turn", 90, None),
+        ("unclear", "turn", 90, None),
+    ],
+)
+def test_a_corrected_answer_is_the_one_that_counts(
+    library: Library, first: str, then: str, truth: int | None, reason: str | None
+) -> None:
+    """The page corrects a dismissal through this route, whose records are a restore and then the new answer."""
+    each = asset_id(1)
+    library.stub.assets[each] = StubAsset()
+    mark = state.ChangeMark(0, frozenset())
+    state.add_suspects(library.user, [Proposal(each, "clip", None, 90, 0.9, UNEDITED)], set(), mark)
+
+    def send(path: str, body: dict[str, Any]) -> None:
+        assert library.client.post(f"/api/orientation/{path}", json=body).status_code == 200
+
+    send("dismiss", {"asset_ids": [each], "answer": first})
+    send("correct", {"asset_id": each, "answer": 90 if then == "turn" else then, "edits_fingerprint": UNEDITED})
+
+    records = [record for record in library.export()["decisions"] if record["kind"] == "turn"]
+    answer = script.read_answer(records)
+    assert (answer.truth, answer.missing) == (truth, reason)

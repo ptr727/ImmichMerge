@@ -36,18 +36,25 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import ModuleType
 from typing import Any, cast
 
 import numpy as np
-from clip_spike import PROGRESS_EVERY, READ_CHUNK, RunEndedError, percent, write_report
+from bench_common import (
+    PROGRESS_EVERY,
+    Array,
+    Infer,
+    RunEndedError,
+    compile_openvino,
+    percent,
+    turned,
+    write_report,
+)
 from numpy.typing import NDArray
 from PIL import Image
 from tier2_corpus import replace_file
 
 from immich_merge import interrupt
-from immich_merge.clip_detector import cosine_rows, normalize_rows
-from immich_merge.clip_scan import SKIP_RUN_LIMIT
+from immich_merge.background_scan import SKIP_RUN_LIMIT
 from immich_merge.config import load_environment
 from immich_merge.duplicate_engines import (
     CATEGORIES,
@@ -59,8 +66,9 @@ from immich_merge.duplicate_engines import (
     color_square,
     correlation,
 )
+from immich_merge.duplicates import normalize_rows
 from immich_merge.immich_client import ImmichClient, ImmichError, check_uuid
-from immich_merge.media import CLOCKWISE, decode_rgb
+from immich_merge.media import decode_rgb
 from immich_merge.orientation import COMPARE_EDGE, gray_square
 from immich_merge.postgres_source import SmartSearchReads
 from immich_merge.rotation_model import normalized_batch
@@ -84,10 +92,8 @@ MODEL_SUFFIXES = (".xml", ".onnx")
 SSCD_EDGE = 288
 DINO_RESIZE = 256
 DINO_CROP = 224
+READ_CHUNK = 500
 
-Array = NDArray[np.float32]
-Infer = Callable[[Array], NDArray[np.floating]]
-"""A model: one NCHW batch of one image in, its first output out."""
 Encoder = Callable[[Image.Image], Array]
 """One image in, its unit vector out."""
 
@@ -200,10 +206,6 @@ def hash_similarity(first: NDArray[np.bool_], second: NDArray[np.bool_]) -> floa
     return float(1.0 - np.mean(differing))
 
 
-def turned(image: Image.Image) -> list[Image.Image]:
-    return [image, *(image.transpose(CLOCKWISE[degrees]) for degrees in (90, 180, 270))]
-
-
 def preprocess_sscd(image: Image.Image) -> Array:
     return normalized_batch(image.convert("RGB").resize((SSCD_EDGE, SSCD_EDGE), Image.Resampling.BILINEAR))
 
@@ -237,13 +239,6 @@ def make_encoder(name: str, infer: Infer) -> Encoder:
     return encode
 
 
-def compile_openvino(openvino: ModuleType, path: Path, options: Mapping[str, object] | None = None) -> Infer:
-    """Compile a model for the CPU. Each call makes its own request, so threads can share the model."""
-    core: Any = openvino.Core()
-    compiled: Any = core.compile_model(core.read_model(str(path)), "CPU", dict(options or {}))
-    return lambda batch: np.array(compiled.create_infer_request().infer([batch])[0])
-
-
 def load_model(path: Path) -> Infer:
     """Compile a model for the CPU. OpenVINO is loaded here, since the project does not depend on it."""
     try:
@@ -266,6 +261,15 @@ def load_model(path: Path) -> Infer:
             raise RunEndedError(f"OpenVINO failed on {path}: {error}") from error
 
     return infer
+
+
+def cosine_rows(left: NDArray[np.floating], right: NDArray[np.floating]) -> NDArray[np.float64]:
+    """The cosine between each row of `left` and the same row of `right`, 0 where either row is zero."""
+    a = normalize_rows(left).astype(np.float64)
+    b = normalize_rows(right).astype(np.float64)
+    if a.shape != b.shape:
+        raise ValueError(f"the matrices differ in shape: {a.shape} and {b.shape}")
+    return (a * b).sum(axis=1)
 
 
 def extract(image: Image.Image, clip: Array, encoders: Mapping[str, Encoder]) -> Features:

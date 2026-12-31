@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { clearJsonCache } from "./hooks";
-import { SCAN_IDLE_POLL_MS } from "./useScanPoll";
+import { ACTION_TIMEOUT_MS, SCAN_IDLE_POLL_MS } from "./useScanPoll";
 import { IdleObserver, groupingResult, groupingStatus, groupsStatus, personGroup, serveGroups, type GroupsServer } from "./testStubs";
 import type { MergeRun, Person, Status } from "./types";
 
@@ -156,6 +156,31 @@ describe("the grouping job", () => {
     expect(bodiesTo(served, "/api/groups/stop")).toEqual([]);
     render(<GroupsPage status={groupsStatus()} />);
     expect((await screen.findByTestId("grouping-progress")).textContent).toBe("1 of 4");
+  });
+
+  // Groups has no one-button row, so its requests are left unbounded and end only with the page.
+  it("bounds no read of the job, and aborts the one in flight when the page is left", async () => {
+    server({ status: groupingStatus(), result: null });
+    const real = globalThis.fetch;
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url !== "/api/groups/status") return real(url, init);
+      signals.push(init!.signal!);
+      return new Promise<Response>(() => {});
+    });
+    vi.useFakeTimers();
+    try {
+      const page = render(<GroupsPage status={groupsStatus()} />);
+      for (let step = 0; step < 3; step++) await act(() => vi.advanceTimersByTimeAsync(1));
+      await act(() => vi.advanceTimersByTimeAsync(ACTION_TIMEOUT_MS * 2));
+      expect(signals).toHaveLength(1);
+      expect(signals[0].aborted).toBe(false);
+      expect(screen.queryByText(/did not answer/)).toBeNull();
+      page.unmount();
+      expect(signals[0].aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a failed job's error and offers no result", async () => {

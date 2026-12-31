@@ -1,19 +1,23 @@
 """Builders shared by the tests that run the app against a stub library."""
 
+import io
 import signal
 import socket
+import threading
 import time
 from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+from PIL import Image
 from stub_immich import KeyRecord, Library, StubImmich
 from synthetic import Corpus
 
 from immich_merge.api import Dependencies, create_app
 from immich_merge.config import Environment, SettingsStore
-from immich_merge.immich_client import ImmichClient
+from immich_merge.immich_client import ImageBytes, ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.state import UNCLAIMED, UserState
 from immich_merge.workbench import Workbench
@@ -137,3 +141,65 @@ def answering[T](value: T) -> Callable[..., T]:
         return value
 
     return answer
+
+
+def assert_timed(document: dict[str, Any]) -> None:
+    """A run that ended holds when it started and when it ended, in that order."""
+    started, ended = (datetime.fromisoformat(document[name]) for name in ("started_at", "ended_at"))
+    assert started <= ended
+    assert started.utcoffset() == ended.utcoffset() == timedelta(0)
+
+
+def asset_id(n: int) -> str:
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+def png(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+class FakeImages:
+    """The Immich image route: each asset's preview bytes, with a failure or a hold to set per asset."""
+
+    def __init__(self, previews: dict[str, bytes]) -> None:
+        self.previews = previews
+        self.failures: dict[str, Exception] = {}
+        self.fetched: list[str] = []
+        self.closed = 0
+        self.on_fetch: Callable[[str], None] = lambda _asset: None
+
+    def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
+        assert (size, edited) == ("preview", True)
+        self.fetched.append(asset_id)
+        self.on_fetch(asset_id)
+        if asset_id in self.failures:
+            raise self.failures[asset_id]
+        return ImageBytes(self.previews[asset_id], "image/png")
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+class HandoverGuard:
+    """A lock that calls `hand_over` once, right after a release by the thread that made it.
+
+    `ready` says which release that is, the first one unless given.
+    """
+
+    def __init__(self, hand_over: Callable[[], None], ready: Callable[[], bool] = lambda: True) -> None:
+        self.hand_over = hand_over
+        self.ready = ready
+        self.lock = threading.Lock()
+        self.owner = threading.get_ident()
+        self.used = False
+
+    def __enter__(self) -> None:
+        self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+        if not self.used and threading.get_ident() == self.owner and self.ready():
+            self.used = True
+            self.hand_over()

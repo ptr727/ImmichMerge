@@ -5,6 +5,9 @@ Find and merge similar people in Immich using face-embedding distance.
 ## Release History
 
 - Version 0.3:
+  - Keeps the Orientation filters in the page's address over a reload, and names each one that is on.
+  - Lets you correct a dismissed photo's answer in One at a time, with a click or a key, and remove one with **Remove answer**.
+  - Picks a picture and goes to the next photo on a double click, in One at a time.
   - Renames ImmichPeopleMerge to ImmichMerge. The Docker image is now `ptr727/immichmerge`, and the old image has been removed from Docker Hub.
   - Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names no longer work.
   - Keeps your `settings.json` and the history in `state.db`. The first start updates the layout of `state.db` by itself.
@@ -13,11 +16,29 @@ Find and merge similar people in Immich using face-embedding distance.
   - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
   - Undoing a merge leaves a face, name, birth date, or hidden flag that a later merge put on the same person. Before, it reversed those too.
   - Undoing a merge returns what that merge took. A later merge holds a face only until it is undone. A person that a later merge took, or that Immich refused and you then merged by hand, is not created again. A person that Immich emptied but failed to delete gets its faces back.
+  - Shows each scan as one row, with one Start or Stop button, a spinner, the time left, and how the last run ended.
+  - Lays out the Orientation tab in order: finding photos, choosing what to review, the photos, and applying. One **Find photos** panel holds every scan, and **Filters** holds the rest.
+  - Adds small, medium, and large cards to the Orientation grid.
+  - Says on the Orientation tab when an accepted turn is dropped, and keeps a failed answer's message until it is saved or closed.
+  - Stops D and X from restoring a dismissed photo in One at a time.
+  - Marks the current picture on the Orientation tab. In One at a time, going on records a picked picture.
   - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich, and needs the `smart_search` grant.
+  - A search on that page favors likely edited copies, and queues up to 300 pairs. The page counts the pairs answered and left, and arrows go to the previous and next pair.
+  - Adds a grid layout to the Duplicates page, with several pairs on a screen, and says how to answer in its keys help.
+  - Keeps the answers on that page in the order you pressed them, where a slow save could store an older one last.
+  - Adds a photo analysis to the Duplicates page that stores small measurements of every photo in the background. Nothing uses them yet, and finding duplicates will.
+  - Adds a rotation scan to the Orientation tab. A model in the image judges each photo without the admin key, smart search, or machine learning. `scripts/rotation_score.py` scores it against your answers.
+  - Runs the rotation scan in the automatic scans in place of the CLIP scan, to the end of the library, and lists its proposals first.
+  - Removes the CLIP scan, bulk accept, the compared filter, and `IMMICHMERGE_ML_URL`.
+    The update removes the CLIP scan's cards that still wait for an answer, and keeps every answer you gave.
   - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
   - Keeps the Orientation tab's accepted turns on the server, so a reload no longer drops them and another browser shows them.
+  - Fixes the Orientation tab's automatic scans. Before, Immich refused their smart search on every run after the first one that finished it, and the CLIP scan that followed did not run.
+  - Says in the header of an open page when the server was updated, with a **Reload** button.
   - Records each decision about turning a photo, merging people, dismissing a candidate, or a duplicate pair with what was proposed, and `GET /api/decisions` answers the record.
   - Adds `GET /api/export`, one JSON file of your stored answers and decision record with the photos, people, and faces they are about. `POST /api/replay/plan` answers the requests that repeat those answers in another library, and `scripts/replay.py` sends them. `scripts/replay_score.py` grades the tool's own proposals in another library against that export.
+  - Adds a one-photo-at-a-time layout to the Orientation tab, which shows a photo large in its four turns.
+    Under **Pending**, the list ends only when no photo waits, so a passed photo or a dropped turn comes up again.
   - Adds a **Can't tell** button, key X, to the Orientation tab for a photo with no clear way up.
   - Opens on a Pipeline page with a setup check, Immich's job queues, and each step's outstanding work. The workbench is at `#/workbench`. The Status page lists every setup item, and names the permissions the API key lacks.
   - Documents the HTTP API for scripts in `openapi.json`, with one full pass in the README. `GET /api/status` answers `api_version`, which rises when the API changes.

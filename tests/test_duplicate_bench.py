@@ -17,7 +17,7 @@ from typing import Any
 import duplicate_bench as bench
 import numpy as np
 import pytest
-from clip_spike import RunEndedError
+from bench_common import RunEndedError
 from numpy.typing import NDArray
 from PIL import Image, ImageEnhance
 from support import answering
@@ -132,6 +132,14 @@ def test_the_hash_bits_match_the_double_sum_form_of_the_dct() -> None:
     ][1:]
     middle = statistics.median(block)
     assert bench.perceptual_hash(signature).tolist() == [value > middle for value in block]
+
+
+def test_cosines_are_row_wise_and_0_for_a_zero_row() -> None:
+    left = np.array([[1.0, 0.0], [1.0, 1.0], [0.0, 2.0]])
+    right = np.array([[2.0, 0.0], [-1.0, -1.0], [0.0, 0.0]])
+    assert bench.cosine_rows(left, right).tolist() == pytest.approx([1.0, -1.0, 0.0])
+    with pytest.raises(ValueError, match="shape"):
+        bench.cosine_rows(left, right[:2])
 
 
 def test_clip_is_the_cosine_of_the_stored_vectors() -> None:

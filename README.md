@@ -42,6 +42,8 @@ A release is published weekly on Monday, or on demand.
 - Keeps your `settings.json` and the history in `state.db`. The first start updates the layout of `state.db` by itself.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
 - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
+- Replaces the CLIP scan with a rotation model that finds sideways photos for the Orientation tab, and runs it in the automatic scans. It needs no admin key, smart search, or machine learning.
+- Adds a view that ranks one person's faces by how unlike the rest each is. You can move the wrong ones to another person or to unassigned, with undo.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
 - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
@@ -53,34 +55,11 @@ A release is published weekly on Monday, or on demand.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
 
-**Version 0.2**:
-
-**Summary**:
-
-- Supports Immich 4.0.0 only, and drops support for Immich 3.x.
-- Tested against Immich 4.0.0, on the PostgreSQL 19 and 14 images.
-- A later Immich version is refused for live changes until it is tested, or until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
-
-**Version 0.1**:
-
-**Summary**:
-
-- First release.
-- Finds every person and loose face within a chosen distance of one person, using Immich's face embeddings.
-- Lets you check the candidates visually and merge them into the person in bulk, with dry run on by default.
-- Keeps a journal of every merge run.
-- Explains Immich's face recognition settings, and changes them only once you allow it.
-- Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, the CLIP detector, and the workbench.
-  It runs the first three on a schedule.
-- Turns them with a rotate edit through Immich's edit API, with dry run on by default, and can undo a fix.
-- Asks Immich to detect faces again on the photos it fixed, and only those.
-- Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab.
-- Tested against Immich 3.4.2, 3.4.3, and the release candidate 4.0.0-rc.3.
-
-See [Release History][history] for complete release notes and older versions.
+See [Release History][history] for more detail and older versions.
 
 ## Table of Contents <!-- omit from toc -->
 
+- [Getting Started](#getting-started)
 - [Setup](#setup)
   - [Requirements](#requirements)
   - [1. Create the Read-Only Database Role](#1-create-the-read-only-database-role)
@@ -96,11 +75,15 @@ See [Release History][history] for complete release notes and older versions.
 - [The Orientation Tab](#the-orientation-tab)
   - [Automatic Scans](#automatic-scans)
   - [What Each Source Finds](#what-each-source-finds)
+  - [One Photo at a Time](#one-photo-at-a-time)
   - [Turning Photos](#turning-photos)
   - [Undo](#undo)
   - [Detecting Faces Again](#detecting-faces-again)
   - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
 - [The Duplicates Page](#the-duplicates-page)
+  - [How to Answer](#how-to-answer)
+  - [One Pair at a Time](#one-pair-at-a-time)
+  - [The Grid](#the-grid)
 - [The Decision Record](#the-decision-record)
   - [Export Your Answers](#export-your-answers)
 - [Using It From a Script](#using-it-from-a-script)
@@ -118,6 +101,49 @@ See [Release History][history] for complete release notes and older versions.
 - [Contributing](#contributing)
 - [3rd Party Tools](#3rd-party-tools)
 - [License](#license)
+
+## Getting Started
+
+ImmichMerge finds people and loose faces that look like a chosen person, and merges those you select.
+It starts in dry run: merges, face moves, photo turns, and detection requests are simulated until you [turn dry run off][turn-off-dry-run].
+Two things change Immich even in dry run.
+**Grant missing permissions** changes your API key, and the Settings page can change Immich's settings and your People preferences.
+
+Immich cannot undo a merge, but the tool can undo its own live merges: it recreates each deleted person and moves its faces back.
+That person gets a new id, so old links and shares do not follow, and faces you since moved or deleted are not put back.
+
+**Install and start**, once you meet the [requirements][requirements], with each step in full under [Setup][setup]:
+
+1. [Create the read-only database role][create-database-role].
+2. [Create the API key][create-api-key].
+3. [Prepare the files][prepare-files].
+4. [Start it][start-it].
+
+The example publishes the port on loopback only, with [sign-in][sign-in] off.
+
+**First run**: the **Pipeline** page opens first.
+Under **Check setup**, fix each item marked **Fail**.
+The **Status** page lists every item, with a fix where one is known.
+
+**First merge**, in dry run:
+
+1. Open the **Workbench** and press a person's card.
+2. Check the candidates, and press each one that is the same person to select it.
+3. Press the **Merge** button, or M, then **Simulate merge**, and read the **Merge report**.
+
+**Before you merge for real:**
+
+1. Open the [Orientation tab][orientation-tab], since faces from a sideways photo can be grouped with the wrong person. Under **Find photos**, press **Start rotation scan** unless it is running. A large library takes hours, and you can answer photos meanwhile.
+2. Accept a turn only where it makes the photo upright, and keep other photos as they are ([Turning Photos][turning-photos]). **Apply N accepted** can simulate first. With nothing to turn, go on.
+3. Once the simulated merges look right, [turn dry run off][turn-off-dry-run].
+4. Apply the accepted turns, then have Immich [detect faces again][detecting-faces-again] on those photos. Once Immich is done, press **Refresh** in the **Fixed photos** view. With no accepted turn, skip this step.
+5. Merge again, which now changes Immich.
+
+**The other pages:**
+
+- **Groups** finds unnamed people who look alike, merges them, and can name or hide the result.
+- **Orientation** turns sideways or upside-down photos, and can detect their faces again.
+- **Duplicates** records which photos are copies and changes nothing in Immich ([How to Answer][how-to-answer]).
 
 ## Setup
 
@@ -161,10 +187,10 @@ GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, 
 
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
 It also needs `GRANT SELECT ON asset_exif TO peoplemerge_ro;`, since the tool reads the original size of an asset with a crop, rotate, or mirror edit to place its faces.
-It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector and the Duplicates page read the stored search embeddings.
+It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the Duplicates page reads the stored search embeddings.
 A role without that grant still passes the Database card's schema check.
 The setup list on the Status page shows Access to search embeddings as failed.
-Only the CLIP scan and the duplicate search are refused, naming the missing grant.
+Only the duplicate search is refused, naming the missing grant.
 The Status page names any table the role cannot read, and says where `smart_search` is missing or not granted.
 
 ### 2. Create the API Key
@@ -193,8 +219,6 @@ Without sign-in, anyone who can reach the tool can try an Immich password there,
 Where password login is turned off in Immich, edit the key in Immich instead.
 
 An optional second key, from an admin account, lets the Settings page show Immich's face recognition settings and job queues.
-The CLIP detector also needs it, since `adminConfig.read` is how a scan reads Immich's CLIP model and service URLs.
-Without it every CLIP scan is refused.
 Give it `adminConfig.read` and `queue.read`.
 Add `adminConfig.update` only if you want the tool to change those settings.
 
@@ -309,13 +333,10 @@ The health check, the API document at `/openapi.json`, and the files of the page
 | `IMMICHMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
 | `IMMICHMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
 | `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
-| `IMMICHMERGE_ML_URL` | URL of Immich's machine-learning service, which replaces the URLs in Immich's config for the CLIP detector, such as `http://immich-machine-learning:3003` | unset |
 | `IMMICHMERGE_ROTATION_MODEL` | Path of the rotation model file the image holds, which the image sets | unset |
 | `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
-The CLIP detector needs the tool's container on Immich's Docker network, since Immich publishes no port for its machine-learning service.
-It also needs the admin API key, and machine learning and CLIP turned on in Immich.
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
 
 `settings.json` holds the tool's own settings.
@@ -335,6 +356,9 @@ A run that is already going keeps the dry run and chunk size it started with.
 
 A new version can change the layout of `state.db`, and does so by itself when it first starts.
 An older version cannot use the changed file, so copy `state.db` before each upgrade.
+After an upgrade, an open page says in its header that ImmichMerge was updated.
+With sign-in on, it says so once you are signed in.
+Select **Reload** there to use the new version.
 Run this in the directory that holds `immich-merge.yml`.
 The first command prints the version you run now, which you need to go back to it.
 
@@ -403,20 +427,26 @@ A turn that brings that angle back to 0 removes the rotate edit instead.
 Immich can undo it, and so can the tool, as described under Undo below.
 The tab only works on your own photos that are on the timeline, not trashed, and have recorded dimensions.
 A video, a live photo, a GIF, and an SVG are never queued.
-The duplicate scan, the two smart search presets, and the CLIP scan also run on their own, as described under Automatic Scans below.
+The duplicate scan, the two smart search presets, and the rotation scan also run on their own, as described under Automatic Scans below.
 The workbench flag runs only when you use it.
+
+The tab reads from top to bottom: **Find photos**, the review row, the photos, and the apply bar.
+**Find photos** holds every way of finding photos, one row each.
+When you arrive on the tab, it is open if no photo waits for an answer, and after that only your press changes it.
+Closed, it still shows what runs, with its progress, and any scan that failed.
+The review row chooses what is shown, and **Filters** holds the source and the faces.
+In the grid, **S**, **M**, and **L** set the card size, and the browser keeps the choice.
 
 ### Automatic Scans
 
-`IMMICHMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
+`IMMICHMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns every automatic scan off.
 The first one runs 5 minutes after the app starts.
 Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
-Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each, then the CLIP scan.
-The CLIP scan is the last step, and it calls Immich's machine-learning service.
-Training a classifier can take over an hour on a large library.
-It repeats after each Immich upgrade or model change.
-It also repeats whenever a check at the start of a scan finds the machine-learning service's model files changed.
-A CLIP scan that cannot start, or that fails, is shown in its own line and never fails the scan.
+Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each, then the rotation scan.
+The rotation scan is the last step, and it runs to the end of your library.
+The first one of a large library takes hours, and the next automatic scan waits for it to end.
+The **Stop rotation scan** button stops it only until the next automatic scan.
+A rotation scan that cannot start, or that fails, is shown in its own line and never fails the scan.
 The searches only look at photos Immich added since the last scan that ran with no failed step.
 Each search keeps its 200 best matches among them.
 A lower-ranked new photo is not searched again by a later scan.
@@ -427,8 +457,12 @@ Without it, or where the queue status cannot be read, the scan runs anyway.
 A search can then miss a photo whose smart search data is not ready yet.
 It can also miss one whose smart search job failed, for example while Immich's machine learning service was down.
 The Smart search action on the tab searches the whole library, so use it to find such photos.
-The Orientation tab shows the interval, the next run, and what the last scan did.
+The **Automatic scans** row shows the interval, the next run, and what the last scan did.
 Scan now runs one at once, also while the schedule is off.
+
+Each scan's row shows a spinner while it runs, with a progress bar where the total is known.
+It estimates the time left once the run has moved for long enough.
+Afterwards it says how the run ended and how long ago, until the tool restarts.
 
 ### What Each Source Finds
 
@@ -443,39 +477,15 @@ Scan now runs one at once, also while the schedule is off.
   Type a prompt, or pick "a photo rotated sideways" or "an upside-down photo", with up to 1000 results.
   It proposes no turn, so you pick one on each card.
   It is weak and noisy, and it needs Immich's smart search and machine learning to be on.
-- **CLIP detector.**
-  It finds mis-rotated photos that have no duplicate and match no search prompt.
-  It scores the CLIP embeddings Immich stored for smart search, then confirms each candidate through Immich's machine-learning service.
-  A scan confirms up to 500 candidates.
-  A confirmed candidate that needs a turn joins the queue with its proposed turn and a confidence.
-  One that is already upright is left out.
-  A photo already in the queue with a proposed turn keeps it.
-  An asset with no stored embedding, or with an edit, is not scored.
-  A photo with no clear up gets a low confidence or none.
-  A mis-rotated photo whose stored embedding already looks upright is never checked further.
-  It needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
-  The Start CLIP scan and Stop CLIP scan buttons sit beside the duplicate scan and Smart search actions.
-  While a scan runs, the tab shows its phase, which is checking, training, scoring, or confirming, and how far it has got.
-  It also shows how many photos the scan added, updated, and kept, and how many it could not score.
-  The grid refreshes about every 30 seconds while a scan runs, and once more when it ends.
-  The tab shows the held-out accuracy of the classifier the scan used, and keeps showing the latest one after a restart.
-  A scan that cannot start says what is missing.
-  That can be the admin key, `adminConfig.read`, the `smart_search` grant, or a setting that is off in Immich.
-  A scan first compares a sample of Immich's stored embeddings with the machine-learning service's answers.
-  Where the latest model check found some of them differ, the tab shows that share.
-  It also shows Immich's remedy, which is running smart search again on all assets.
-  It keeps showing them until the app restarts or a new scan starts.
-  A scan that fails on a model mismatch shows that remedy in its error too.
 - **Rotation model.**
-  On trial as a second detector, to be compared with the CLIP one.
   A ready-made model in the image looks at each photo's unedited thumbnail, without the admin key, smart search, or machine learning.
-  Start rotation scan and Stop rotation scan run it by hand, and no automatic scan runs it.
-  It looks first at the photos already queued, then at the rest of your photos in a fixed random order.
+  Automatic scans run it, and its row's button, Start rotation scan or Stop rotation scan, runs it by hand.
+  The row says Started automatically where an automatic scan started it.
+  It first queues the turns it is confident of that it stored earlier, for photos that are not queued.
+  Then it looks at the photos already queued, then at the rest of your photos in a fixed random order.
   A turn it is confident of joins the queue, unless the photo is edited, fixed, or dismissed.
+  Its proposals come before those of the other sources, surest first, and its 180 degree proposals come after its others.
   Where it disagrees with a card's proposed turn, the card marks its turn as "Model says".
-  It pauses while 300 of its proposals wait for an answer.
-  Start the rotation scan, run the CLIP scan when it pauses or ends, and only then answer, so that both opinions are stored.
-  Accepting a turn counts as an answer, so start the rotation scan again once you have answered some.
   On an arm64 processor it takes about 112 ms to decode and judge a photo on one thread.
   That is about 3.1 hours for 100,000 photos, not counting the time to read them.
 - **Imported proposals.**
@@ -483,29 +493,84 @@ Scan now runs one at once, also while the schedule is off.
   Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.
   They then show under the Fixed, Dismissed, or All status filter.
   Nothing adds new ones.
+- **CLIP scan (removed).**
+  A card that an earlier version's CLIP scan queued keeps that source, where you dismissed it or accepted its turn.
+  **Filters** lists the source last, and only while a card has it.
 - **Flagged from the workbench.**
   "Photo is sideways" in the inspector queues that photo with no proposed turn.
 
-The grid filters by source, by face count, and by status.
+**Filters** narrows the photos by source and by face count, and the status filter stands in the review row.
+The page's address holds the filters and the status, so a reload keeps them, and a link can open them.
+Each filter that is on is named by the count in the grid, and under the photo one at a time.
+A press on its name clears it.
 A sideways photo often has no detected faces, so the face count filter helps find them.
-Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, and Restore brings it back.
+Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect. Restore brings it back, or **Remove answer** one at a time.
+
+### One Photo at a Time
+
+The **Layout** switch shows the suspects as a **Grid** of cards, or **One at a time**, and the browser keeps the choice.
+The grid is for the easy cards, where many fit on a screen.
+One at a time shows one photo large, in its four turns, with its answers under it.
+
+- 1 to 4 pick, as on a card, and a press on a turn picks it too.
+- A double click on a turn picks it and goes on, as **Next photo** does. It records nothing while zoomed.
+- Picture 1 is the photo as it is, and is marked **Current**.
+- Enter accepts the pick, D says **1 is already upright**, and X says **Can't tell**.
+- With a turn picked or accepted, D records nothing, and says how to answer.
+- Each of those answers goes on.
+- Under **Pending**, going on shows the photos you have not seen first. Then it shows the ones that still wait, in the order you saw them.
+- A photo added while you go over those comes up after them.
+- Under another status it goes to the next listed photo.
+An answer waits for the photo to load, and one that fails to load is passed with Right.
+- F shows one turn alone at full size, and 1 to 4 then change it in place.
+- With a turned picture alone on screen, D does nothing until 1 shows the photo as it is.
+- Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
+- Right or **Next photo** records a pick you have not accepted yet, as Enter does, and goes on.
+- With no such pick, Right goes on and records nothing. Under **Pending**, the photo you passed comes up again before the list ends.
+- While a photo shows that a pick failed to save, Right passes it the same way. A pick you make then is recorded.
+- Left or B goes to the photo before, and records nothing. Right then comes back the same way.
+
+A photo you dismissed is still reached with Previous, and shows its answer.
+To correct that answer, pick a picture, then press Right, **Next photo**, or Enter.
+D and X replace it at once, and where it already matches they say so and change nothing.
+A pick that matches the stored answer changes nothing either, and going on keeps the answer.
+A pick you leave without recording is dropped.
+With no pick, Enter changes nothing and says to pick a picture, and Right goes on.
+**Remove answer**, beside the stored answer or queued turn, leaves the photo unanswered. It takes back a queued turn too, and has no key.
+On a queued photo, Enter goes on and keeps the turn.
+With the focus in **Find photos** or in a menu, no key answers the photo.
+Right then stays on a photo with a pick you have not accepted, and says to click the picked picture first.
+Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
+The failed photo is also the first one offered after your next answer.
+When you answer that photo again, accepting a turn goes on as usual.
+Any other answer stays on screen until you press Right, and so does a turn that corrects a stored answer.
+Right then goes to a photo that still waits, if there is one.
+Where the photo was dismissed already with another answer, the page says which, and you can correct it from there.
+Where a correction fails, the page names the photo and reads the list again.
+It then says that the new answer was not saved and the old one stands.
+When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
+Under **Pending**, the list ends only when no photo waits for an answer.
+A photo whose accepted turn was dropped waits again, so it comes up as a passed one does.
+Cards cannot be selected in this layout, and **Apply N accepted** stands in the answer bar.
 
 ### Turning Photos
 
+The page asks which way up the photo should be, and **Keys** beside that question lists the shortcuts.
+A slightly tilted photo is upright, so keep it as it is.
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
-A second mark, "CLIP says" or "Model says", shows another turn than the proposed one.
-It is the turn that the CLIP detector or the rotation model would make.
+A second mark, "Model says", shows the turn that the rotation model would make where it differs from the proposed one.
 Accept then acts on the pick.
+With a turn picked, Accept queues the turn for apply.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
+With a turn picked or accepted, D records nothing.
 **Can't tell**, or X, is for a photo with no clear way up, such as a floor or the sky.
 The record keeps it as unclear, so it counts neither for nor against a detector.
 X also works on a card with a queued turn, which shows no button for it, and takes the turn out of the queue.
-A bulk accept can queue such a photo.
-With a turn picked, it queues the turn for apply.
 Enter is Accept.
 Queued turns are sent only when you apply.
+The apply bar shows at the bottom once a card is selected or a turn is accepted.
 **Apply N accepted** opens a confirmation over every accepted turn, with the number of photos, the mode, and a contact sheet.
 It warns about photos that have other edits and about face detection running in Immich.
 An accepted card also has **Apply** (apply this turn), which opens a compact confirmation for that one photo.
@@ -514,23 +579,16 @@ Enter confirms it, and Esc cancels it and keeps the turn accepted.
 Accepted turns are stored on the server, so they survive a reload, and another browser shows them once it reads the suspects.
 A turn you picked but did not accept stays in the browser, so a reload drops it.
 The tool drops an accepted turn once its photo is fixed, dismissed, or edited in Immich.
+Where you did not do that yourself, the page says which photo lost its turn.
+It does not say so where a run that the page named has turned the photo.
+Where the page shows a run's progress, the results there tell of each photo instead.
+An answer that was not stored stays listed until a later try saves it, or you close its message.
 
 Space toggles the focused card's selection, so a second press deselects it.
 Shift with the arrows or a click selects a range, and a click on a card's body toggles it.
-**Select visible** selects the cards the filter shows that the grid has read so far, and Esc clears the selection.
+**Select visible**, in the apply bar or under **Filters**, selects the shown cards that the grid has read.
+Esc clears the selection.
 **Apply N selected** opens the confirmation over the accepted turns on the selected cards only, and leaves selected cards with no accepted turn alone.
-
-To accept many of the CLIP detector's turns at once, filter by the CLIP source and choose **Accept all proposed turns at or above...**.
-Set the lowest confidence to accept, and the turns join the accepted ones, with nothing sent to Immich.
-There is no default, so start high, and look over the contact sheet when you apply.
-Running it again replaces the turns it accepted before, so a higher confidence narrows them.
-Keep a photo as is to keep it out of every later run.
-Bulk accept skips these, which stay on the grid for you to review one by one:
-
-- A photo in a duplicate pair.
-- A proposal with no confidence.
-- A proposal not known to match the photo's current edits.
-- A card you already picked an option on.
 
 An apply or undo is a dry run, which sends nothing to Immich, in either of these cases:
 
@@ -611,32 +669,85 @@ They label pairs for `scripts/duplicate_bench.py`, which [OPERATIONS.md][operati
 
 Press Find pairs to start a search.
 It takes pairs from Immich's duplicate groups and from photos whose CLIP embeddings are close.
+A search compares up to 2000 new pairs and queues up to 300 of them, and ends at whichever comes first.
+It queues only some of the pairs that every engine plainly agrees on, so more of the queue is worth looking at.
+So a search can leave out an edited copy that both its methods take for two different photos.
 It needs the database, with the `smart_search` grant from step 1, and it needs no admin key or machine-learning service.
-The search runs in the background, and each pair can be answered as soon as it is compared.
+The search runs in the background, and each pair can be answered as soon as it is queued.
+A full search can take about half an hour, and Stop search keeps what it has found.
 
-The page shows the two photos side by side with their sizes.
+The **Layout** switch shows **One at a time**, which is the default, or a **Grid** of cards, and the browser keeps the choice.
+One at a time shows the two photos side by side with their sizes.
 It does not show what the tool made of the pair until you have answered, so your answer is your own.
+Under the pair the page counts the pairs you have answered and those left, a skip being an answer.
+While a search runs, the total grows as pairs are queued.
 [The Decision Record][decision-record] keeps each answer, a changed one beside the earlier one.
+
+### How to Answer
+
+- **Same** is one press of the shutter, whatever was done to the file later.
+  That covers a change of color, brightness, or contrast, a filter, black and white, a crop, a resize, and a turn.
+- **Different** is two presses of the shutter, however alike the photos look.
+  Burst shots and exposure brackets are the usual cases.
+- To tell them apart, zoom and compare small details, such as hands, eyes, hair, leaves, water, and people in the background.
+  If all of them line up, it is the same shot.
+  If one moved, or the angle shifted, it is not.
+- **Skip** when you cannot tell.
+  A still scene may show no movement between two shots, and a wrong answer does more harm than a skip.
+
+### One Pair at a Time
 
 | Key | Action |
 | --- | --- |
 | S | The same photo |
 | D | Different photos |
 | K | Skip the pair |
-| B | Go back to the previous pair |
+| B or Left | Go to the previous pair |
+| Right | Go to the next pair without answering |
 | Z | Zoom both photos, or fit them again |
 
-The mouse wheel zooms and a drag moves both photos together, and so do the arrow keys while zoomed.
+The arrows at each side of the pair do the same as Left and Right.
+A pair you pass this way stays waiting, and comes up again once no other pair waits.
+The page lets you pass up to 199 pairs, and then asks for an answer or a skip.
+The mouse wheel zooms and a drag moves both photos together.
+While zoomed, the arrow keys move the photos instead.
 Same and Different wait until both pictures have loaded.
 
 After an answer the page shows the kind of pair and what each of the two comparison methods said.
-You can go back and change an answer.
+A pair answered on a grid card shows them only once the grid's pairs are all answered.
+You can go to an earlier pair and change its answer.
 A changed Same or Different is kept, but the export leaves it out, since you had seen those results.
+
+### The Grid
+
+The grid is for the easy pairs, several on a screen.
+Each card holds the two photos of a waiting pair, with **Same**, **Different**, and **Skip** under them.
+**Card size** sets small, medium, or large cards, and large ones show one pair across on a 1280-pixel window.
+No answer covers more than one pair.
+
+| Key | Action |
+| --- | --- |
+| Arrows | Move to another card |
+| S, D, K | Answer the focused card, then go to the next unanswered one |
+| Z | Open the focused pair in One at a time |
+
+A press on a photo opens its pair too, and **Back to the grid** or Esc returns to the card.
+An answered card stays in its place with your answer.
+Only in a full grid can another pair take its place.
+That is the pair you were looking at in One at a time, or one that **Show that pair** brings back.
+What the two methods said shows once all the pairs in the grid are answered, so that no result hints at another pair.
+The same holds for a pair you open from a card.
+You can change its answer there, with the same effect on the export.
+**Show more pairs** takes the answered cards away and shows the next ones.
+An answer that could not be saved is named, and its card stays unanswered.
+A save that gets no reply in 15 seconds is named as not known to be saved, and the next answers go on.
+So is one that a proxy between the page and the tool answers itself, and the HTTP status of its reply is named.
+Press an answer again then, and note that a different one, a skip included, may leave the pair out of the export.
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.
 
-The Photo analysis line at the top of the page looks once at every photo's preview and stores small measurements of it.
+The Photo analysis row at the top of the page looks once at every photo's preview and stores small measurements of it.
 Press Start photo analysis to run it in the background.
 It changes nothing in Immich, and a later run does only new or changed photos, and tries again those that failed.
 Nothing uses the measurements yet, and finding duplicates will.
@@ -779,7 +890,7 @@ A run whose `mode` is `dry_run` sent nothing to Immich, whatever its `outcome` i
 
 ### Turn Photos
 
-Run every scan once and wait for it.
+Run the automatic scan steps once and wait for them.
 It takes the same steps as [Automatic Scans][automatic-scans], so it is skipped while Immich is busy, and `reason` then says so.
 
 ```shell
@@ -788,7 +899,7 @@ wait_until /api/orientation/schedule '.running | not' &&
   get /api/orientation/schedule | jq '.last | {outcome, reason, steps}'
 ```
 
-Read every page of the CLIP detector's proposals into a file.
+Read every page of the rotation model's proposals into a file.
 A page that cannot be read leaves the file empty, so a part of the list never passes for all of it.
 
 ```shell
@@ -796,7 +907,7 @@ read_proposals() {
   local offset=0 page count
   : > proposals.jsonl
   while true; do
-    page="$(get "/api/orientation/suspects?source=clip&status=pending&limit=500&offset=$offset")" &&
+    page="$(get "/api/orientation/suspects?source=rotation&status=pending&limit=500&offset=$offset")" &&
       count="$(jq -e '.suspects | arrays | length' <<<"$page")" ||
       { echo "Reading the proposals failed: $(reason "$page")"; : > proposals.jsonl; return 1; }
     [ "$count" -gt 0 ] || break
@@ -809,15 +920,18 @@ read_proposals
 ```
 
 Choose the turns to accept.
-This takes the ones the detector is at least 0.9 sure of.
-It leaves out a photo in a duplicate pair, and a proposal that may not match the photo's current edits.
-Look at the photos before you lower the number.
+This takes the ones the model is at least 0.99 sure of, and leaves out every 180 degree turn.
+On [one library][domain-rotation-test], about 95% of the proposals at 0.99 or above were right, and the 180 degree ones were mostly wrong.
+It also leaves out a photo in a duplicate pair, and a proposal that may not match the photo's current edits.
 
 ```shell
-jq -c 'select(.proposed_turn != null and .proposal_current and (.paired | not) and .confidence >= 0.9)
+jq -c 'select(.proposed_turn != null and .proposed_turn != 180 and .proposal_current and (.paired | not) and .confidence >= 0.99)
   | {asset_id, turn: .proposed_turn, edits_fingerprint}' proposals.jsonl > turns.jsonl
 wc -l turns.jsonl
 ```
+
+Look at the photos in `turns.jsonl` before you accept them, since some of the turns are wrong.
+An undo reverses an apply.
 
 Accept each turn.
 A photo that already holds a turn accepted on the Orientation page is left out, so your own choice stays.
@@ -1049,17 +1163,13 @@ uv run python scripts/replay_score.py --url http://test-library.example:8080 --e
 
 ### Score the Rotation Model
 
-`scripts/rotation_score.py` shows how the rotation model and CLIP did against your answers.
-It helps you decide whether the model can replace CLIP.
+`scripts/rotation_score.py` shows how the rotation model did against your answers.
 Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
-2. Run the CLIP scan when the rotation scan pauses or ends, and do it before you answer.
-   A finished CLIP scan shows how many candidates it took, such as `500 of 500`.
-   Run it again until a finished scan shows a number below 500, or no number.
-   A large library can take several scans, and stopping early leaves CLIP's later finds and false alarms out of the totals.
-3. Answer the cards.
-   Start the rotation scan again for more, and repeat from step 2.
+2. Answer the cards under the **Rotation model** source, one by one.
+3. Press the source filter's name to clear it, and answer the remaining pending cards that show a turn.
+   A photo that another source queued with a turn keeps that source, even where the model proposes a turn for it too.
 4. [Export your answers][export-answers].
 5. Run the script on that file.
 
@@ -1071,19 +1181,19 @@ uv run python scripts/rotation_score.py --export immichmerge-export.json
 ```
 
 It reads only that file, and it prints totals only, with no id, name, or path of a photo.
-A card that was accepted in bulk counts only once its turn is applied.
+The totals count the photos of your library, so put only their rates in a public place.
+A turn that an earlier version accepted in bulk counts only once it is applied.
 
-- **The sample** counts the photos the model judged, those above its threshold, and CLIP's proposals among them.
-  It says how many of each detector's proposals have an answer to score, and why the others have none.
-- **Each detector** shows how many of its proposals were right, and the sideways photos it did not propose.
-- **Side by side** counts only photos where both detectors have an opinion.
-  Each detector's own share covers different photos, so compare the two by this block.
-- **CLIP's opinion is unknown** where it stored none, so those photos are never counted against it.
+- **The sample** counts the photos the model judged, and those above its threshold.
+  It says how many of its proposals have an answer to score, and why the others have none.
+- **The rotation model** shows how many of its proposals were right, and the answered sideways photos it did not propose.
+- **By proposed turn and confidence** shows the proposals and how many were right, for turns of 90, 180, and 270 degrees.
+  Its rows start at the app's threshold, and go on at higher confidence cutoffs.
 
-A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
+An answer exists mostly where something was proposed, so a sideways photo that nothing proposed is not counted as missed.
 The totals are not final while a card still waits for an answer, or for its accepted turn to be applied.
-Only the model's count of photos with no answer also holds photos that never got a card, so it need not reach 0.
-The grid shows each source's surest cards first, so shares read before every card is answered can look better than the final ones.
+The count of photos with no answer also holds photos that never got a card, so it need not reach 0.
+The grid shows the surest cards first, so shares read before every card is answered can look better than the final ones.
 [ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
 
 ## How This Project Is Built
@@ -1191,15 +1301,24 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 <!-- Sections -->
 
 [automatic-scans]: #automatic-scans
+[create-api-key]: #2-create-the-api-key
+[create-database-role]: #1-create-the-read-only-database-role
 [decision-record]: #the-decision-record
+[detecting-faces-again]: #detecting-faces-again
 [duplicates-page]: #the-duplicates-page
 [export-answers]: #export-your-answers
 [go-live]: #go-live
+[how-to-answer]: #how-to-answer
 [move-answers]: #move-your-answers-to-another-library
+[orientation-tab]: #the-orientation-tab
+[prepare-files]: #3-prepare-the-files
+[requirements]: #requirements
 [set-up-script]: #set-up-the-script
 [setup]: #setup
 [sign-in]: #sign-in
+[start-it]: #4-start-it
 [turn-off-dry-run]: #5-turn-off-dry-run
+[turning-photos]: #turning-photos
 [upgrading]: #upgrading-from-immichpeoplemerge
 [upgrading-steps]: #upgrading
 
@@ -1232,6 +1351,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [compose]: ./Docker/compose.yml
 [contributing]: ./CONTRIBUTING.md
 [domain]: ./DOMAIN.md
+[domain-rotation-test]: ./DOMAIN.md#the-test-that-decided-to-replace-local-training
 [history]: ./HISTORY.md
 [license]: ./LICENSE
 [openapi]: ./openapi.json

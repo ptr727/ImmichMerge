@@ -286,7 +286,7 @@ def _smart_search_check(database: Mapping[str, Any]) -> dict[str, Any]:
         "Access to search embeddings",
         state,
         detail,
-        ("orientation", "duplicates"),
+        ("duplicates",),
         ("duplicates",),
         _status_link(),
     )

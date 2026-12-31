@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 17
+API_VERSION = 23
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -26,7 +26,7 @@ type Turn = Literal[90, 180, 270]
 type Box = tuple[int, int, int, int]
 type RunPhase = Literal["running", "done"]
 type Outcome = Literal["completed", "partial", "stopped", "failed", "simulated", "interrupted"]
-type ClipState = Literal["idle", "running", "finished", "stopped", "failed"]
+type ScanState = Literal["idle", "running", "finished", "stopped", "failed"]
 type RestoreStatus = Literal[
     "pending",
     "restored",
@@ -62,6 +62,14 @@ class EmptyBody(BaseModel):
     """A JSON body that must be an empty object, so a cross-site form post, which cannot send JSON, is refused."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class StopBody(BaseModel):
+    """The run to stop, as a read of it named it, or nothing to stop whichever runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run: str | None = None
 
 
 class Refusal(TypedDict):
@@ -800,7 +808,7 @@ class SuspectCounts(TypedDict):
 
 
 class SuspectsPage(TypedDict):
-    """One page of the suspects a query matches, how many it matches in all, and the counts of the whole queue."""
+    """One page of the suspects a query matches, how many it matches in all, and counts of the whole queue."""
 
     total: int
     counts: SuspectCounts
@@ -832,40 +840,11 @@ class SearchStep(SearchAnswer):
     prompt: str
 
 
-class ClipClassifier(TypedDict):
-    model: str
-    version: str
-    holdout_accuracy: float
-
-
-class ClipModelCheck(TypedDict):
-    answers: int
-    median_cosine: float | None
-    below_floor_share: float | None
-
-
-class ClipAnswer(TypedDict):
-    """The progress of a CLIP scan."""
-
-    run: str | None
-    state: ClipState
-    phase: Literal["checking", "training", "scoring", "confirming"] | None
-    done: int
-    total: int
-    added: int
-    updated: int
-    kept: int
-    unscored: int
-    error: str | None
-    classifier: ClipClassifier | None
-    model_check: ClipModelCheck | None
-
-
 class RotationAnswer(TypedDict):
-    """The progress of a rotation model scan, and how many of its proposals wait for an answer."""
+    """The progress of a rotation model scan."""
 
     run: str | None
-    state: ClipState
+    state: ScanState
     phase: Literal["queued", "library"] | None
     done: int
     total: int
@@ -874,8 +853,9 @@ class RotationAnswer(TypedDict):
     kept: int
     unscored: int
     error: str | None
-    waiting: int | None
-    limit: int
+    started_at: str | None
+    ended_at: str | None
+    started_by: Literal["schedule", "person"] | None
     unavailable: str | None
 
 
@@ -886,7 +866,7 @@ class Skipped(TypedDict):
 class ScheduleSteps(TypedDict):
     duplicates: NotRequired[ScanAnswer | Skipped]
     search: NotRequired[list[SearchStep]]
-    clip: NotRequired[ClipAnswer | Skipped]
+    rotation: NotRequired[RotationAnswer | Skipped]
 
 
 class ScheduledScan(TypedDict):
@@ -924,6 +904,13 @@ class StatusChanged(TypedDict):
     skipped: list[SkippedSuspect]
 
 
+class CorrectedAnswer(TypedDict):
+    """The photo whose answer a correction replaced, and the answer it now holds."""
+
+    asset_id: str
+    answer: Literal["upright", "unclear", 90, 180, 270]
+
+
 class Unpaired(TypedDict):
     """The photos whose pair link was cleared, and those that had none."""
 
@@ -938,7 +925,6 @@ class AcceptedTurn(TypedDict):
 
 class StoredTurn(TypedDict):
     turn: Turn
-    bulk: bool
     suspect: Suspect
 
 

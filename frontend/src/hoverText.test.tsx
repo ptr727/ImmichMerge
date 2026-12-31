@@ -1,13 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import BulkAccept from "./BulkAccept";
 import { cardTitle } from "./CandidateGrid";
 import { Chip, Segmented } from "./controls";
 import GroupsPage from "./GroupsPage";
 import { clearJsonCache } from "./hooks";
 import MergeBanner from "./MergeBanner";
 import { confirmTitle } from "./merge";
-import { EMPTY_REVIEW } from "./SuspectCard";
 import { IdleObserver, groupingResult, groupingStatus, groupsStatus, personGroup, serveGroups } from "./testStubs";
 import type { MergeRun } from "./types";
 
@@ -69,24 +67,6 @@ describe("MergeBanner", () => {
     render(<MergeBanner run={run} onReport={() => {}} onDismiss={() => {}} />);
     expect(screen.getByRole("button", { name: "View report" }).getAttribute("title")).toBe("Open the report of this run. Nothing is sent to Immich by opening it.");
     expect(screen.getByRole("button", { name: "Dismiss" }).getAttribute("title")).toBe("Hide this line");
-  });
-});
-
-describe("BulkAccept", () => {
-  it("titles Cancel and the threshold, and links the threshold to its range note", () => {
-    render(<BulkAccept faces="any" threshold="0.9" onThreshold={() => {}} review={() => EMPTY_REVIEW} onResult={() => {}} onClose={() => {}} />);
-    expect(screen.getByRole("button", { name: "Cancel" }).getAttribute("title")).toBe("Close this dialog without accepting any turn (Esc)");
-    const field = screen.getByRole("spinbutton", { name: /Lowest confidence/ });
-    expect(field.getAttribute("title")).toBe("The lowest CLIP confidence, from 0 to 1, whose proposed turn is accepted");
-    expect(document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent).toBe("0 to 1");
-    expect(screen.getByRole("button", { name: /^Accept all proposed turns at or above 90%$/ }).getAttribute("title")).toBe(
-      "Add these turns to the accepted ones. Nothing is sent to Immich until you apply them.",
-    );
-  });
-
-  it("says why the accept button waits when no confidence is set", () => {
-    render(<BulkAccept faces="any" threshold="" onThreshold={() => {}} review={() => EMPTY_REVIEW} onResult={() => {}} onClose={() => {}} />);
-    expect(screen.getByRole("button", { name: /^Accept all proposed turns at or above a confidence$/ }).getAttribute("title")).toBe("Set a confidence from 0 to 1 first");
   });
 });
 

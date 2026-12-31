@@ -1,5 +1,6 @@
 """FastAPI application: health, status, pipeline, workbench, merge, orientation, duplicate and image routes, and UI."""
 
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator, MutableMapping
@@ -11,8 +12,7 @@ from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import Body, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -20,7 +20,6 @@ from immich_merge import api_models as models
 from immich_merge import face_settings, get_version, key_grant, pipeline
 from immich_merge.analysis_api import build_router as build_analysis_router
 from immich_merge.api_models import EmptyBody, answers
-from immich_merge.clip_scan import ClipReads, MachineLearningConnect, PostgresClipReads
 from immich_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
 from immich_merge.duplicates_api import build_router as build_duplicates_router
 from immich_merge.face_settings import Gates, WriteRefused
@@ -57,17 +56,18 @@ from immich_merge.moves import MAX_FACES, MOVE, MOVE_UNDO, NewPerson
 from immich_merge.orientation import (
     APPLY,
     UNDO,
+    PostgresEmbeddingReads,
     PostgresSuspectReads,
     SuspectReads,
     database_failure,
 )
 from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.outliers import Order
-from immich_merge.postgres_source import PostgresSource
+from immich_merge.postgres_source import EmbeddingReads, PostgresSource
 from immich_merge.replay import ReplayRefused
 from immich_merge.rotation_model import RotationModel
 from immich_merge.rotation_scan import RotationJudge
-from immich_merge.sign_in import SignIn, SignInGate
+from immich_merge.sign_in import PROTECTED_PREFIXES, SignIn, SignInGate
 from immich_merge.state import (
     UserState,
     add_confirmations,
@@ -104,11 +104,15 @@ from immich_merge.workbench import (
 NO_DATABASE_URL = "No database URL is configured, so there is no face source"
 NO_IMMICH_URL = "No Immich URL is configured (IMMICH_URL), so the owner of the faces cannot be resolved"
 NO_OWNER_KEY = "No Immich API key is configured, so the owner of the faces cannot be resolved"
+APP_HEADER = {"ImmichMerge-Answer": "app"}
+"""On every response of the app, so the page can tell a proxy's error from the app's."""
 FACE_SIZES = (160, 320)
 # Only raster types a browser displays safely are relayed, so a proxied image can never carry script.
 DISPLAYABLE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/avif", "image/gif")
 FACE_CACHE_CONTROL = "no-cache"
 """A face crop changes when its asset is edited in Immich, so a browser revalidates it against its ETag."""
+HASHED_CACHE_CONTROL = "public, max-age=31536000, immutable"
+HASHED_NAME = re.compile(r"-[A-Za-z0-9_-]{8}(\.[A-Za-z0-9]+)+$")
 
 
 DatabaseCheck = Callable[[str | None], DatabaseStatus]
@@ -123,9 +127,7 @@ class Dependencies:
     """Everything the app needs from outside, replaceable in tests.
 
     `orientation_reads` is the Orientation tab's owner-scoped database reads, None where the database, Immich, or
-    the key is not set. `clip_reads` is the CLIP scan's, under the same rule.
-    `duplicate_reads` is the duplicate search's embeddings, `clip_reads` where it is None.
-    `machine_learning` finds and binds the machine-learning service, which production reads from the admin config.
+    the key is not set. `duplicate_reads` is the duplicate search's embeddings, under the same rule.
     `load_rotation_model` loads the model file the rotation scan judges with.
     `key_owner` owns the rows of `state.db`, and the database reads resolve their owner through it.
     `clock` counts the seconds a sign-in and an accepted key last.
@@ -138,9 +140,7 @@ class Dependencies:
     workbench: Workbench = field(default_factory=Workbench)
     cache_max_bytes: int = CACHE_MAX_BYTES
     orientation_reads: SuspectReads | None = None
-    clip_reads: ClipReads | None = None
-    duplicate_reads: ClipReads | None = None
-    machine_learning: MachineLearningConnect | None = None
+    duplicate_reads: EmbeddingReads | None = None
     load_rotation_model: Callable[[Path], RotationJudge] = RotationModel
     key_owner: KeyOwner = field(default_factory=KeyOwner)
     clock: Callable[[], float] = time.monotonic
@@ -521,23 +521,29 @@ class _ClosingStreamingResponse(StreamingResponse):
             self._proxy.close()
 
 
-class _NoSniff:
-    """ASGI middleware adding X-Content-Type-Options: nosniff to every /img response."""
+class _ResponseHeaders:
+    """ASGI middleware adding the app's own header to every response, and nosniff to every /img one.
+
+    The answer to an unhandled error is sent outside it, so `create_app` puts the header on that one.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith("/img/"):
+        if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
+        added = [(name.lower().encode(), value.encode()) for name, value in APP_HEADER.items()]
+        if scope["path"].startswith("/img/"):
+            added.append((b"x-content-type-options", b"nosniff"))
 
-        async def guarded(message: MutableMapping[str, Any]) -> None:
+        async def marked(message: MutableMapping[str, Any]) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = [*message.get("headers", []), (b"x-content-type-options", b"nosniff")]
+                message["headers"] = [*message.get("headers", []), *added]
             await send(message)
 
-        await self._app(scope, receive, guarded)
+        await self._app(scope, receive, marked)
 
 
 def _status_json(status: StoreStatus) -> dict[str, Any]:
@@ -637,7 +643,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     sign_in = SignIn(deps.env, deps.client_factory, deps.clock)
     if deps.env.sign_in:
         app.add_middleware(SignInGate, sign_in=sign_in)
-    app.add_middleware(_NoSniff)
+    app.add_middleware(_ResponseHeaders)
     cache_holder: list[ImageCache] = []
     cache_lock = threading.Lock()
 
@@ -673,9 +679,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         runs=runs,
         workbench=deps.workbench,
         orientation_reads=deps.orientation_reads,
-        clip_reads=deps.clip_reads,
         duplicate_reads=deps.duplicate_reads,
-        machine_learning=deps.machine_learning,
         admin_config=admin_config,
         queue_status=queue_status,
         unconfigured_reason=_unconfigured_reason(deps.env),
@@ -695,6 +699,10 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.exception_handler(psycopg.Error)
     def database_read_failed(_request: Request, error: psycopg.Error) -> JSONResponse:
         return JSONResponse(status_code=502, content={"detail": str(database_failure(error))})
+
+    @app.exception_handler(Exception)
+    def unhandled(_request: Request, _error: Exception) -> PlainTextResponse:
+        return PlainTextResponse("Internal Server Error", status_code=500, headers=APP_HEADER)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:
@@ -1160,18 +1168,21 @@ def create_app(deps: Dependencies) -> FastAPI:
 
     static_dir = deps.env.static_dir
     if static_dir.is_dir():
-        index = static_dir / "index.html"
+        root = static_dir.resolve()
 
-        @app.get("/{path:path}", include_in_schema=False)
-        def spa(path: str) -> Response:
+        @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+        def spa(request: Request, path: str) -> Response:
+            if request.method == "HEAD" and (f"/{path}".startswith(PROTECTED_PREFIXES) or path == "healthz"):
+                raise HTTPException(status_code=405, detail="Method Not Allowed", headers={"Allow": "GET"})
             candidate = (static_dir / path).resolve()
-            if path and candidate.is_file() and candidate.is_relative_to(static_dir.resolve()):
-                return FileResponse(candidate)
-            return FileResponse(index)
-
-        assets = static_dir / "assets"
-        if assets.is_dir():
-            app.mount("/assets", StaticFiles(directory=assets), name="assets")
+            if path and candidate.is_file() and candidate.is_relative_to(root):
+                hashed = candidate.is_relative_to(root / "assets") and HASHED_NAME.search(candidate.name)
+                return FileResponse(
+                    candidate, headers={"Cache-Control": HASHED_CACHE_CONTROL if hashed else "no-cache"}
+                )
+            if path == "assets" or path.startswith("assets/"):
+                raise HTTPException(status_code=404, detail="No such file")
+            return FileResponse(static_dir / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 
@@ -1237,7 +1248,7 @@ def default_app_dependencies(env: Environment, client_factory: ClientFactory = _
         if reads is None
         else Workbench(reads[0]),
         orientation_reads=None if reads is None else reads[1],
-        clip_reads=None if reads is None else reads[2],
+        duplicate_reads=None if reads is None else reads[2],
         key_owner=owner,
     )
 
@@ -1253,8 +1264,8 @@ def _unconfigured_reason(env: Environment) -> str:
     return "The Orientation tab's database reads are not configured"
 
 
-def _database_reads(env: Environment, owner: KeyOwner) -> tuple[PostgresSource, SuspectReads, ClipReads] | None:
-    """The face store's source, the Orientation tab's reads, and the CLIP scan's, sharing one `KeyOwner`.
+def _database_reads(env: Environment, owner: KeyOwner) -> tuple[PostgresSource, SuspectReads, EmbeddingReads] | None:
+    """The face store's source, the Orientation tab's reads, and the embedding reads, sharing one `KeyOwner`.
 
     It answers None while unconfigured.
     """
@@ -1264,5 +1275,5 @@ def _database_reads(env: Environment, owner: KeyOwner) -> tuple[PostgresSource, 
     return (
         source,
         PostgresSuspectReads(env.database_url, owner.resolve),
-        PostgresClipReads(env.database_url, owner.resolve),
+        PostgresEmbeddingReads(env.database_url, owner.resolve),
     )

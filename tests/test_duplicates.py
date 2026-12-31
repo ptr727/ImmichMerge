@@ -3,7 +3,7 @@
 import json
 import sqlite3
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
@@ -17,8 +17,7 @@ from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, make_env, user_state, wait_for
-from test_clip_scan import FakeImages, asset_id, png
+from support import KEY, FakeImages, HandoverGuard, assert_timed, asset_id, make_env, png, user_state, wait_for
 from test_duplicate_engines import graded, textured_scene
 
 from immich_merge import duplicates, state
@@ -30,7 +29,7 @@ from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.immich_schema import SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED, DatabaseStatus
 from immich_merge.orientation import DuplicateImage, SuspectError
 from immich_merge.postgres_source import EmbeddingChunk
-from immich_merge.state import MIGRATIONS, DuplicatePair, open_state
+from immich_merge.state import MIGRATIONS, DuplicateChoice, DuplicatePair, open_state
 from immich_merge.workbench import Workbench
 
 DIMENSION = 64
@@ -48,6 +47,12 @@ def random_vectors(count: int, dimension: int = 256) -> dict[str, NDArray[np.flo
     return {asset_id(n + 1): row for n, row in enumerate(rows)}
 
 
+def test_normalize_gives_unit_rows_and_keeps_a_zero_row() -> None:
+    out = duplicates.normalize_rows(np.array([[3.0, 4.0], [0.0, 0.0]]))
+    assert out[0].tolist() == pytest.approx([0.6, 0.8])
+    assert out[1].tolist() == [0.0, 0.0]
+
+
 class FakeEngine:
     """An engine that answers at once, with `outcome` chosen per call."""
 
@@ -56,6 +61,7 @@ class FakeEngine:
         self.version = version
         self.calls = 0
         self.outcome: Any = "same"
+        self.measures: dict[str, float] = {"inliers": 0.0, "tiles": 0.0}
         self.release = threading.Event()
         self.release.set()
         self.reached = threading.Event()
@@ -65,7 +71,7 @@ class FakeEngine:
         self.calls += 1
         self.reached.set()
         assert self.release.wait(10)
-        return Verdict(self.outcome, 0.5, None, {"inliers": 0.0, "tiles": 0.0})
+        return Verdict(self.outcome, 0.5, None, dict(self.measures))
 
 
 PREVIEW = png(textured_scene(1, 64, 48))
@@ -95,9 +101,11 @@ class Library:
         self.engines = {engine.name: engine for engine in engines or [FakeEngine()]}
         self.search = self.build()
 
-    def build(self) -> Duplicates:
+    def build(self, photos: Callable[[Sequence[str]], Mapping[str, state.Photo]] | None = None) -> Duplicates:
         environment = DuplicateEnvironment(self.reads, self.stub.suspect_reads(), lambda: self.images)
-        return Duplicates(user_state(self.config_dir), environment, "not configured", self.engines, photos=self.photos)
+        return Duplicates(
+            user_state(self.config_dir), environment, "not configured", self.engines, photos=photos or self.photos
+        )
 
     def photos(self, asset_ids: Sequence[str]) -> Mapping[str, state.Photo]:
         with self.stub.suspect_reads().open() as session:
@@ -141,10 +149,10 @@ def test_a_short_band_gives_its_share_to_the_others(available: list[int], total:
     assert duplicates.spread(available, total) == taken
 
 
-def test_each_band_is_filled_evenly_whatever_the_counts_are() -> None:
-    scored = {key(2 * n, 2 * n + 1): score for n, score in enumerate([0.86] * 30 + [0.91, 0.94] + [0.99] * 30)}
-    chosen = duplicates.band_pairs(scored, 12, 0)
-    assert sorted(scored[pair] for pair in chosen) == [0.86] * 5 + [0.91, 0.94] + [0.99] * 5
+def test_each_lower_band_gives_at_most_its_share() -> None:
+    scored = {key(2 * n, 2 * n + 1): score for n, score in enumerate([0.86] * 80 + [0.91, 0.94] + [0.99] * 300)}
+    chosen = duplicates.band_pairs(scored, 200, 0)
+    assert sorted(scored[pair] for pair in chosen) == [0.86] * 50 + [0.91, 0.94] + [0.99] * 148
 
 
 def test_a_group_gives_at_most_its_cap_of_unknown_pairs() -> None:
@@ -183,6 +191,8 @@ def test_a_search_queues_group_pairs_and_clip_neighbors_once(tmp_path: Path) -> 
     library = Library(tmp_path, twins([0.87, 0.91, 0.5]), {asset_id(5): "g", asset_id(6): "g"})
     document = library.run()
     assert (document["state"], document["done"], document["total"], document["error"]) == ("finished", 3, 3, None)
+    assert_timed(document)
+    assert document["limit"] == duplicates.RUN_PAIRS
     found = {(pair.first, pair.second): pair for pair in library.pairs()}
     assert set(found) == {key(1, 2), key(3, 4), key(5, 6)}
     assert found[key(5, 6)].source == "immich"
@@ -210,18 +220,188 @@ def test_the_next_search_takes_the_next_seed_and_proposes_no_pair_twice(tmp_path
     assert library.reads.seeds == [0, 1, 2]
 
 
-def test_a_search_judges_no_more_than_its_cap_and_half_from_groups(tmp_path: Path) -> None:
-    vectors = random_vectors(700)
-    groups = {asset: f"group {n // 2}" for n, asset in enumerate(vectors)}
-    base = random_vectors(800)
-    for n in range(1, 801, 2):
-        vectors[asset_id(1000 + n)] = base[asset_id(n)]
-        vectors[asset_id(1001 + n)] = base[asset_id(n)] + 0.01
+def measured(**changed: float) -> dict[str, float]:
+    """The alignment measures of two copies of one size with nothing changed between them."""
+    return {"inliers": 100.0, "tiles": 10.0, "cover": 1.0, "area": 1.0, "lab": 0.0, "turn": 0.0} | changed
+
+
+UNALIGNED = {"inliers": 0.0, "tiles": 0.0}
+EDITED = [measured(lab=1.0), measured(lab=9.0), measured(cover=0.5), measured(turn=90.0)]
+"""The measures of a resized, a graded, a cropped, and a rotated copy."""
+
+
+def verdicts(outcomes: Sequence[str], measures: Mapping[str, float]) -> dict[str, Any]:
+    return {
+        name: {"outcome": outcome, "measures": dict(measures)}
+        for name, outcome in zip(("alignment", "signature"), outcomes, strict=True)
+    }
+
+
+def shrink_budgets(monkeypatch: pytest.MonkeyPatch, compare: int, queue: int) -> None:
+    monkeypatch.setattr(duplicates, "COMPARE_PAIRS", compare)
+    monkeypatch.setattr(duplicates, "GROUP_PAIRS", compare // 2)
+    monkeypatch.setattr(duplicates, "RUN_PAIRS", queue)
+
+
+def grouped_and_neighbors(grouped: int, neighbors: int) -> tuple[dict[str, NDArray[np.float32]], dict[str, str]]:
+    """Pairs in duplicate groups that are no CLIP neighbors, then pairs of CLIP neighbors that are in no group."""
+    vectors = twins([0.5] * grouped + [0.97] * neighbors)
+    groups = {asset_id(n): f"group {(n - 1) // 2}" for n in range(1, 2 * grouped + 1)}
+    return vectors, groups
+
+
+def test_a_search_compares_no_more_than_its_cap_and_half_from_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shrink_budgets(monkeypatch, compare=12, queue=100)
+    vectors, groups = grouped_and_neighbors(10, 10)
     library = Library(tmp_path, vectors, groups)
-    assert library.run()["total"] == duplicates.RUN_PAIRS
+    document = library.run()
+    assert (document["done"], document["total"], document["queued"]) == (12, 12, 12)
     sources = [pair.source for pair in library.pairs()]
-    assert sources.count("immich") == duplicates.GROUP_PAIRS
-    assert sources.count("clip") == duplicates.RUN_PAIRS - duplicates.GROUP_PAIRS
+    assert (sources.count("immich"), sources.count("clip")) == (6, 6)
+
+
+def test_a_search_ends_once_it_has_queued_its_cap_with_both_sources_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shrink_budgets(monkeypatch, compare=100, queue=4)
+    vectors, groups = grouped_and_neighbors(8, 8)
+    engine = FakeEngine()
+    library = Library(tmp_path, vectors, groups, engines=[engine])
+    document = library.run()
+    assert [document[name] for name in ("state", "done", "total", "queued")] == ["finished", 4, 16, 4]
+    assert engine.calls == 4
+    sources = [pair.source for pair in library.pairs()]
+    assert (sources.count("immich"), sources.count("clip")) == (2, 2)
+
+
+def test_the_sources_are_compared_in_turn_and_the_longer_ends_the_list() -> None:
+    def candidates(*numbers: int) -> list[duplicates.Candidate]:
+        return [duplicates.Candidate(key(n, n + 1), "clip", 0.9, (1, 1), (1, 1)) for n in numbers]
+
+    mixed = duplicates.alternated(candidates(1, 3, 5), candidates(11))
+    assert mixed == candidates(1, 11, 3, 5)
+    assert duplicates.alternated([], candidates(11, 13)) == candidates(11, 13)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "measures", "kind"),
+    [
+        ("same", measured(), duplicates.CAPPED_IDENTICAL),
+        ("different", measured(), duplicates.CAPPED_DIFFERENT),
+        ("different", measured(cover=0.5), duplicates.CAPPED_DIFFERENT),
+        ("different", UNALIGNED, duplicates.CAPPED_UNALIGNED),
+    ],
+)
+def test_each_cap_holds_back_its_kind_past_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str, measures: dict[str, float], kind: str
+) -> None:
+    monkeypatch.setattr(duplicates, "QUEUE_CAPS", {**duplicates.QUEUE_CAPS, kind: 2})
+    engine = FakeEngine()
+    engine.outcome, engine.measures = outcome, measures
+    library = Library(tmp_path, twins([0.97] * 5), engines=[engine])
+    document = library.run()
+    assert [document[name] for name in ("state", "done", "total", "queued", "waiting")] == ["finished", 5, 5, 2, 2]
+    again = library.run()
+    assert (again["total"], again["queued"]) == (3, 2)
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "measures"),
+    [
+        (("unsure", "unsure"), measured()),
+        (("same", "unsure"), measured()),
+        (("different", "unsure"), UNALIGNED),
+        (("same", "different"), measured()),
+        (("different", "same"), UNALIGNED),
+        (("same", "same"), UNALIGNED),
+        *[(("same", "same"), edited) for edited in EDITED],
+    ],
+)
+def test_no_cap_holds_a_pair_that_may_be_an_edited_copy(outcomes: tuple[str, str], measures: dict[str, float]) -> None:
+    assert duplicates.capped_kind(verdicts(outcomes, measures), (64, 48), (64, 48)) is None
+
+
+def test_two_copies_of_different_recorded_sizes_are_not_capped_as_identical() -> None:
+    assert duplicates.capped_kind(verdicts(("same", "same"), measured()), (64, 48), (32, 24)) is None
+
+
+def test_the_capped_kinds_cannot_fill_the_queue_alone() -> None:
+    assert sum(duplicates.QUEUE_CAPS.values()) < duplicates.RUN_PAIRS
+
+
+def test_a_search_takes_few_likely_identical_group_pairs_and_leaves_the_rest_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 2)
+    vectors = twins([1.0] * 5 + [0.998, 1.0])
+    groups = {asset_id(n): f"group {(n - 1) // 2}" for n in range(1, 15)}
+    library = Library(tmp_path, vectors, groups)
+    library.stub.assets[asset_id(14)].size = (32, 24)
+    assert library.run()["total"] == 4
+    found = {(pair.first, pair.second): pair.source for pair in library.pairs()}
+    assert set(found.values()) == {"immich"}
+    assert {key(11, 12), key(13, 14)} <= set(found)
+
+
+def test_likely_identical_neighbors_are_limited_with_no_duplicate_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 2)
+    library = Library(tmp_path, twins([1.0] * 6 + [1.0, 0.998]))
+    library.stub.assets[asset_id(14)].size = (32, 24)
+    assert library.run()["total"] == 4
+    found = {(pair.first, pair.second) for pair in library.pairs()}
+    assert {key(13, 14), key(15, 16)} <= found
+
+
+@pytest.mark.parametrize("identical_groups", [1, 2])
+def test_the_likely_identical_limit_holds_across_both_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identical_groups: int
+) -> None:
+    """A group of three copies has a third pair that only the neighbors give."""
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 2 * identical_groups)
+    vectors = {asset_id(3 * group + n + 1): unit((group, 1.0)) for group in range(3) for n in range(3)}
+    groups = {asset_id(n): f"group {(n - 1) // 3}" for n in range(1, 10)}
+    library = Library(tmp_path, vectors, groups)
+    assert library.run()["total"] == 2 * identical_groups
+
+
+def test_group_pairs_left_unread_stay_within_the_likely_identical_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 3)
+    shrink_budgets(monkeypatch, compare=8, queue=100)
+    monkeypatch.setattr(duplicates, "GROUP_PAIRS", 2)
+    groups = {asset_id(n): f"group {(n - 1) // 2}" for n in range(1, 13)}
+    library = Library(tmp_path, twins([1.0] * 6), groups)
+    assert library.run()["total"] == 3
+    sources = [pair.source for pair in library.pairs()]
+    assert (sources.count("immich"), sources.count("clip")) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    ("available", "total", "taken"),
+    [
+        ([500, 500, 500, 5000], 1000, [50, 50, 50, 850]),
+        ([10, 500, 500, 5000], 1000, [10, 50, 50, 890]),
+        ([500, 500, 500, 100], 1000, [300, 300, 300, 100]),
+        ([20, 500, 500, 100], 1000, [20, 440, 440, 100]),
+        ([10, 10, 10, 10], 1000, [10, 10, 10, 10]),
+        ([500, 500, 500, 500], 90, [30, 30, 30, 0]),
+    ],
+)
+def test_the_top_band_takes_what_the_lower_ones_leave(available: list[int], total: int, taken: list[int]) -> None:
+    assert duplicates.band_counts(available, total) == taken
+
+
+def test_the_chosen_neighbors_are_mixed_across_the_bands() -> None:
+    low = {key(2 * n, 2 * n + 1): 0.86 for n in range(1, 2001)}
+    high = {key(2 * n, 2 * n + 1): 0.99 for n in range(2001, 2051)}
+    chosen = duplicates.band_pairs(low | high, 100, 0)
+    assert chosen == duplicates.band_pairs(low | high, 100, 0)
+    assert 10 < sum(pair in high for pair in chosen[:50]) < 40
 
 
 def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
@@ -233,13 +413,44 @@ def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
     with pytest.raises(SuspectError) as refused:
         library.search.find()
     assert refused.value.status == 409
-    library.search.stop()
+    with pytest.raises(SuspectError, match="Another duplicate search is running"):
+        library.search.stop("0" * 32)
+    library.search.stop(library.search.document()["run"])
     engine.release.set()
     library.search.join(10)
     document = library.search.document()
-    assert (document["state"], document["done"], document["waiting"]) == ("stopped", 1, 1)
+    assert (document["state"], document["done"], document["total"]) == ("stopped", 1, 3)
+    assert_timed(document)
+    assert (document["queued"], document["waiting"]) == (1, 1)
     with pytest.raises(SuspectError):
         library.search.stop()
+
+
+@pytest.mark.parametrize("request_name", ["find", "stop"])
+def test_a_request_answers_for_its_own_search_where_another_starts_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request_name: Literal["find", "stop"]
+) -> None:
+    engine = FakeEngine()
+    engine.release.clear()
+    library = Library(tmp_path, twins([0.9, 0.95]), engines=[engine])
+    run = None
+    if request_name == "stop":
+        run = library.search.find()["run"]
+        assert engine.reached.wait(10)
+    later: list[str] = []
+
+    def hand_over() -> None:
+        engine.release.set()
+        library.search.join(10)
+        later.append(library.search.find()["run"])
+
+    monkeypatch.setattr(library.search, "_guard", HandoverGuard(hand_over))
+    document = library.search.find() if run is None else library.search.stop(run)
+    library.search.join(10)
+    assert document["state"] == "running"
+    assert run in (None, document["run"])
+    assert later == [library.search.document()["run"]]
+    assert document["run"] not in later
 
 
 def test_a_shutdown_stops_a_search_and_refuses_the_next(tmp_path: Path) -> None:
@@ -263,15 +474,53 @@ def test_ten_failed_pairs_in_a_row_end_the_search(tmp_path: Path) -> None:
     document = library.run()
     assert document["state"] == "failed"
     assert "in a row" in document["error"]
+    assert_timed(document)
     assert document["skipped"] == {"immich refused the preview": 10}
+    assert document["done"] == 10
 
 
 def test_a_failed_pair_is_counted_and_the_search_goes_on(tmp_path: Path) -> None:
     library = Library(tmp_path, twins([0.9, 0.95]))
     library.images.previews[asset_id(1)] = b"not a picture"
     document = library.run()
-    assert (document["state"], document["done"], document["waiting"]) == ("finished", 2, 1)
+    assert (document["state"], document["done"], document["queued"]) == ("finished", 2, 1)
+    assert document["waiting"] == 1
     assert document["skipped"] == {"undecodable preview": 1}
+
+
+class ReadingGuard:
+    """A guard that reads the document after each release, so no state between two updates goes unread."""
+
+    def __init__(self, search: Duplicates) -> None:
+        self.search = search
+        self.lock = threading.Lock()
+        self.reading = False
+        self.counts: list[tuple[int, int]] = []
+
+    def __enter__(self) -> None:
+        self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+        if not self.reading:
+            self.reading = True
+            document = self.search.document()
+            self.counts.append((document["done"], sum(document["skipped"].values())))
+            self.reading = False
+
+
+@pytest.mark.parametrize("failing", [(1, 5), tuple(range(1, 24, 2))])
+def test_no_document_counts_more_failed_pairs_than_done_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: tuple[int, ...]
+) -> None:
+    library = Library(tmp_path, twins([0.9] * 12))
+    library.images.failures = {asset_id(n): ImmichError("gone", 404) for n in failing}
+    guard = ReadingGuard(library.search)
+    monkeypatch.setattr(library.search, "_guard", guard)
+    document = library.run()
+    assert any(failed for _, failed in guard.counts)
+    assert all(done >= failed for done, failed in guard.counts)
+    assert document["done"] == (10 if len(failing) > 10 else 12)
 
 
 def test_immich_that_cannot_be_reached_ends_the_search(tmp_path: Path) -> None:
@@ -298,6 +547,7 @@ def test_a_search_with_no_database_says_what_is_missing(tmp_path: Path) -> None:
     search = Duplicates(user_state(tmp_path), None, NO_DATABASE_URL, photos=lambda _ids: {})
     document = search.find()
     assert (document["state"], document["error"]) == ("failed", NO_DATABASE_URL)
+    assert_timed(document)
     assert search.find()["state"] == "failed"
     assert search.queue(5) == []
 
@@ -345,7 +595,7 @@ def test_a_pairs_place_in_its_round_does_not_tell_its_stratum() -> None:
 
 @pytest.mark.parametrize("seed", range(4))
 def test_the_search_that_chose_the_pairs_leaves_no_pattern_in_the_queue(seed: int) -> None:
-    low = {key(n, n + 50_000): 0.86 for n in range(8000)}
+    low = {key(n, n + 50_000): (0.86, 0.91, 0.94)[n % 3] for n in range(8000)}
     high = {key(n, n + 50_000): 0.97 for n in range(10_000, 10_150)}
     chosen = duplicates.band_pairs(low | high, 300, seed)
 
@@ -476,6 +726,113 @@ def test_an_answer_that_cannot_be_recorded_is_not_stored(tmp_path: Path, monkeyp
     assert state.duplicate_answers(user_state(tmp_path)) == []
 
 
+class StalledReads:
+    """Photo reads of a library, the first of which stalls until released."""
+
+    def __init__(self, library: Library) -> None:
+        self._photos = library.photos
+        self.stalled = threading.Event()
+        self.release = threading.Event()
+
+    def __call__(self, asset_ids: Sequence[str]) -> Mapping[str, state.Photo]:
+        if not self.stalled.is_set():
+            self.stalled.set()
+            assert self.release.wait(10)
+        return self._photos(asset_ids)
+
+
+class LateAnswer(threading.Thread):
+    """An answer given on a thread of its own."""
+
+    def __init__(self, search: Duplicates, answer: DuplicateChoice, press: tuple[str, int] | None) -> None:
+        super().__init__(daemon=True)
+        self._search = search
+        self._given = (answer, press)
+        self.reply: dict[str, Any] = {}
+        self.start()
+
+    def run(self) -> None:
+        answer, press = self._given
+        self.reply = self._search.answer(*key(1, 2), answer, "page", press)
+
+
+def stored_answer(config_dir: Path) -> tuple[str, bool]:
+    (held,) = state.duplicate_answers(user_state(config_dir))
+    return held.answer, held.revised
+
+
+@pytest.mark.parametrize("newer", ["skip", "different", "same"])
+def test_an_answer_that_a_newer_press_of_its_page_overtook_is_not_stored(
+    tmp_path: Path, newer: DuplicateChoice
+) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    reads = StalledReads(library)
+    search = library.build(reads)
+    late = LateAnswer(search, "same", ("a", 1))
+    assert reads.stalled.wait(10)
+    held = search.answer(*key(1, 2), newer, "page", ("a", 2))
+    assert held["superseded_by"] is None
+    reads.release.set()
+    late.join(10)
+    assert late.reply == {**held, "superseded_by": 2}
+    assert stored_answer(tmp_path) == (newer, False)
+    assert answered_blind(tmp_path) == [(newer, True)]
+
+
+@pytest.mark.parametrize("press", [None, ("b", 1)])
+def test_an_answer_of_another_page_or_a_script_has_no_order(tmp_path: Path, press: tuple[str, int] | None) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    reads = StalledReads(library)
+    search = library.build(reads)
+    late = LateAnswer(search, "same", press)
+    assert reads.stalled.wait(10)
+    search.answer(*key(1, 2), "skip", "page", ("a", 2))
+    reads.release.set()
+    late.join(10)
+    assert late.reply["superseded_by"] is None
+    assert stored_answer(tmp_path) == ("same", False)
+    overtaken = search.answer(*key(1, 2), "different", "page", ("a", 1))
+    assert (overtaken["answer"], overtaken["superseded_by"]) == ("same", 2)
+    assert stored_answer(tmp_path) == ("same", False)
+
+
+def test_an_equal_or_a_newer_press_is_stored_and_each_pair_has_its_own_order(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9, 0.95]))
+    library.run()
+    given: list[tuple[DuplicateChoice, int]] = [("skip", 3), ("skip", 3), ("same", 4)]
+    for answer, number in given:
+        assert library.search.answer(*key(1, 2), answer, "page", ("a", number))["superseded_by"] is None
+    library.search.answer(*key(3, 4), "different", "page", ("a", 1))
+    assert [held.answer for held in state.duplicate_answers(user_state(tmp_path))] == ["same", "different"]
+
+
+def test_two_answers_past_their_reads_are_compared_and_stored_one_after_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    store = state.answer_duplicate_pair
+    storing, release = threading.Event(), threading.Event()
+
+    def held_store(user: state.UserState, first: str, second: str, answer: DuplicateChoice, *rest: Any) -> Any:
+        if answer == "same":
+            storing.set()
+            assert release.wait(10)
+        return store(user, first, second, answer, *rest)
+
+    monkeypatch.setattr(state, "answer_duplicate_pair", held_store)
+    older = LateAnswer(library.search, "same", ("a", 1))
+    assert storing.wait(10)
+    newer = LateAnswer(library.search, "skip", ("a", 2))
+    newer.join(0.3)
+    release.set()
+    older.join(10)
+    newer.join(10)
+    assert stored_answer(tmp_path)[0] == "skip"
+
+
 def test_an_unknown_pair_is_not_answered(tmp_path: Path) -> None:
     library = Library(tmp_path, twins([0.9]))
     with pytest.raises(SuspectError) as refused:
@@ -502,8 +859,10 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
     assert [state.take_duplicate_seed(user_state(tmp_path)) for _ in range(3)] == [0, 1, 2]
 
 
-def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_reads: bool = True) -> TestClient:
-    environment = make_env(tmp_path)
+def make_client(
+    tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_reads: bool = True, sign_in: bool = False
+) -> TestClient:
+    environment = make_env(tmp_path, sign_in=sign_in)
     open_state(environment.config_dir).close()
     transport = stub.transport()
     return TestClient(
@@ -515,7 +874,7 @@ def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_rea
                 database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True),
                 workbench=Workbench(None, unconfigured_reason=NO_DATABASE_URL),
                 orientation_reads=stub.suspect_reads() if photo_reads else None,
-                clip_reads=reads,
+                duplicate_reads=reads,
             )
         )
     )
@@ -601,6 +960,59 @@ def test_an_answer_whose_photos_cannot_be_read_is_refused_and_not_stored(tmp_pat
         assert client.post("/api/duplicates/answers", json=body).status_code == 200
         (record,) = client.get("/api/decisions").json()["decisions"]
         assert (record["client"], record["detail"]["blind"]) == ("script", True)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [{"page": "a"}, {"press": 1}, {"page": "", "press": 1}, {"page": "a", "press": 0}, {"page": "a" * 65, "press": 1}],
+)
+def test_an_answer_takes_its_page_and_press_together_or_neither(tmp_path: Path, order: dict[str, Any]) -> None:
+    stub, reads = stub_with_a_copy()
+    body = {"first": asset_id(1), "second": asset_id(2), "answer": "same"}
+    with make_client(tmp_path, stub, reads) as client:
+        find_and_wait(client)
+        assert client.post("/api/duplicates/answers", json={**body, **order}).status_code == 422
+        assert client.get("/api/duplicates").json()["same"] == 0
+        newest = {**body, "answer": "skip", "page": "a", "press": 2}
+        assert client.post("/api/duplicates/answers", json=newest).json()["superseded_by"] is None
+        overtaken = client.post("/api/duplicates/answers", json={**body, "page": "a", "press": 1}).json()
+        assert (overtaken["answer"], overtaken["verdicts"], overtaken["superseded_by"]) == ("skip", None, 2)
+        assert client.post("/api/duplicates/answers", json=body).json()["superseded_by"] is None
+
+
+def test_every_response_carries_the_apps_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub, reads = stub_with_a_copy()
+    body = {"first": asset_id(1), "second": asset_id(2), "answer": "same"}
+    name, value = "ImmichMerge-Answer", "app"
+    with make_client(tmp_path, stub, reads) as client:
+        find_and_wait(client)
+        served = TestClient(client.app, raise_server_exceptions=False)
+
+        def answered(sent: Any = body) -> tuple[int, str | None]:
+            response = served.post("/api/duplicates/answers", json=sent)
+            return response.status_code, response.headers.get(name)
+
+        assert answered({**body, "first": asset_id(9)}) == (404, value)
+        assert answered({}) == (422, value)
+        stub.reads_fail = "Reading Immich's database failed: OperationalError"
+        assert answered() == (502, value)
+        stub.reads_fail = None
+        assert answered() == (200, value)
+        for path, status in (("/healthz", 200), ("/no-such-file", 404), ("/img/face/x", 503)):
+            response = served.get(path)
+            assert (response.status_code, response.headers.get(name)) == (status, value), path
+
+        def crash(*_args: object) -> None:
+            raise sqlite3.OperationalError("disk is full")
+
+        monkeypatch.setattr(state, "answer_duplicate_pair", crash)
+        assert answered() == (500, value)
+
+
+def test_a_sign_in_refusal_carries_the_apps_header(tmp_path: Path) -> None:
+    stub, reads = stub_with_a_copy()
+    refused = make_client(tmp_path, stub, reads, sign_in=True).post("/api/duplicates/answers", json={})
+    assert (refused.status_code, refused.headers.get("ImmichMerge-Answer")) == (401, "app")
 
 
 def test_an_answer_names_its_sender_and_no_other_value_is_taken(tmp_path: Path) -> None:

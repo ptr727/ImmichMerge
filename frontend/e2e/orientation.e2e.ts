@@ -3,6 +3,7 @@ import { MERGE, SMALL } from "./env";
 import {
   acceptTurn,
   cards,
+  chooseLayout,
   firstPersonId,
   fixedCard,
   heldDetection,
@@ -16,6 +17,7 @@ import {
   orientationRun,
   runItem,
   showFixed,
+  singlePhoto,
   suspectCard,
   suspectCards,
   suspectsOf,
@@ -47,6 +49,11 @@ const storedTurns = async (page: Page, base: string): Promise<string[]> => {
   const { turns } = (await response.json()) as { turns: { suspect: { asset_id: string } }[] };
   return turns.map((turn) => turn.suspect.asset_id);
 };
+
+async function openFindPhotos(page: Page): Promise<void> {
+  const button = page.getByRole("button", { name: "Find photos" });
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+}
 
 test.describe("Orientation tab", () => {
   // The server keeps an accepted turn, so each spec takes back what it left.
@@ -115,9 +122,11 @@ test.describe("Orientation tab", () => {
     await expect(page.getByTestId("suspect-count")).toHaveText(`${expected.total} suspects`);
     expect(await shownIds(page)).toEqual(expected.suspects.map((suspect) => suspect.asset_id));
     const all = await suspectsOf(SMALL);
-    await expect(page.getByRole("radiogroup", { name: "Source" }).getByRole("radio", { name: /^All/ })).toHaveText(`All ${all.total}`);
+    await page.getByRole("button", { name: /^Filters/ }).click();
+    await expect(page.getByRole("radiogroup", { name: "Source" }).getByRole("radio", { name: `All ${all.total}` })).toBeChecked();
+    await page.keyboard.press("Escape");
 
-    // The CLIP scan proposed a quarter turn for photo 1, and photo 4, found by the smart search, has none.
+    // The rotation model proposed a quarter turn for photo 1, and photo 4, found by the smart search, has none.
     await expect(suspectCard(page, 1).getByTestId("proposed-mark")).toHaveCount(1);
     await expect(suspectCard(page, 1).getByRole("button", { name: "Turn 90° clockwise (key 2)" }).getByTestId("proposed-mark")).toBeVisible();
     await expect(suspectCard(page, 4).getByTestId("proposed-mark")).toHaveCount(0);
@@ -190,7 +199,7 @@ test.describe("Orientation tab", () => {
     await expect(card.getByRole("button", { name: "Accept", exact: true })).toBeDisabled();
     await expect(card.getByTestId("accept-status")).toHaveText("Pick the upright option");
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Pick the upright option first, with 1, 2, 3, or 4.");
+    await expect(page.getByTestId("orientation-note")).toHaveText("Photo 000002: Pick the upright option first, with 1, 2, 3, or 4.");
     await expect(card).toHaveAttribute("data-accepted", "false");
 
     await page.keyboard.press("3");
@@ -206,7 +215,9 @@ test.describe("Orientation tab", () => {
     await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
 
     // A new pick drops the acceptance, so an accepted turn is always the one the card shows.
+    await page.keyboard.press("3");
     await page.keyboard.press("Enter");
+    await expect(card).toHaveAttribute("data-accepted", "true");
     await page.keyboard.press("4");
     await expect(card).toHaveAttribute("data-shown-turn", "270");
     await expect(card).toHaveAttribute("data-accepted", "false");
@@ -251,7 +262,10 @@ test.describe("Orientation tab", () => {
       await page.keyboard.press("3");
       await page.keyboard.press("Enter");
       await page.keyboard.press("d");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Turn 180° is accepted.");
+      await page.keyboard.press("1");
+      await page.keyboard.press("d");
+      await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
       await expect(card).toHaveCount(0);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
       await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
@@ -259,7 +273,7 @@ test.describe("Orientation tab", () => {
       await orientationFilter(page, "Status", /^Dismissed/);
       await suspectCard(page, 5).focus();
       await page.keyboard.press("D");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await orientationFilter(page, "Status", /^Pending/);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
@@ -276,14 +290,14 @@ test.describe("Orientation tab", () => {
       for (const press of [() => page.keyboard.press("x"), () => suspectCard(page, 5).getByRole("button", { name: "Can't tell" }).click()]) {
         await suspectCard(page, 5).focus();
         await press();
-        await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+        await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
         await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
 
         await orientationFilter(page, "Status", /^Dismissed/);
         const dismissed = suspectCard(page, 5);
         await expect(dismissed.getByTestId("accept-status")).toHaveText("Can't tell");
         await dismissed.getByRole("button", { name: "Restore" }).click();
-        await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+        await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
         await orientationFilter(page, "Status", /^Pending/);
         await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
       }
@@ -300,7 +314,7 @@ test.describe("Orientation tab", () => {
       await page.keyboard.press("1");
       await expect(suspectCard(page, 5)).toHaveAttribute("data-status", "pending");
       await page.keyboard.press("Enter");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
 
@@ -309,7 +323,7 @@ test.describe("Orientation tab", () => {
       await expect(dismissed.getByTestId("accept-status")).toHaveText("Kept as is");
       await expect(dismissed.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
       await dismissed.getByRole("button", { name: "Restore" }).click();
-      await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await orientationFilter(page, "Status", /^Pending/);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
@@ -361,40 +375,6 @@ test.describe("Orientation tab", () => {
     await expect(suspectCard(page, 1)).toHaveAttribute("data-status", "pending");
     await run.getByRole("button", { name: "Close" }).click();
     await expect(run).toHaveCount(0);
-  });
-
-  test("accepts CLIP proposals in bulk down to a threshold without opening the confirmation, and narrows with a higher one", async ({ page }) => {
-    await openOrientation(page, SMALL);
-    await orientationFilter(page, "Source", /^CLIP/);
-    await page.getByRole("button", { name: /^Accept all proposed turns at or above/ }).click();
-    const bulk = page.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
-    const accept = bulk.getByRole("button", { name: /^Accept all proposed turns at or above/ });
-    await expect(accept).toBeDisabled();
-    await bulk.getByRole("spinbutton", { name: /Lowest confidence/ }).fill("0.7");
-    await expect(accept).toHaveText("Accept all proposed turns at or above 70%");
-    await accept.click();
-
-    await expect(bulk).toHaveCount(0);
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Accepted 2 turns in bulk.");
-    const confirm = page.getByRole("dialog", { name: "Confirm turns" });
-    await page.getByRole("button", { name: "Apply 2 accepted" }).click();
-    await expect(confirm.getByTestId("edit-summary")).toHaveText("2 photos will be simulated as turned by the turn each card shows.");
-    await expect(confirm.getByTestId("contact-sheet")).toHaveAttribute("data-count", "2");
-    await expect(confirm.getByRole("img", { name: /turned 90° clockwise$/ })).toBeVisible();
-    await expect(confirm.getByRole("img", { name: /turned 180° clockwise$/ })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(confirm).toHaveCount(0);
-    await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
-
-    await page.getByRole("button", { name: /^Accept all proposed turns at or above/ }).click();
-    await bulk.getByRole("spinbutton", { name: /Lowest confidence/ }).fill("0.9");
-    await accept.click();
-    await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
-    await page.getByRole("button", { name: "Apply 1 accepted" }).click();
-    await expect(confirm.getByTestId("contact-sheet")).toHaveAttribute("data-count", "1");
-    await expect(confirm.getByRole("img", { name: /turned 90° clockwise$/ })).toBeVisible();
   });
 
   test("applies one card's turn from its own button, and selects cards to apply only the accepted turns on them", async ({ page }) => {
@@ -451,7 +431,7 @@ test.describe("Orientation tab", () => {
     await run.getByRole("button", { name: "Close" }).click();
   });
 
-  test("turns photos live, holds the workbench's merges while the run is active, then undoes a fix", async ({ page }) => {
+  test("turns photos live, holds the workbench's merges while the run is active, tells a second browser, then undoes a fix", async ({ page, browser }) => {
     test.skip(MERGE === "", "the live runs need the merge stub");
     const anchor = await firstPersonId(MERGE);
     await openOrientation(page, MERGE);
@@ -461,6 +441,11 @@ test.describe("Orientation tab", () => {
     await acceptTurn(page, 3, "4");
     await acceptTurn(page, 4, "2");
     await acceptTurn(page, 5, "3");
+    const other = await browser.newPage();
+    await openOrientation(other, MERGE);
+    await suspectCard(other, 1).focus();
+    await chooseLayout(other, "One at a time");
+    await expect(singlePhoto(other)).toHaveAttribute("data-asset-id", orientationAsset(1));
     await page.getByRole("button", { name: "Apply 5 accepted" }).click();
     const dialog = page.getByRole("dialog", { name: "Confirm turns" });
     await expect(dialog.getByTestId("edit-mode")).toHaveAttribute("data-mode", "live");
@@ -472,6 +457,7 @@ test.describe("Orientation tab", () => {
     await expect(run.getByRole("progressbar", { name: "Run progress" })).toBeVisible();
     // The run disables the button that opened the confirmation, so the grid's card takes the focus back.
     await expect(page.locator('[role="gridcell"][data-index]:focus')).toHaveCount(1);
+    await expect(other.getByTestId("other-run-note")).toContainText("An Orientation tab apply run is active");
 
     // The workbench names the run and offers no merge until it ends.
     await page.getByRole("link", { name: "Workbench" }).click();
@@ -487,6 +473,10 @@ test.describe("Orientation tab", () => {
     await expect(run.getByTestId("run-headline")).toHaveText("Turned all 5 photos");
     await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
     for (const n of [1, 2, 3, 4, 5]) await expect(runItem(page, n)).toHaveAttribute("data-outcome", "verified");
+    await expect(other.getByTestId("ran-status")).toHaveText("The run that just ended fixed this photo");
+    await expect(singlePhoto(other)).toHaveAttribute("data-asset-id", orientationAsset(1));
+    await expect(other.getByTestId("other-run-note")).toHaveCount(0);
+    await other.close();
     await run.getByRole("button", { name: "Close" }).click();
     // Closing the panel removes the focused button, so the grid's card takes the focus back.
     await expect(page.locator('[role="gridcell"][data-index]:focus')).toHaveCount(1);
@@ -535,6 +525,7 @@ test.describe("Orientation tab", () => {
   test("turns only the first copy of a pair, names the refusal of the second, and unpairs it", async ({ page }) => {
     test.skip(MERGE === "", "the live runs need the merge stub");
     await openOrientation(page, MERGE);
+    await openFindPhotos(page);
     await page.getByRole("button", { name: "Scan duplicates" }).click();
     await expect(page.getByTestId("source-note")).toHaveText(/^Duplicate scan: 1 pair, /);
     await orientationFilter(page, "Source", /^Duplicates/);
@@ -561,7 +552,7 @@ test.describe("Orientation tab", () => {
 
     await orientationFilter(page, "Status", /^Partner fixed/);
     await suspectCard(page, 10).getByRole("button", { name: "Unpair" }).click();
-    await expect(page.getByTestId("orientation-note")).toHaveText("Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+    await expect(page.getByTestId("orientation-note")).toContainText("Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
     await expect(suspectCard(page, 10)).toHaveCount(0);
     await orientationFilter(page, "Status", /^Pending/);
     await expect(suspectCard(page, 10)).toHaveAttribute("data-status", "pending");
@@ -721,9 +712,341 @@ test.describe("Orientation tab", () => {
     await page.unroute("**/api/merge/current");
   });
 
+  test("shows a wide and a tall photo whole in all four turns, one at a time, with no page scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shapes = new Set<string>();
+    for (const n of [1, 2]) {
+      await expect(singlePhoto(page)).toHaveAttribute("data-asset-id", orientationAsset(n));
+      const tiles = page.getByTestId("turn-tile");
+      await expect(tiles).toHaveCount(4);
+      await expect.poll(() => tiles.locator("img:not([data-testid])").evaluateAll((images) => images.every((image) => (image as HTMLImageElement).complete))).toBe(true);
+      const boxes = await tiles.evaluateAll((frames) =>
+        frames.map((frame) => {
+          const image = frame.querySelector("img")!;
+          const [outer, inner] = [frame.getBoundingClientRect(), image.getBoundingClientRect()];
+          return {
+            natural: image.naturalWidth / image.naturalHeight,
+            angle: Number((frame as HTMLElement).dataset.angle),
+            drawn: inner.width / inner.height,
+            inside: inner.left >= outer.left - 0.5 && inner.top >= outer.top - 0.5 && inner.right <= outer.right + 0.5 && inner.bottom <= outer.bottom + 0.5,
+            fills: Math.abs(inner.width - outer.width) < 1 || Math.abs(inner.height - outer.height) < 1,
+          };
+        }),
+      );
+      for (const box of boxes) {
+        expect(box.inside && box.fills, JSON.stringify(box)).toBe(true);
+        expect(box.drawn).toBeCloseTo(box.angle % 180 === 0 ? box.natural : 1 / box.natural, 1);
+      }
+      shapes.add(boxes[0].natural > 1 ? "wide" : "tall");
+      await page.keyboard.press("ArrowRight");
+    }
+    expect([...shapes].sort()).toEqual(["tall", "wide"]);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(720);
+  });
+
+  test("answers one at a time, reaches the dismissed photo with Previous, removes its answer, and keeps the photo in the grid", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    // The answers wait for the picture, also for one preloaded and so taken from the browser's cache.
+    const answerable = page.getByTestId("answer-bar").getByRole("button", { name: /^1 is already upright/ });
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await expect.poll(() => page.getByTestId("preload").evaluate((image) => (image as HTMLImageElement).complete)).toBe(true);
+    await page.keyboard.press("ArrowRight");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("ArrowLeft");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("d");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    const zoom = page.getByTestId("answer-bar").getByRole("button", { name: /^Zoom/ });
+    const picture = page.getByTestId("turn-tile").first();
+    const unanswered = { zoom: await zoom.boundingBox(), picture: (await picture.boundingBox())?.height };
+    await page.getByRole("button", { name: "Previous photo" }).click();
+    await expect(shown).toHaveAttribute("data-status", "dismissed");
+    const remove = page.getByTestId("answer-bar").getByRole("button", { name: "Remove answer" });
+    await expect(remove).toBeVisible();
+    expect({ zoom: await zoom.boundingBox(), picture: (await picture.boundingBox())?.height }).toEqual(unanswered);
+    await remove.click();
+    await expect(shown).toHaveAttribute("data-status", "pending");
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("3");
+    await page.keyboard.press("Enter");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
+    await page.keyboard.press("ArrowLeft");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    await expect(remove).toBeVisible();
+    expect((await picture.boundingBox())?.height).toBe(unanswered.picture);
+    await page.keyboard.press("ArrowRight");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await page.keyboard.press("z");
+    await expect(page.getByTestId("turn-tile").first()).toHaveAttribute("data-scale", "3.00");
+    await chooseLayout(page, "Grid");
+    await expect(suspectCard(page, 2)).toBeFocused();
+    await expect(suspectCard(page, 1)).toHaveAttribute("data-accepted", "true");
+    await restoreSuspect(page, 1);
+  });
+
+  test("records the picture picked on going on, by a press or the Right key, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const upright = page.getByTestId("answer-bar").getByRole("button", { name: /^1 is already upright/ });
+    const next = page.getByRole("button", { name: "Next photo" });
+    const half = page.getByRole("button", { name: "Turn 180° clockwise (key 3)" });
+    try {
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(upright).toHaveAttribute("aria-disabled", "false");
+      await expect(page.getByTestId("current-mark")).toHaveCount(1);
+      await upright.hover();
+      await expect(page.getByTestId("named-outline")).toHaveCount(1);
+      await half.click();
+      await expect(upright).toHaveAttribute("aria-disabled", "true");
+      await next.click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await expect(page.getByTestId("orientation-note")).toContainText("Turn 180° accepted.");
+      await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
+      await expect(upright).toHaveAttribute("aria-disabled", "false");
+      await page.keyboard.press("2");
+      await page.keyboard.press("ArrowRight");
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1), orientationAsset(2)]);
+    } finally {
+      const left = await storedTurns(page, SMALL);
+      if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+    }
+  });
+
+  test("withdraws no answer by a key or a lost press after Remove answer had the focus, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const bar = page.getByTestId("answer-bar");
+    const view = page.getByTestId("single-view");
+    const upright = bar.getByRole("button", { name: /^1 is already upright/ });
+    const remove = bar.getByRole("button", { name: "Remove answer" });
+    const previous = page.getByRole("button", { name: "Previous photo" });
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") sent.push(new URL(request.url()).pathname.replace("/api/orientation/", ""));
+    });
+    try {
+      for (const n of [1, 2]) {
+        await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(n));
+        await expect(upright).toHaveAttribute("aria-disabled", "false");
+        await page.keyboard.press("d");
+      }
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+      await previous.click();
+      await expect(remove).toBeVisible();
+      sent.length = 0;
+
+      await remove.hover();
+      await page.mouse.down();
+      await page.mouse.move(5, 5);
+      await page.mouse.up();
+      await expect(remove).not.toBeFocused();
+
+      for (const [arrow, n] of [["ArrowLeft", 1], ["ArrowRight", 2]] as const) {
+        await remove.focus();
+        await page.keyboard.press(arrow);
+        await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(n));
+        await expect(view).toBeFocused();
+        await expect(remove).toBeVisible();
+        await expect(upright).toHaveAttribute("aria-disabled", "false");
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Space");
+      }
+      expect(sent).toEqual([]);
+
+      await remove.focus();
+      await page.keyboard.press("3");
+      await expect(view).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(2)]);
+      expect(sent).toEqual(["correct"]);
+
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+      await previous.click();
+      await previous.click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(remove).toBeVisible();
+      await previous.focus();
+      for (let press = 0; press < 20 && !(await remove.evaluate((button) => button === document.activeElement)); press++) await page.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(shown).toHaveAttribute("data-status", "pending");
+      expect(sent).toEqual(["correct", "restore"]);
+    } finally {
+      const left = await storedTurns(page, SMALL);
+      if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+      for (const n of [1, 2]) await page.request.post(`${SMALL}/api/orientation/restore`, { data: { asset_ids: [orientationAsset(n)] } });
+    }
+  });
+
+  test("corrects a dismissed photo's answer by mouse, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const bar = page.getByTestId("answer-bar");
+    const upright = bar.getByRole("button", { name: /^1 is already upright/ });
+    const previous = page.getByRole("button", { name: "Previous photo" });
+    const facts = page.getByTestId("accept-status");
+    try {
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(upright).toHaveAttribute("aria-disabled", "false");
+      await upright.click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await previous.click();
+      await expect(facts).toHaveText("Answered: 1 is upright");
+      await bar.getByRole("button", { name: /^Can't tell/ }).click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await previous.click();
+      await expect(facts).toHaveText("Answered: Can't tell");
+      await page.getByRole("button", { name: "Turn 180° clockwise (key 3)" }).click();
+      await expect(facts).toHaveText("Answered: Can't tell. New: turn 180°");
+      await page.getByRole("button", { name: "Next photo" }).click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1)]);
+      await previous.click();
+      await expect(shown).toHaveAttribute("data-status", "pending");
+      await expect(facts).toContainText("Turn 180° clockwise: queued for apply");
+    } finally {
+      const left = await storedTurns(page, SMALL);
+      if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+      await restoreSuspect(page, 1);
+    }
+  });
+
+  test("picks and goes on with a double click or a double tap, and does no more with a third click", async ({ page, browser }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const upright = page.getByTestId("answer-bar").getByRole("button", { name: /^1 is already upright/ });
+    const tile = (on: Page, key: number) => on.getByRole("button", { name: new RegExp(`key ${key}\\)$`) });
+    await expect(upright).toHaveAttribute("aria-disabled", "false");
+    await tile(page, 2).click({ clickCount: 3 });
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1)]);
+    await expect(upright).toHaveAttribute("aria-disabled", "false");
+    await expect(page.locator('[data-testid="turn-tile"][aria-pressed="true"]')).toHaveCount(0);
+    await tile(page, 3).dblclick();
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+    await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1), orientationAsset(2)]);
+
+    await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: [1, 2].map(orientationAsset) } });
+    const phone = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    try {
+      await openOrientation(phone, SMALL);
+      await chooseLayout(phone, "One at a time");
+      await expect(singlePhoto(phone)).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(phone.getByTestId("answer-bar").getByRole("button", { name: /^1 is already upright/ })).toHaveAttribute("aria-disabled", "false");
+      await tile(phone, 4).tap();
+      await tile(phone, 4).tap();
+      await expect(singlePhoto(phone)).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1)]);
+      expect(await phone.evaluate(() => window.visualViewport?.scale)).toBe(1);
+    } finally {
+      await phone.close();
+    }
+  });
+
+  test("names the filters that are on, and moves no picture or answer button for them but on a phone, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    for (const size of [
+      { width: 1280, height: 720 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await page.goto(`${SMALL}/#/orientation`);
+      const places = () =>
+        page.locator('[data-testid="turn-tile"], [data-testid="answer-bar"] button[aria-keyshortcuts]').evaluateAll((elements) =>
+          elements.map((element) => {
+            const box = element.getBoundingClientRect();
+            return [box.x, box.y, box.width, box.height].map(Math.round).join(",");
+          }),
+        );
+      await expect(page.getByTestId("turn-tile")).toHaveCount(4);
+      await expect(page.getByTestId("filter-chips")).toHaveCount(0);
+      const before = await places();
+      await page.goto(`${SMALL}/#/orientation?faces=at-most-one`);
+      await expect(page.getByRole("button", { name: "Clear the filter: At most one face" })).toBeVisible();
+      await expect(page.getByTestId("turn-tile")).toHaveCount(4);
+      // A phone has no room for the names beside the buttons, so they take a line of their own.
+      if (size.width >= 640) expect(await places()).toEqual(before);
+      await page.reload();
+      await page.getByRole("button", { name: "Clear the filter: At most one face" }).click();
+      await expect(page.getByTestId("filter-chips")).toHaveCount(0);
+      await expect(page).toHaveURL(`${SMALL}/#/orientation`);
+    }
+  });
+
+  test("keeps the answer row and the photo where they are for any number of accepted turns, one at a time", async ({ page }) => {
+    let accepted = 0;
+    const suspects = await (await page.request.get(`${SMALL}/api/orientation/suspects?status=pending&offset=0&limit=1`)).json();
+    await page.route("**/api/orientation/turns", async (route) => {
+      if (accepted === 0 || route.request().method() !== "GET") return route.continue();
+      const turns = Array.from({ length: accepted }, (_, n) => ({ turn: 90, suspect: { ...suspects.suspects[0], asset_id: `not-listed-${n}` } }));
+      await route.fulfill({ json: { turns } });
+    });
+    const places = () =>
+      page.locator('[data-testid="turn-tile"], [data-testid="answer-bar"] button[aria-keyshortcuts]').evaluateAll((elements) =>
+        elements.map((element) => {
+          const box = element.getBoundingClientRect();
+          return [box.x, box.y, box.width, box.height].map(Math.round).join(",");
+        }),
+      );
+    const bar = page.getByTestId("answer-bar");
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const filter = page.getByRole("button", { name: "Clear the filter: At most one face" });
+    for (const { filters, ...size } of [
+      { width: 1280, height: 720, filters: "" },
+      { width: 1920, height: 1080, filters: "" },
+      { width: 1024, height: 768, filters: "" },
+      { width: 768, height: 1024, filters: "" },
+      { width: 640, height: 900, filters: "" },
+      { width: 390, height: 844, filters: "" },
+      { width: 390, height: 844, filters: "?faces=at-most-one" },
+      { width: 360, height: 800, filters: "?faces=at-most-one" },
+    ]) {
+      accepted = 0;
+      await page.setViewportSize(size);
+      await page.goto(`${SMALL}/#/orientation${filters}`);
+      await page.reload();
+      await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
+      await expect(page.getByTestId("turn-tile")).toHaveCount(4);
+      await expect(bar.getByRole("link", { name: "Open in Immich" })).toBeVisible();
+      const before = await places();
+      for (const count of [10, 1000, 100_000]) {
+        const at = `${count} turns at ${size.width} ${filters}`;
+        accepted = count;
+        await page.getByRole("button", { name: "Refresh" }).click();
+        const apply = bar.getByRole("button", { name: `Apply ${count} accepted` });
+        await expect(apply).toBeInViewport({ ratio: 1 });
+        await expect(bar.getByRole("button", { name: "Clear", exact: true })).toBeInViewport({ ratio: 1 });
+        if (filters !== "") await expect(filter, at).toBeInViewport({ ratio: 1 });
+        expect(await places(), at).toEqual(before);
+        // The count may be out of sight, but a screen reader still gets it.
+        expect(await bar.ariaSnapshot(), at).toContain(`${count.toLocaleString("en-US")} turns accepted`);
+      }
+    }
+    await filter.click();
+    await expect(page.getByTestId("filter-chips")).toHaveCount(0);
+  });
+
   test("the source actions queue what the scan and the smart search find", async ({ page }) => {
     await openOrientation(page, SMALL);
 
+    await openFindPhotos(page);
     await page.getByRole("button", { name: "Scan duplicates" }).click();
     await expect(page.getByTestId("source-note")).toHaveText(/^Duplicate scan: 1 pair, /);
     await orientationFilter(page, "Source", /^Duplicates/);
@@ -749,27 +1072,186 @@ test.describe("Orientation tab", () => {
     await expect(page.getByRole("button", { name: "Import CSV" })).toHaveCount(0);
   });
 
-  test("the CLIP scan control shows its idle state and the reason a start is refused", async ({ page }) => {
+  test("the rotation scan control says why it cannot start where the model is missing", async ({ page }) => {
     await openOrientation(page, SMALL);
+    await openFindPhotos(page);
     const rotation = page.getByTestId("rotation-scan");
     await expect(rotation.getByTestId("rotation-unavailable")).toContainText("IMMICHMERGE_ROTATION_MODEL is not set");
     await expect(rotation.getByRole("button", { name: "Start rotation scan" })).toBeDisabled();
-    await expect(rotation.getByRole("button", { name: "Stop rotation scan" })).toBeDisabled();
-
-    const clip = page.getByTestId("clip-scan");
-    await expect(clip.getByTestId("clip-state")).toHaveText("Idle");
-    await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
-    await expect(clip.getByRole("button", { name: "Stop CLIP scan" })).toBeDisabled();
-    await expect(clip.getByRole("alert")).toHaveCount(0);
-    await clip.getByRole("button", { name: "Start CLIP scan" }).click();
-    await expect(clip.getByTestId("clip-request-error")).toContainText("Starting the CLIP scan failed: No database URL is configured");
-    await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
+    await expect(rotation.getByRole("button", { name: "Stop rotation scan" })).toHaveCount(0);
   });
 
   test("the automatic scans area shows the schedule beside the manual actions", async ({ page }) => {
     await openOrientation(page, SMALL);
+    await openFindPhotos(page);
     const automatic = page.getByTestId("automatic-scans");
     await expect(automatic.getByTestId("schedule-interval")).toHaveText("off");
     await expect(automatic.getByRole("button", { name: "Scan now" })).toBeEnabled();
+  });
+
+  test("leaves every card in its place when the apply bar comes, and reaches it by keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    await suspectCard(page, 1).focus();
+    const before = await suspectCard(page, 1).boundingBox();
+    await expect(page.getByTestId("accepted-bar")).toBeHidden();
+    await page.keyboard.press("Space");
+    await expect(page.getByTestId("accepted-bar")).toBeVisible();
+    expect(await suspectCard(page, 1).boundingBox()).toEqual(before);
+    // The last card scrolls clear of the bar.
+    await page.getByTestId("suspect-grid").evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    const bar = (await page.getByTestId("accepted-bar").boundingBox())!;
+    const last = (await suspectCards(page).last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(bar.y);
+    const clear = page.getByRole("button", { name: "Clear selection" });
+    for (let presses = 0; presses < 40 && !(await clear.evaluate((element) => element === document.activeElement)); presses++) await page.keyboard.press("Tab");
+    await expect(clear).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("accepted-bar")).toBeHidden();
+  });
+
+  test("keeps the card size over a reload, with the focused card in view", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const size = page.getByRole("radiogroup", { name: "Card size" });
+    // The focused card, since the others may leave the window with larger cards.
+    const width = async () => (await last.boundingBox())!.width;
+    // The last card of the queue, which larger cards push furthest down.
+    await suspectCards(page).last().focus();
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("data-asset-id"));
+    const last = page.locator(`[data-asset-id="${focused}"]`);
+    const medium = await width();
+    await size.getByRole("radio", { name: "Large cards" }).click();
+    await expect.poll(width, { message: `medium was ${medium}` }).toBeGreaterThan(medium * 1.3);
+    await expect(last).toBeInViewport();
+    await page.reload();
+    await suspectCards(page).first().waitFor();
+    await expect(size.getByRole("radio", { name: "Large cards" })).toBeChecked();
+    expect((await suspectCards(page).first().boundingBox())!.width).toBeGreaterThan(medium * 1.3);
+  });
+
+  test("keeps the photos high on a small desktop: one line for the scans and one row of filters", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const box = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;
+    const line = await box("find-line");
+    expect(line.height).toBeLessThanOrEqual(40);
+    expect((await box("review-row")).height).toBeLessThanOrEqual(40);
+    expect((await box("suspect-grid")).y).toBeLessThanOrEqual(130);
+    // The question ends the scans' line, so it takes no line of its own.
+    const question = (await page.getByText("Which way up should the photo be?").boundingBox())!;
+    expect(question.y).toBeGreaterThanOrEqual(line.y);
+    expect(question.y + question.height).toBeLessThanOrEqual(line.y + line.height);
+    // A note lies over the grid, so it moves no card.
+    const before = await suspectCard(page, 1).boundingBox();
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("orientation-note")).toBeVisible();
+    expect(await suspectCard(page, 1).boundingBox()).toEqual(before);
+  });
+
+  test("takes a press on the grid's note itself, and lets the last card be scrolled clear of it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") sent.push(request.url());
+    });
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    const note = page.getByTestId("grid-note");
+    await expect(note).toContainText("Pick the upright option first");
+    // Whatever button the note lies over, a press on the note reaches none.
+    const box = (await note.boundingBox())!;
+    expect(box.x + box.width / 2).toBeGreaterThan(640);
+    await page.mouse.click(box.x + 20, box.y + box.height / 2);
+    await page.getByTestId("suspect-grid").evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    const last = (await suspectCards(page).last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual((await note.boundingBox())!.y);
+    await note.getByRole("button", { name: "Close the note" }).click();
+    await expect(note).toBeHidden();
+    expect(sent).toEqual([]);
+  });
+
+  test("does not scroll the grid when the apply bar or the note goes while the focused card is out of sight", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
+    const grid = page.getByTestId("suspect-grid");
+    const top = () => grid.evaluate((element) => element.scrollTop);
+    const away = async () => {
+      await grid.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+      // The card with the focus is out of the window, and its row may still be drawn.
+      await expect.poll(top).toBeGreaterThan(300);
+      return top();
+    };
+    for (const leave of [() => page.keyboard.press("Escape"), () => page.getByRole("button", { name: "Clear selection" }).click()]) {
+      await grid.evaluate((element) => element.scrollTo(0, 0));
+      await suspectCard(page, 1).focus();
+      await page.keyboard.press("Space");
+      await expect(page.getByTestId("accepted-bar")).toBeVisible();
+      const before = await away();
+      await leave();
+      await expect(page.getByTestId("accepted-bar")).toBeHidden();
+      await page.waitForTimeout(300);
+      expect(await top()).toBe(before);
+    }
+    await grid.evaluate((element) => element.scrollTo(0, 0));
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    const before = await away();
+    await page.getByRole("button", { name: "Close the note" }).click();
+    await page.waitForTimeout(300);
+    expect(await top()).toBe(before);
+  });
+
+  test("keeps a scan's failure readable on the closed line at every width, whatever else runs", async ({ page }) => {
+    const run = { run: "1", state: "running", done: 4200, total: 100000, added: 0, updated: 0, kept: 0, unscored: 0, error: null, started_at: "2026-01-01T00:00:00+00:00", ended_at: null };
+    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ json: { ...run, phase: "library", started_by: "schedule", unavailable: null } }));
+    const last = { started_at: run.started_at, finished_at: run.started_at, outcome: "failed", reason: "Starting the machine learning service failed", busy_check: null, steps: {} };
+    await page.route("**/api/orientation/schedule", (route) => route.fulfill({ json: { interval_hours: 6, next_run_at: null, running: true, last } }));
+    await openOrientation(page, SMALL);
+    const failure = page.getByTestId("find-failure");
+    for (const width of [640, 700, 768, 900, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(failure).toBeInViewport();
+      // The width in sight, since the line clips what runs past its own end.
+      const sight = await failure.evaluate((element) => {
+        const own = element.getBoundingClientRect();
+        const line = element.closest('[data-testid="find-scans"]')!.getBoundingClientRect();
+        return Math.min(own.right, line.right) - Math.max(own.left, line.left);
+      });
+      expect(sight, `at ${width}`).toBeGreaterThanOrEqual(150);
+    }
+  });
+
+  test("keeps the Filters menu in the window where its button wraps to the row's start", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    for (const width of [640, 660, 700, 768]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      const dialog = page.getByRole("dialog", { name: "Filters" });
+      await dialog.getByRole("radio", { name: "At most one" }).check();
+      const box = (await dialog.boundingBox())!;
+      expect(box.x, `at ${width}`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `at ${width}`).toBeLessThanOrEqual(width);
+      await dialog.getByRole("button", { name: "Close" }).click();
+    }
+  });
+
+  test("keeps the Filters menu where it opened while a filter in it is pressed", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    for (const width of [640, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      const dialog = page.getByRole("dialog", { name: "Filters" });
+      const opened = (await dialog.boundingBox())!;
+      for (const faces of ["At most one", "Any"]) {
+        await dialog.getByRole("radio", { name: faces }).check();
+        const box = (await dialog.boundingBox())!;
+        expect([box.x, box.y], `at ${width}`).toEqual([opened.x, opened.y]);
+        expect(box.width, `at ${width}`).toBe(opened.width);
+      }
+      await dialog.getByRole("button", { name: "Close" }).click();
+    }
   });
 });

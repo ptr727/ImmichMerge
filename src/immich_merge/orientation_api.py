@@ -13,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from immich_merge import api_models as models
-from immich_merge.api_models import EmptyBody, answers
+from immich_merge.api_models import EmptyBody, StopBody, answers
 from immich_merge.immich_client import SMART_SEARCH_MAX
 from immich_merge.merge import RunRefused
 from immich_merge.orientation import (
@@ -77,16 +77,18 @@ class TurnBody(_Body):
     edits_fingerprint: Annotated[str, Field(min_length=1, max_length=128)]
 
 
+class CorrectBody(_Body):
+    """A dismissed photo's new answer, with the edit fingerprint its card showed."""
+
+    asset_id: str
+    answer: Literal["upright", "unclear", 90, 180, 270]
+    edits_fingerprint: Annotated[str, Field(min_length=1, max_length=128)]
+
+
 class ApplyBody(_Body):
     """The accepted turns an apply run sends, in the order they were accepted."""
 
     items: Annotated[list[TurnBody], Field(min_length=1, max_length=ASSET_IDS_MAX)]
-
-
-class BulkBody(_Body):
-    """The proposed turns a bulk accept takes, which may be none, since they replace those of an earlier one."""
-
-    items: Annotated[list[TurnBody], Field(max_length=ASSET_IDS_MAX)]
 
 
 def _items(items: Sequence[TurnBody]) -> list[tuple[str, int, str]]:
@@ -97,7 +99,7 @@ def build_router() -> APIRouter:
     """The suspect routes over the request's user's queue, which raises an HTTP error while unconfigured.
 
     The schedule routes answer while unconfigured, where a tick records itself as skipped.
-    The CLIP and rotation routes answer 503 while unconfigured, as every route but the schedule's does.
+    The rotation routes answer 503 while unconfigured, as every route but the schedule's does.
     """
     router = APIRouter(prefix="/api/orientation")
 
@@ -126,21 +128,6 @@ def build_router() -> APIRouter:
     def scan(user: CurrentUser, _body: ScanBody) -> dict[str, Any]:
         return run(user, lambda queue: queue.scan_duplicates())
 
-    @router.post("/clip", status_code=202, **answers(models.ClipAnswer, 409, 422, 502, 503))
-    def start_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
-        try:
-            return user.clip.start()
-        except SuspectError as error:
-            raise HTTPException(status_code=error.status, detail=error.detail) from error
-
-    @router.get("/clip", **answers(models.ClipAnswer, 503))
-    def get_clip(user: CurrentUser) -> dict[str, Any]:
-        return run(user, lambda _queue: user.clip.document())
-
-    @router.post("/clip/stop", **answers(models.ClipAnswer, 409, 422, 503))
-    def stop_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
-        return run(user, lambda _queue: user.clip.stop())
-
     @router.post("/rotation", status_code=202, **answers(models.RotationAnswer, 409, 422, 503))
     def start_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         return run(user, lambda _queue: user.rotation.start())
@@ -150,8 +137,8 @@ def build_router() -> APIRouter:
         return run(user, lambda _queue: user.rotation.document())
 
     @router.post("/rotation/stop", **answers(models.RotationAnswer, 409, 422, 503))
-    def stop_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
-        return run(user, lambda _queue: user.rotation.stop())
+    def stop_rotation(user: CurrentUser, body: StopBody) -> dict[str, Any]:
+        return run(user, lambda _queue: user.rotation.stop(body.run))
 
     @router.post("/search", **answers(models.SearchAnswer, 422, 502, 503))
     def search(user: CurrentUser, body: SearchBody) -> dict[str, Any]:
@@ -169,6 +156,10 @@ def build_router() -> APIRouter:
     def restore(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.restore(body.asset_ids, client))
 
+    @router.post("/correct", **answers(models.CorrectedAnswer, 409, 422, 502, 503))
+    def correct(user: CurrentUser, body: CorrectBody, client: ClientHeader = "script") -> dict[str, Any]:
+        return run(user, lambda queue: queue.correct(body.asset_id, body.answer, body.edits_fingerprint, client))
+
     @router.post("/unpair", **answers(models.Unpaired, 422, 503))
     def unpair(user: CurrentUser, body: AssetIdsBody) -> dict[str, Any]:
         return run(user, lambda queue: queue.unpair(body.asset_ids))
@@ -180,10 +171,6 @@ def build_router() -> APIRouter:
     @router.post("/turns", **answers(models.AcceptedTurn, 409, 422, 502, 503))
     def accept(user: CurrentUser, body: TurnBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.accept(body.asset_id, body.turn, body.edits_fingerprint, client))
-
-    @router.post("/turns/bulk", **answers(models.TurnsAnswer, 422, 502, 503))
-    def accept_bulk(user: CurrentUser, body: BulkBody, client: ClientHeader = "script") -> dict[str, Any]:
-        return run(user, lambda queue: queue.accept_bulk(_items(body.items), client))
 
     @router.post("/turns/remove", **answers(models.RemovedTurns, 422, 503))
     def remove_turns(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, int]:

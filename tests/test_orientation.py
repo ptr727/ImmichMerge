@@ -351,6 +351,26 @@ def listing_stub() -> StubImmich:
     )
 
 
+def test_the_listing_puts_rotation_proposals_first_and_their_180s_last_across_pages(tmp_path: Path) -> None:
+    ids = (A, B, C, D, E)
+    stub = make_stub({each: StubAsset(size=(400, 300)) for each in ids})
+    add_suspects(
+        user_state(tmp_path),
+        [
+            Proposal(A, "duplicates", None, 90, 1.0),
+            Proposal(B, "rotation", None, 180, 0.99),
+            Proposal(C, "rotation", None, 90, 0.4),
+            Proposal(D, "rotation", None, 270, 0.8),
+            Proposal(E, "rotation", None, 180, 0.5),
+        ],
+        set(),
+        change_mark(user_state(tmp_path)),
+    )
+    queue = make_queue(tmp_path, stub)
+    pages = [queue.page(None, None, "any", 2, offset)["suspects"] for offset in (0, 2, 4)]
+    assert [entry["asset_id"] for page in pages for entry in page] == [D, C, B, E, A]
+
+
 def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source_and_status(tmp_path: Path) -> None:
     stub = listing_stub()
     mark = change_mark(user_state(tmp_path))
@@ -394,6 +414,15 @@ def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source
         "undo": None,
         "dismiss_answer": None,
     }
+
+
+def test_a_row_of_the_removed_clip_scan_keeps_its_source_and_lists_last(tmp_path: Path) -> None:
+    proposals = [Proposal(A, "clip", None, 90, 0.9), Proposal(B, "search"), Proposal(C, "flag")]
+    add_suspects(user_state(tmp_path), proposals, set(), change_mark(user_state(tmp_path)))
+    queue = make_queue(tmp_path, listing_stub())
+    assert [entry["asset_id"] for entry in queue.page(None, None, "any", 10, 0)["suspects"]] == [B, C, A]
+    assert [entry["asset_id"] for entry in queue.page("clip", None, "any", 10, 0)["suspects"]] == [A]
+    assert orientation.SOURCES[-1] == "clip"
 
 
 def test_a_proposal_is_current_only_while_the_edits_are_those_it_was_made_against(tmp_path: Path) -> None:

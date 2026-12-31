@@ -368,25 +368,6 @@
                 ],
                 "type": "array"
             },
-            "BulkBody": {
-                "additionalProperties": false,
-                "description": "The proposed turns a bulk accept takes, which may be none, since they replace those of an earlier one.",
-                "properties": {
-                    "items": {
-                        "items": {
-                            "$ref": "#/components/schemas/TurnBody"
-                        },
-                        "maxItems": 100000,
-                        "title": "Items",
-                        "type": "array"
-                    }
-                },
-                "required": [
-                    "items"
-                ],
-                "title": "BulkBody",
-                "type": "object"
-            },
             "Candidate": {
                 "description": "A person or an unassigned face near the anchor.",
                 "properties": {
@@ -640,183 +621,6 @@
                 "title": "ClearedDismissal",
                 "type": "object"
             },
-            "ClipAnswer": {
-                "description": "The progress of a CLIP scan.",
-                "properties": {
-                    "added": {
-                        "title": "Added",
-                        "type": "integer"
-                    },
-                    "classifier": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ClipClassifier"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
-                    },
-                    "done": {
-                        "title": "Done",
-                        "type": "integer"
-                    },
-                    "error": {
-                        "anyOf": [
-                            {
-                                "type": "string"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Error"
-                    },
-                    "kept": {
-                        "title": "Kept",
-                        "type": "integer"
-                    },
-                    "model_check": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ClipModelCheck"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
-                    },
-                    "phase": {
-                        "anyOf": [
-                            {
-                                "enum": [
-                                    "checking",
-                                    "training",
-                                    "scoring",
-                                    "confirming"
-                                ],
-                                "type": "string"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Phase"
-                    },
-                    "run": {
-                        "anyOf": [
-                            {
-                                "type": "string"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Run"
-                    },
-                    "state": {
-                        "$ref": "#/components/schemas/ClipState"
-                    },
-                    "total": {
-                        "title": "Total",
-                        "type": "integer"
-                    },
-                    "unscored": {
-                        "title": "Unscored",
-                        "type": "integer"
-                    },
-                    "updated": {
-                        "title": "Updated",
-                        "type": "integer"
-                    }
-                },
-                "required": [
-                    "run",
-                    "state",
-                    "phase",
-                    "done",
-                    "total",
-                    "added",
-                    "updated",
-                    "kept",
-                    "unscored",
-                    "error",
-                    "classifier",
-                    "model_check"
-                ],
-                "title": "ClipAnswer",
-                "type": "object"
-            },
-            "ClipClassifier": {
-                "properties": {
-                    "holdout_accuracy": {
-                        "title": "Holdout Accuracy",
-                        "type": "number"
-                    },
-                    "model": {
-                        "title": "Model",
-                        "type": "string"
-                    },
-                    "version": {
-                        "title": "Version",
-                        "type": "string"
-                    }
-                },
-                "required": [
-                    "model",
-                    "version",
-                    "holdout_accuracy"
-                ],
-                "title": "ClipClassifier",
-                "type": "object"
-            },
-            "ClipModelCheck": {
-                "properties": {
-                    "answers": {
-                        "title": "Answers",
-                        "type": "integer"
-                    },
-                    "below_floor_share": {
-                        "anyOf": [
-                            {
-                                "type": "number"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Below Floor Share"
-                    },
-                    "median_cosine": {
-                        "anyOf": [
-                            {
-                                "type": "number"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Median Cosine"
-                    }
-                },
-                "required": [
-                    "answers",
-                    "median_cosine",
-                    "below_floor_share"
-                ],
-                "title": "ClipModelCheck",
-                "type": "object"
-            },
-            "ClipState": {
-                "enum": [
-                    "idle",
-                    "running",
-                    "finished",
-                    "stopped",
-                    "failed"
-                ],
-                "type": "string"
-            },
             "Confirmations": {
                 "properties": {
                     "face_ids": {
@@ -863,6 +667,64 @@
                     "face_ids"
                 ],
                 "title": "ConfirmationsBody",
+                "type": "object"
+            },
+            "CorrectBody": {
+                "additionalProperties": false,
+                "description": "A dismissed photo's new answer, with the edit fingerprint its card showed.",
+                "properties": {
+                    "answer": {
+                        "enum": [
+                            "upright",
+                            "unclear",
+                            90,
+                            180,
+                            270
+                        ],
+                        "title": "Answer"
+                    },
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "edits_fingerprint": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "title": "Edits Fingerprint",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "answer",
+                    "edits_fingerprint"
+                ],
+                "title": "CorrectBody",
+                "type": "object"
+            },
+            "CorrectedAnswer": {
+                "description": "The photo whose answer a correction replaced, and the answer it now holds.",
+                "properties": {
+                    "answer": {
+                        "enum": [
+                            "upright",
+                            "unclear",
+                            90,
+                            180,
+                            270
+                        ],
+                        "title": "Answer"
+                    },
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "answer"
+                ],
+                "title": "CorrectedAnswer",
                 "type": "object"
             },
             "DatabaseInfo": {
@@ -4816,7 +4678,7 @@
                 "type": "object"
             },
             "RotationAnswer": {
-                "description": "The progress of a rotation model scan, and how many of its proposals wait for an answer.",
+                "description": "The progress of a rotation model scan.",
                 "properties": {
                     "added": {
                         "title": "Added",
@@ -4825,6 +4687,17 @@
                     "done": {
                         "title": "Done",
                         "type": "integer"
+                    },
+                    "ended_at": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Ended At"
                     },
                     "error": {
                         "anyOf": [
@@ -4839,10 +4712,6 @@
                     },
                     "kept": {
                         "title": "Kept",
-                        "type": "integer"
-                    },
-                    "limit": {
-                        "title": "Limit",
                         "type": "integer"
                     },
                     "phase": {
@@ -4871,8 +4740,34 @@
                         ],
                         "title": "Run"
                     },
+                    "started_at": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Started At"
+                    },
+                    "started_by": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "schedule",
+                                    "person"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Started By"
+                    },
                     "state": {
-                        "$ref": "#/components/schemas/ClipState"
+                        "$ref": "#/components/schemas/ScanState"
                     },
                     "total": {
                         "title": "Total",
@@ -4896,17 +4791,6 @@
                     "updated": {
                         "title": "Updated",
                         "type": "integer"
-                    },
-                    "waiting": {
-                        "anyOf": [
-                            {
-                                "type": "integer"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ],
-                        "title": "Waiting"
                     }
                 },
                 "required": [
@@ -4920,8 +4804,9 @@
                     "kept",
                     "unscored",
                     "error",
-                    "waiting",
-                    "limit",
+                    "started_at",
+                    "ended_at",
+                    "started_by",
                     "unavailable"
                 ],
                 "title": "RotationAnswer",
@@ -5066,6 +4951,16 @@
                 "title": "ScanBody",
                 "type": "object"
             },
+            "ScanState": {
+                "enum": [
+                    "idle",
+                    "running",
+                    "finished",
+                    "stopped",
+                    "failed"
+                ],
+                "type": "string"
+            },
             "ScheduleAnswer": {
                 "description": "The automatic scans: their interval, the next one, and the last one. An interval of 0 is off.",
                 "properties": {
@@ -5110,17 +5005,6 @@
             },
             "ScheduleSteps": {
                 "properties": {
-                    "clip": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ClipAnswer"
-                            },
-                            {
-                                "$ref": "#/components/schemas/Skipped"
-                            }
-                        ],
-                        "title": "Clip"
-                    },
                     "duplicates": {
                         "anyOf": [
                             {
@@ -5131,6 +5015,17 @@
                             }
                         ],
                         "title": "Duplicates"
+                    },
+                    "rotation": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/RotationAnswer"
+                            },
+                            {
+                                "$ref": "#/components/schemas/Skipped"
+                            }
+                        ],
+                        "title": "Rotation"
                     },
                     "search": {
                         "items": {
@@ -5411,6 +5306,25 @@
                 "title": "StatusChanged",
                 "type": "object"
             },
+            "StopBody": {
+                "additionalProperties": false,
+                "description": "The run to stop, as a read of it named it, or nothing to stop whichever runs.",
+                "properties": {
+                    "run": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Run"
+                    }
+                },
+                "title": "StopBody",
+                "type": "object"
+            },
             "StoreAnswer": {
                 "description": "The face store's state and counts.",
                 "properties": {
@@ -5543,10 +5457,6 @@
             },
             "StoredTurn": {
                 "properties": {
-                    "bulk": {
-                        "title": "Bulk",
-                        "type": "boolean"
-                    },
                     "suspect": {
                         "$ref": "#/components/schemas/Suspect"
                     },
@@ -5556,7 +5466,6 @@
                 },
                 "required": [
                     "turn",
-                    "bulk",
                     "suspect"
                 ],
                 "title": "StoredTurn",
@@ -5798,7 +5707,7 @@
                 "type": "object"
             },
             "SuspectsPage": {
-                "description": "One page of the suspects a query matches, how many it matches in all, and the counts of the whole queue.",
+                "description": "One page of the suspects a query matches, how many it matches in all, and counts of the whole queue.",
                 "properties": {
                     "counts": {
                         "$ref": "#/components/schemas/SuspectCounts"
@@ -6416,7 +6325,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "17"
+        "version": "23"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -7922,51 +7831,44 @@
                 "summary": "Changes"
             }
         },
-        "/api/orientation/clip": {
-            "get": {
-                "operationId": "get_clip_api_orientation_clip_get",
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ClipAnswer"
-                                }
-                            }
-                        },
-                        "description": "Successful Response"
-                    },
-                    "503": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Unavailable"
-                                }
-                            }
-                        },
-                        "description": "Service Unavailable"
-                    }
-                },
-                "summary": "Get Clip"
-            },
+        "/api/orientation/correct": {
             "post": {
-                "operationId": "start_clip_api_orientation_clip_post",
+                "operationId": "correct_api_orientation_correct_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/EmptyBody"
+                                "$ref": "#/components/schemas/CorrectBody"
                             }
                         }
                     },
                     "required": true
                 },
                 "responses": {
-                    "202": {
+                    "200": {
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/ClipAnswer"
+                                    "$ref": "#/components/schemas/CorrectedAnswer"
                                 }
                             }
                         },
@@ -8013,65 +7915,7 @@
                         "description": "Service Unavailable"
                     }
                 },
-                "summary": "Start Clip"
-            }
-        },
-        "/api/orientation/clip/stop": {
-            "post": {
-                "operationId": "stop_clip_api_orientation_clip_stop_post",
-                "requestBody": {
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/EmptyBody"
-                            }
-                        }
-                    },
-                    "required": true
-                },
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ClipAnswer"
-                                }
-                            }
-                        },
-                        "description": "Successful Response"
-                    },
-                    "409": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Refusal"
-                                }
-                            }
-                        },
-                        "description": "Conflict"
-                    },
-                    "422": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/InvalidRequest"
-                                }
-                            }
-                        },
-                        "description": "Unprocessable Content"
-                    },
-                    "503": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Unavailable"
-                                }
-                            }
-                        },
-                        "description": "Service Unavailable"
-                    }
-                },
-                "summary": "Stop Clip"
+                "summary": "Correct"
             }
         },
         "/api/orientation/detection": {
@@ -8579,7 +8423,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/EmptyBody"
+                                "$ref": "#/components/schemas/StopBody"
                             }
                         }
                     },
@@ -9077,83 +8921,6 @@
                     }
                 },
                 "summary": "Accept"
-            }
-        },
-        "/api/orientation/turns/bulk": {
-            "post": {
-                "operationId": "accept_bulk_api_orientation_turns_bulk_post",
-                "parameters": [
-                    {
-                        "description": "Who sends the decision, which the decision record holds.",
-                        "in": "header",
-                        "name": "ImmichMerge-Client",
-                        "required": false,
-                        "schema": {
-                            "default": "script",
-                            "description": "Who sends the decision, which the decision record holds.",
-                            "enum": [
-                                "page",
-                                "script",
-                                "replay"
-                            ],
-                            "title": "Immichmerge-Client",
-                            "type": "string"
-                        }
-                    }
-                ],
-                "requestBody": {
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/BulkBody"
-                            }
-                        }
-                    },
-                    "required": true
-                },
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TurnsAnswer"
-                                }
-                            }
-                        },
-                        "description": "Successful Response"
-                    },
-                    "422": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/InvalidRequest"
-                                }
-                            }
-                        },
-                        "description": "Unprocessable Content"
-                    },
-                    "502": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Refusal"
-                                }
-                            }
-                        },
-                        "description": "Bad Gateway"
-                    },
-                    "503": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Unavailable"
-                                }
-                            }
-                        },
-                        "description": "Service Unavailable"
-                    }
-                },
-                "summary": "Accept Bulk"
             }
         },
         "/api/orientation/turns/remove": {

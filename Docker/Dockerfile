@@ -10,7 +10,10 @@ WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
-RUN npm run build
+# The page names this version and offers a reload once the server reports another, so both stages take the same argument.
+# It has no default here, so a build without one shows no such notice.
+ARG LABEL_VERSION
+RUN IMMICHMERGE_VERSION="${LABEL_VERSION}" npm run build
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 

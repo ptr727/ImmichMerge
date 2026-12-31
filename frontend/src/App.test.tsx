@@ -200,7 +200,6 @@ describe("Routing", () => {
       pair_asset_id: null,
       paired: false,
       proposed_turn: 90,
-      proposal_current: true,
       opinions: [],
       confidence: 0.9,
       status: "pending",

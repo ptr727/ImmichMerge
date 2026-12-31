@@ -1,7 +1,9 @@
+import { useEffect, useState } from "react";
+import { getJson, suspectsUrl } from "./api";
 import { formatCount } from "./merge";
 import { QUEUE_LABELS } from "./pipeline";
 import SetupList, { FixLink } from "./SetupList";
-import type { Pipeline, PipelineStep, StepState } from "./types";
+import type { Pipeline, PipelineStep, StepState, SuspectsPage } from "./types";
 import { PageColumn } from "./ui";
 import { usePolled } from "./usePolled";
 
@@ -53,6 +55,23 @@ function Queues({ pipeline }: { pipeline: Pipeline }) {
   );
 }
 
+const EVERY_SUSPECT = { source: null, status: null, faces: "any" } as const;
+
+// The Orientation step's link, which opens the Find photos panel while no scan has put a photo in the queue.
+function OrientationLink({ link }: { link: NonNullable<PipelineStep["link"]> }) {
+  const [nothingFound, setNothingFound] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    getJson<SuspectsPage>(suspectsUrl(EVERY_SUSPECT, 0, 1), controller.signal).then(
+      (page) => setNothingFound(Object.values(page.counts.source).every((count) => count === 0)),
+      // The plain link stays when the queue cannot be read.
+      () => {},
+    );
+    return () => controller.abort();
+  }, []);
+  return <FixLink link={nothingFound ? { ...link, href: `${link.href}?find` } : link} />;
+}
+
 function Step({ step, number, pipeline }: { step: PipelineStep; number: number; pipeline: Pipeline }) {
   const badge = STEP_BADGES[step.state];
   const open = step.id === "setup" ? pipeline.checks.filter((check) => check.state === "fail" || check.state === "unknown") : [];
@@ -68,9 +87,7 @@ function Step({ step, number, pipeline }: { step: PipelineStep; number: number; 
       {step.work !== null && <p data-testid="step-work">{step.work}</p>}
       {step.id === "jobs" && <Queues pipeline={pipeline} />}
       {step.link !== null && (
-        <p>
-          <FixLink link={step.link} />
-        </p>
+        <p>{step.id === "orientation" ? <OrientationLink link={step.link} /> : <FixLink link={step.link} />}</p>
       )}
       {open.length > 0 && <SetupList checks={open} />}
     </li>

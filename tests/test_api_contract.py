@@ -17,9 +17,6 @@ from stub_immich import HeldSource
 from support import run_end, wait_for
 from synthetic import Corpus
 from test_orientation_api import A, B, make_client, make_stub
-from test_orientation_clip_api import ADMIN, HeldMachineLearning
-from test_orientation_clip_api import make_client as make_clip_client
-from test_orientation_clip_api import make_stub as make_clip_stub
 from test_orientation_rotation_api import HeldModel
 from test_orientation_rotation_api import make_client as make_rotation_client
 from test_orientation_rotation_api import make_stub as make_rotation_stub
@@ -270,10 +267,12 @@ def test_every_supported_route_answers_and_fits_its_model(
     ok(client, "POST", "/api/orientation/flags", json={"asset_id": A})
     ok(client, "POST", "/api/orientation/unpair", json={"asset_ids": [A]})
     ok(client, "POST", "/api/orientation/dismiss", json={"asset_ids": [A]})
+    again = {"asset_id": A, "answer": "unclear", "edits_fingerprint": edits_fingerprint([])}
+    ok(client, "POST", "/api/orientation/correct", json=again)
     ok(client, "POST", "/api/orientation/restore", json={"asset_ids": [A]})
     ok(client, "GET", "/api/orientation/suspects")
     turn = {"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}
-    ok(client, "POST", "/api/orientation/turns/bulk", json={"items": [turn]})
+    ok(client, "POST", "/api/orientation/turns", json=turn)
     ok(client, "POST", "/api/orientation/turns/remove", json={"asset_ids": [A]})
     ok(client, "POST", "/api/orientation/turns", json=turn)
     ok(client, "GET", "/api/orientation/turns")
@@ -288,22 +287,14 @@ def test_every_supported_route_answers_and_fits_its_model(
     assert document["faces"]
     assert ok(client, "POST", "/api/replay/plan", json={"export": document})["format"] == 1
 
-    service = HeldMachineLearning()
-    scans = make_clip_client(tmp_path / "clip", make_clip_stub(), service, admin_api_key=ADMIN)
-    ok(scans, "GET", "/api/orientation/schedule")
-    ok(scans, "POST", "/api/orientation/clip", json={})
-    assert service.reached.wait(10)
-    ok(scans, "POST", "/api/orientation/clip/stop", json={})
-    service.release.set()
-    wait_for(lambda: ok(scans, "GET", "/api/orientation/clip")["state"] != "running")
-    ok(scans, "POST", "/api/orientation/schedule/run", json={})
-
     model = HeldModel()
     rotations = make_rotation_client(tmp_path / "rotation", make_rotation_stub(), model)
     ok(rotations, "POST", "/api/orientation/rotation", json={})
     ok(rotations, "POST", "/api/orientation/rotation/stop", json={})
     model.release.set()
     wait_for(lambda: ok(rotations, "GET", "/api/orientation/rotation")["state"] != "running")
+    ok(rotations, "GET", "/api/orientation/schedule")
+    ok(rotations, "POST", "/api/orientation/schedule/run", json={})
 
     missed = operations(json.loads(OPENAPI_FILE.read_text())) - answer_check.answered
     assert sorted(missed) == [], "Add a request to this test for each supported route it does not call yet."

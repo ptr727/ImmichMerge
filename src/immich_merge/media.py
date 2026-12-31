@@ -33,6 +33,11 @@ CLOCKWISE = {
 
 Box = tuple[int, int, int, int]
 
+
+class ImageDecodeError(ValueError):
+    """The bytes are not an image Pillow can decode."""
+
+
 ORIENTATIONS: dict[tuple[int, bool], Image.Transpose | None] = {
     (0, False): None,
     (1, False): CLOCKWISE[90],

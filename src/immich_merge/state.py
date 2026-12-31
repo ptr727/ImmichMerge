@@ -594,6 +594,44 @@ MIGRATIONS: list[str] = [
     CREATE INDEX photo_features_versions
         ON photo_features (owner_id, asset_id, preview_version, features_version, failure);
     """,
+    # The CLIP scan is removed, so a card it raised that still waits for an answer goes to the rotation scan.
+    # A pair keeps its row under the duplicate scan, without the turn.
+    # A photo its owner flagged stays under the flag, without the turn, unless a later dismissal took the flag back.
+    # A row with an accepted turn, or with a change that may have landed, holds an answer or offers an undo.
+    """
+    UPDATE orientation_suspects SET source = 'flag', proposed_turn = NULL, confidence = NULL,
+        proposal_fingerprint = NULL, detector_json = NULL
+    WHERE source = 'clip' AND status = 'pending'
+        AND (owner_id, asset_id) NOT IN (SELECT owner_id, asset_id FROM accepted_turns)
+        AND (owner_id, asset_id) IN (
+            SELECT f.owner_id, json_extract(f.detail_json, '$.asset_id') FROM decisions f
+            WHERE f.kind = 'turn' AND f.action = 'flag' AND NOT EXISTS (
+                SELECT 1 FROM decisions d
+                WHERE +d.owner_id = f.owner_id AND d.id > f.id AND d.kind = 'turn' AND d.action = 'dismiss'
+                    AND json_extract(d.detail_json, '$.asset_id') = json_extract(f.detail_json, '$.asset_id')));
+    CREATE TEMP TABLE unanswered_clip AS
+    SELECT owner_id, asset_id FROM orientation_suspects
+    WHERE source = 'clip' AND status = 'pending' AND proposed_turn IS NOT NULL;
+    DELETE FROM unanswered_clip WHERE (owner_id, asset_id) IN (SELECT owner_id, asset_id FROM accepted_turns);
+    DELETE FROM unanswered_clip WHERE (owner_id, asset_id) IN (
+        SELECT owner_id, asset_id FROM asset_edit_changes
+        WHERE mode = 'live' AND outcome IN ('sent', 'verified', 'unknown', 'interrupted')
+    );
+    UPDATE orientation_suspects SET source = 'duplicates', proposed_turn = NULL, confidence = NULL,
+        proposal_fingerprint = NULL, detector_json = NULL
+    WHERE (owner_id, asset_id) IN (SELECT owner_id, asset_id FROM unanswered_clip)
+        AND (
+            pair_asset_id IS NOT NULL OR (owner_id, asset_id) IN (
+                SELECT owner_id, pair_asset_id FROM orientation_suspects WHERE pair_asset_id IS NOT NULL
+            )
+        );
+    DELETE FROM orientation_suspects
+    WHERE source = 'clip' AND (owner_id, asset_id) IN (SELECT owner_id, asset_id FROM unanswered_clip);
+    DROP TABLE unanswered_clip;
+    DELETE FROM turn_opinions WHERE detector = 'clip';
+    DROP TABLE clip_checks;
+    DROP TABLE clip_classifiers;
+    """,
 ]
 
 _OWNED_TABLES = (
@@ -601,7 +639,6 @@ _OWNED_TABLES = (
     "asset_edit_changes",
     "immich_job_requests",
     "decisions",
-    "clip_classifiers",
     "orientation_suspects",
     "dismissals",
     "confirmations",
@@ -614,7 +651,7 @@ _OWNED_TABLES = (
     "rotation_marks",
     "photo_features",
 )
-"""Every table whose rows belong to a user. `clip_checks` follows its classifier's owner."""
+"""Every table whose rows belong to a user."""
 
 
 UNCLAIMED = ""
@@ -1512,9 +1549,9 @@ class Proposal:
     """What a source would add for one asset: its source, and an optional pair link, turn, and confidence.
 
     `edits_fingerprint` is that of the asset's edits, as they were for the picture a picture detector judged.
-    The CLIP and rotation scans give one, and bulk accept takes only the CLIP scan's proposals.
+    The rotation scan gives one.
     So an edit made after that read leaves the fingerprint behind rather than matching a turn it does not fit.
-    `detector` names what proposed it, stored with the row, since retraining deletes a classifier.
+    `detector` names what proposed it, stored with the row.
     """
 
     asset_id: str
@@ -1532,7 +1569,6 @@ class Opinion:
 
     `detector` is its name, and `edits_fingerprint` that of the edits the photo had in the picture it judged.
     `detail` names what judged it, as a proposal's `detector` does.
-    The CLIP scan adds the `stage` that did.
     The rotation scan adds the photo's `position` in its order and whether the turn was `above_threshold`.
     """
 
@@ -1799,17 +1835,20 @@ def dismiss_answers(user: UserState, asset_ids: Collection[str]) -> dict[str, Di
 
     The `+` keeps the owner's index off, which would walk every record the owner has.
     """
-    owner = user.owner_id
     if not asset_ids:
         return {}
     with closing(open_state(user.config_dir)) as conn:
-        rows = conn.execute(
-            "SELECT json_extract(detail_json, '$.asset_id'), json_extract(detail_json, '$.answer'), MAX(id) "
-            "FROM decisions WHERE +owner_id = ? "
-            "AND json_extract(detail_json, '$.asset_id') IN (SELECT value FROM json_each(?)) "
-            "AND kind = 'turn' AND action = 'dismiss' GROUP BY 1",
-            (owner, json.dumps(sorted(set(asset_ids)))),
-        ).fetchall()
+        return _dismiss_answers_on(conn, user.owner_id, asset_ids)
+
+
+def _dismiss_answers_on(conn: sqlite3.Connection, owner: str, asset_ids: Collection[str]) -> dict[str, DismissAnswer]:
+    rows = conn.execute(
+        "SELECT json_extract(detail_json, '$.asset_id'), json_extract(detail_json, '$.answer'), MAX(id) "
+        "FROM decisions WHERE +owner_id = ? "
+        "AND json_extract(detail_json, '$.asset_id') IN (SELECT value FROM json_each(?)) "
+        "AND kind = 'turn' AND action = 'dismiss' GROUP BY 1",
+        (owner, json.dumps(sorted(set(asset_ids)))),
+    ).fetchall()
     return {asset_id: answer for asset_id, answer, _ in rows if answer is not None}
 
 
@@ -1887,38 +1926,54 @@ def set_suspect_status(
     So is one that a change journaled since `mark` is for, or one of its `partners`, since its status may be read
     before that change.
     """
-    owner = user.owner_id
-    changed: list[str] = []
-    stamp = now()
-    seen = seen or {}
+    bulk = len(set(asset_ids)) > 1 if bulk is None else bulk
     with _writing(user.config_dir) as conn:
-        moved = _changed_since(conn, owner, mark)
-        for asset_id in asset_ids:
-            if asset_id in blocked or asset_id in moved or not moved.isdisjoint(partners.get(asset_id, ())):
-                continue
-            cursor = conn.execute(
-                "UPDATE orientation_suspects SET status = ?, updated_at = ? "
-                "WHERE owner_id = ? AND asset_id = ? AND status <> ?",
-                (status, stamp, owner, asset_id, status),
+        moved = _changed_since(conn, user.owner_id, mark)
+        held = {
+            asset_id
+            for asset_id in asset_ids
+            if asset_id in blocked or asset_id in moved or not moved.isdisjoint(partners.get(asset_id, ()))
+        }
+        wanted = [asset_id for asset_id in asset_ids if asset_id not in held]
+        return _set_status_on(conn, user.owner_id, wanted, status, client, seen or {}, answer, bulk, now())
+
+
+def _set_status_on(
+    conn: sqlite3.Connection,
+    owner: str,
+    asset_ids: Sequence[str],
+    status: str,
+    client: Client,
+    seen: Mapping[str, Seen],
+    answer: DismissAnswer,
+    bulk: bool,
+    stamp: str,
+) -> list[str]:
+    """Set and record the status of each asset not already in it, in the caller's write transaction."""
+    changed: list[str] = []
+    for asset_id in asset_ids:
+        cursor = conn.execute(
+            "UPDATE orientation_suspects SET status = ?, updated_at = ? "
+            "WHERE owner_id = ? AND asset_id = ? AND status <> ?",
+            (status, stamp, owner, asset_id, status),
+        )
+        if cursor.rowcount:
+            changed.append(asset_id)
+            conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, asset_id))
+    if status == "dismissed":
+        records = [
+            Decision(
+                "turn",
+                "dismiss",
+                _shown_detail(conn, owner, asset_id, seen.get(asset_id, Seen()), {"answer": answer}),
+                client,
+                bulk,
             )
-            if cursor.rowcount:
-                changed.append(asset_id)
-                conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, asset_id))
-        bulk = len(set(asset_ids)) > 1 if bulk is None else bulk
-        if status == "dismissed":
-            records = [
-                Decision(
-                    "turn",
-                    "dismiss",
-                    _shown_detail(conn, owner, asset_id, seen.get(asset_id, Seen()), {"answer": answer}),
-                    client,
-                    bulk,
-                )
-                for asset_id in changed
-            ]
-        else:
-            records = [Decision("turn", "restore", {"asset_id": asset_id}, client, bulk) for asset_id in changed]
-        record_decisions(conn, owner, records, stamp)
+            for asset_id in changed
+        ]
+    else:
+        records = [Decision("turn", "restore", {"asset_id": asset_id}, client, bulk) for asset_id in changed]
+    record_decisions(conn, owner, records, stamp)
     return changed
 
 
@@ -1933,17 +1988,16 @@ class TurnItem:
 
 @dataclass(frozen=True)
 class AcceptedTurn(TurnItem):
-    """One stored accepted turn. Ids follow the order of acceptance, and `bulk` marks one a bulk accept took."""
+    """One stored accepted turn. Ids follow the order of acceptance."""
 
     id: int
-    bulk: bool
     acceptances: int
 
 
 _TURN_MATCH = "owner_id = ? AND asset_id = ? AND turn = ? AND edits_fingerprint = ?"
 _INSERT_TURN = (
     "INSERT INTO accepted_turns (owner_id, asset_id, turn, edits_fingerprint, bulk, accepted_at) "
-    "SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS "
+    "SELECT ?1, ?2, ?3, ?4, 0, ?5 WHERE EXISTS "
     "(SELECT 1 FROM orientation_suspects WHERE owner_id = ?1 AND asset_id = ?2 AND status = 'pending')"
 )
 
@@ -1957,11 +2011,11 @@ def accepted_turns(user: UserState) -> list[AcceptedTurn]:
     owner = user.owner_id
     with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            "SELECT asset_id, turn, edits_fingerprint, id, bulk, acceptances FROM accepted_turns "
+            "SELECT asset_id, turn, edits_fingerprint, id, acceptances FROM accepted_turns "
             "WHERE owner_id = ? ORDER BY id",
             (owner,),
         ).fetchall()
-    return [AcceptedTurn(str(row[0]), int(row[1]), str(row[2]), int(row[3]), bool(row[4]), int(row[5])) for row in rows]
+    return [AcceptedTurn(str(row[0]), int(row[1]), str(row[2]), int(row[3]), int(row[4])) for row in rows]
 
 
 def stored_turns(user: UserState, items: Sequence[TurnItem]) -> set[TurnItem]:
@@ -1971,10 +2025,10 @@ def stored_turns(user: UserState, items: Sequence[TurnItem]) -> set[TurnItem]:
 
 
 def _accepted(
-    conn: sqlite3.Connection, owner_id: str, item: TurnItem, client: Client, seen: Mapping[str, Seen], bulk: bool
+    conn: sqlite3.Connection, owner_id: str, item: TurnItem, client: Client, seen: Mapping[str, Seen]
 ) -> Decision:
     detail = _shown_detail(conn, owner_id, item.asset_id, seen.get(item.asset_id, Seen()), {"turn": item.turn})
-    return Decision("turn", "accept", detail, client, bulk)
+    return Decision("turn", "accept", detail, client, bulk=False)
 
 
 def _taken_back(asset_id: str, turn: int, client: Client, bulk: bool) -> Decision:
@@ -1986,78 +2040,72 @@ def accept_turn(
 ) -> bool:
     """Store a turn the user accepted, replacing the asset's earlier one, and return False where it is not pending.
 
-    The same turn accepted again keeps its place, and one a bulk accept took becomes the user's own.
+    The same turn accepted again keeps its place, and one an earlier version's bulk accept took becomes the user's own.
     It is recorded, unless the turn is held and the photo's last answer is the user's own accept of it.
     """
-    owner = user.owner_id
-    seen = seen or {}
     with _writing(user.config_dir) as conn:
-        kept = conn.execute(
-            f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
-            (owner, *_turn_key(item)),
-        )
-        if kept.rowcount:
-            if _last_answer(conn, owner, item.asset_id) != ("accept", 0, item.turn, item.edits_fingerprint):
-                record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)])
-            return True
-        conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, item.asset_id))
-        stamp = now()
-        stored = bool(conn.execute(_INSERT_TURN, (owner, *_turn_key(item), 0, stamp)).rowcount)
-        if stored:
-            record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)], stamp)
-        return stored
+        return _accept_turn_on(conn, user.owner_id, item, client, seen or {}, now())
 
 
-def replace_bulk_turns(
+def _accept_turn_on(
+    conn: sqlite3.Connection,
+    owner: str,
+    item: TurnItem,
+    client: Client,
+    seen: Mapping[str, Seen],
+    stamp: str,
+) -> bool:
+    """`accept_turn` in the caller's write transaction."""
+    kept = conn.execute(
+        f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
+        (owner, *_turn_key(item)),
+    )
+    if kept.rowcount:
+        if _last_answer(conn, owner, item.asset_id) != ("accept", 0, item.turn, item.edits_fingerprint):
+            record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen)], stamp)
+        return True
+    conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, item.asset_id))
+    stored = bool(conn.execute(_INSERT_TURN, (owner, *_turn_key(item), stamp)).rowcount)
+    if stored:
+        record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen)], stamp)
+    return stored
+
+
+def correct_answer(
     user: UserState,
-    items: Sequence[TurnItem],
-    client: Client = "script",
-    seen: Mapping[str, Seen] | None = None,
-    named: Sequence[TurnItem] | None = None,
-    stale: Sequence[TurnItem] = (),
-) -> None:
-    """Replace the turns an earlier bulk accept took with these, in one transaction, leaving each of the user's own.
+    asset_id: str,
+    answer: DismissAnswer | int,
+    edits_fingerprint: str,
+    partners: Collection[str],
+    mark: ChangeMark,
+    client: Client,
+    seen: Mapping[str, Seen],
+) -> bool:
+    """Replace a dismissed photo's answer in one transaction, recorded as a restore and then the new answer.
 
-    One of the user's own named again counts as accepted again.
-    `named` holds every turn the request named, those the server found stale among them, and None takes `items`.
-    `stale` holds the stored turns that are out of date, which are dropped with no record.
-    Any other turn the request no longer names is recorded as taken back where it is dropped.
-    Then each one new to the set, or no longer the photo's last answer, is recorded as accepted.
+    True where the photo now holds the answer, one it already held included, which writes nothing.
+    False, with nothing written, where it does not show dismissed, or a change journaled since `mark` is for it.
     """
     owner = user.owner_id
     stamp = now()
-    seen = seen or {}
-    wanted = {(item.asset_id, item.turn) for item in (items if named is None else named)}
-    held = "SELECT asset_id, turn, edits_fingerprint FROM accepted_turns WHERE owner_id = ? AND bulk = 1 ORDER BY id"
     with _writing(user.config_dir) as conn:
-        before = [(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held, (owner,)).fetchall()]
-        conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND bulk = 1", (owner,))
-        conn.executemany(
-            f"UPDATE accepted_turns SET acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
-            [(owner, *_turn_key(item)) for item in items],
-        )
-        conn.executemany(
-            f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE owner_id = ?1 AND asset_id = ?2)",
-            [(owner, *_turn_key(item), 1, stamp) for item in items],
-        )
-        outdated = {_turn_key(item) for item in stale}
-        records = [
-            _taken_back(key[0], key[1], client, True) for key in before if key[:2] not in wanted and key not in outdated
-        ]
-        added = {(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held, (owner,)).fetchall()} - set(
-            before
-        )
-        for item in items:
-            if (
-                conn.execute(f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH}", (owner, *_turn_key(item))).fetchone()
-                is None
-            ):
-                continue
-            last = _last_answer(conn, owner, item.asset_id)
-            stands = last is not None and (last[0], last[2], last[3]) == ("accept", item.turn, item.edits_fingerprint)
-            if _turn_key(item) in added or not stands:
-                records.append(_accepted(conn, owner, item, client, seen, True))
-        record_decisions(conn, owner, records, stamp)
+        row = _suspect(conn, owner, asset_id)
+        moved = _changed_since(conn, owner, mark)
+        if row is None or asset_id in moved or not moved.isdisjoint(partners):
+            return False
+        if row.status != "dismissed":
+            if isinstance(answer, str):
+                return False
+            own = f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH} AND bulk = 0"
+            return conn.execute(own, (owner, asset_id, answer, edits_fingerprint)).fetchone() is not None
+        if _dismiss_answers_on(conn, owner, [asset_id]).get(asset_id) == answer:
+            return True
+        _set_status_on(conn, owner, [asset_id], "pending", client, seen, "upright", False, stamp)
+        if isinstance(answer, str):
+            _set_status_on(conn, owner, [asset_id], "dismissed", client, seen, answer, False, stamp)
+        elif not _accept_turn_on(conn, owner, TurnItem(asset_id, answer, edits_fingerprint), client, seen, stamp):
+            raise sqlite3.IntegrityError("A restored photo took no turn")
+        return True
 
 
 def remove_turns(user: UserState, asset_ids: Sequence[str], client: Client = "script") -> int:
@@ -2704,102 +2752,6 @@ def unpair(user: UserState, asset_ids: list[str]) -> list[str]:
     return changed
 
 
-@dataclass(frozen=True)
-class ClipClassifier:
-    """One stored CLIP turn classifier, with its weights as the little-endian float64 bytes the scan packs."""
-
-    id: int
-    model_name: str
-    immich_version: str
-    dimension: int
-    weights: bytes
-    reference_json: str
-    sample_count: int
-    holdout_accuracy: float
-    trained_at: str
-
-
-_CLASSIFIER_COLUMNS = (
-    "id, model_name, immich_version, dimension, weights, reference_json, sample_count, holdout_accuracy, trained_at"
-)
-
-
-def clip_classifier(user: UserState, model_name: str, immich_version: str) -> ClipClassifier | None:
-    """The newest classifier stored for the model and server version, or None where there is none."""
-    owner = user.owner_id
-    with closing(open_state(user.config_dir)) as conn:
-        row = conn.execute(
-            f"SELECT {_CLASSIFIER_COLUMNS} FROM clip_classifiers "
-            "WHERE owner_id = ? AND model_name = ? AND immich_version = ? "
-            "ORDER BY id DESC LIMIT 1",
-            (owner, model_name, immich_version),
-        ).fetchone()
-    return None if row is None else ClipClassifier(*row)
-
-
-def latest_clip_classifier(user: UserState) -> ClipClassifier | None:
-    """The most recently trained classifier of any key, which the idle document shows."""
-    owner = user.owner_id
-    with closing(open_state(user.config_dir)) as conn:
-        row = conn.execute(
-            f"SELECT {_CLASSIFIER_COLUMNS} FROM clip_classifiers WHERE owner_id = ? ORDER BY id DESC LIMIT 1", (owner,)
-        ).fetchone()
-    return None if row is None else ClipClassifier(*row)
-
-
-def store_clip_classifier(
-    user: UserState,
-    model_name: str,
-    immich_version: str,
-    dimension: int,
-    weights: bytes,
-    reference_json: str,
-    sample_count: int,
-    holdout_accuracy: float,
-) -> int:
-    """Store a classifier and drop the ones it replaces for the same key, with their checks, in one transaction.
-
-    The old one stays until this commits, so a failed retrain leaves it in place.
-    """
-    owner = user.owner_id
-    with closing(open_state(user.config_dir)) as conn, conn:
-        columns = _CLASSIFIER_COLUMNS.removeprefix("id, ")
-        cursor = conn.execute(
-            f"INSERT INTO clip_classifiers (owner_id, {columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                owner,
-                model_name,
-                immich_version,
-                dimension,
-                weights,
-                reference_json,
-                sample_count,
-                holdout_accuracy,
-                now(),
-            ),
-        )
-        stored = int(cursor.lastrowid or 0)
-        replaced = (
-            "SELECT id FROM clip_classifiers WHERE owner_id = ? AND model_name = ? AND immich_version = ? AND id <> ?"
-        )
-        arguments = (owner, model_name, immich_version, stored)
-        conn.execute(f"DELETE FROM clip_checks WHERE classifier_id IN ({replaced})", arguments)
-        conn.execute(f"DELETE FROM clip_classifiers WHERE id IN ({replaced})", arguments)
-    return stored
-
-
-def clip_checked_ids(user: UserState, classifier_id: int) -> set[str]:
-    """The assets stage 2 already checked with the classifier."""
-    owner = user.owner_id
-    with closing(open_state(user.config_dir)) as conn:
-        rows = conn.execute(
-            "SELECT asset_id FROM clip_checks "
-            "WHERE classifier_id = (SELECT id FROM clip_classifiers WHERE owner_id = ? AND id = ?)",
-            (owner, classifier_id),
-        ).fetchall()
-    return {str(row[0]) for row in rows}
-
-
 def _store_opinion(conn: sqlite3.Connection, owner_id: str, opinion: Opinion, stamp: str) -> None:
     """Store the opinion in place of the detector's earlier one of the photo."""
     conn.execute(
@@ -2847,64 +2799,6 @@ def turn_opinions(user: UserState, asset_ids: Collection[str]) -> dict[str, list
         return _opinions(conn, owner, asset_ids)
 
 
-def record_upright_opinions(user: UserState, opinions: Sequence[Opinion], fixed: set[str], mark: ChangeMark) -> None:
-    """Store stage 1's upright opinions of queued photos, in one transaction.
-
-    One is stored only for a photo whose row is pending, is not in `fixed`, and has no change journaled since the mark.
-    """
-    owner = user.owner_id
-    stamp = now()
-    with _writing(user.config_dir) as conn:
-        blocked = fixed | _changed_since(conn, owner, mark)
-        for opinion in opinions:
-            row = _suspect(conn, owner, opinion.asset_id)
-            if opinion.asset_id not in blocked and row is not None and row.status == "pending":
-                _store_opinion(conn, owner, opinion, stamp)
-
-
-def record_clip_check(
-    user: UserState,
-    classifier_id: int,
-    opinion: Opinion,
-    proposal: Proposal | None,
-    fixed: set[str],
-    mark: ChangeMark,
-) -> str | None:
-    """Write a candidate's check, opinion, and proposal in one transaction, and say what the proposal did.
-
-    The answer is added, updated, or kept, or None where the candidate had no proposal.
-    An asset with a change journaled since the mark gets neither the check nor the opinion, with or without a proposal.
-    A proposal for an asset in `fixed`, or for a row no longer pending, gets neither too.
-    A pending row that already has a turn keeps it, and the check and the opinion are written all the same.
-    A later scan considers again an asset that got neither.
-    """
-    owner = user.owner_id
-    stamp = now()
-    asset_id = opinion.asset_id
-    with closing(open_state(user.config_dir)) as conn:
-        _begin(conn)
-        try:
-            outcome: str | None = None
-            changed = _changed_since(conn, owner, mark)
-            judged = asset_id not in changed
-            if proposal is not None:
-                outcome = _add_one(conn, owner, proposal, fixed | changed, stamp)
-                row = _suspect(conn, owner, asset_id)
-                judged = asset_id not in fixed | changed and row is not None and row.status == "pending"
-            if judged:
-                conn.execute(
-                    "INSERT OR REPLACE INTO clip_checks (asset_id, classifier_id, best_turn, confidence, checked_at) "
-                    "SELECT ?, id, ?, ?, ? FROM clip_classifiers WHERE owner_id = ? AND id = ?",
-                    (asset_id, opinion.turn, opinion.confidence, stamp, owner, classifier_id),
-                )
-                _store_opinion(conn, owner, opinion, stamp)
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-    return outcome
-
-
 def record_rotation_look(
     user: UserState, opinion: Opinion, proposal: Proposal | None, fixed: set[str], mark: ChangeMark
 ) -> str | None:
@@ -2935,6 +2829,21 @@ def judged_ids(user: UserState, detector: str, revision: str) -> set[str]:
             (owner, detector, revision),
         ).fetchall()
     return {str(row[0]) for row in rows}
+
+
+def unqueued_opinions(user: UserState, detector: str, revision: str) -> list[Opinion]:
+    """The detector's opinions at the revision that name a turn, of photos with no row in the queue."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions m "
+            "WHERE owner_id = ? AND detector = ? AND turn <> 0 AND json_extract(detector_json, '$.revision') = ? "
+            "AND NOT EXISTS (SELECT 1 FROM orientation_suspects s "
+            "WHERE s.owner_id = m.owner_id AND s.asset_id = m.asset_id) "
+            "ORDER BY asset_id",
+            (owner, detector, revision),
+        ).fetchall()
+    return [opinion for held in _by_asset(rows).values() for opinion in held]
 
 
 def all_opinions(user: UserState) -> dict[str, list[Opinion]]:

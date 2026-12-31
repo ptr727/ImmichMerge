@@ -1,6 +1,5 @@
 """The photo analysis on stub photos, with drawn previews in place of Immich's."""
 
-import io
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -14,12 +13,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich, queue_row
-from support import KEY, make_env, user_state, wait_for
+from support import KEY, assert_timed, asset_id, make_env, png, user_state, wait_for
 from synthetic_images import textured_scene
 
 from immich_merge import photo_analysis, state
 from immich_merge.api import Dependencies, create_app
-from immich_merge.clip_scan import SKIP_RUN_LIMIT
+from immich_merge.background_scan import SKIP_RUN_LIMIT
 from immich_merge.config import SettingsStore
 from immich_merge.duplicate_engines import correlation
 from immich_merge.immich_client import ImageBytes, ImmichClient, ImmichError
@@ -33,16 +32,6 @@ from immich_merge.user_context import UserContext
 OWNER_A = "a1111111-1111-4111-8111-111111111111"
 OWNER_B = "b2222222-2222-4222-8222-222222222222"
 NEWER = "2025-05-05 05:05:05.000001+00"
-
-
-def asset_id(n: int) -> str:
-    return f"00000000-0000-4000-8000-{n:012d}"
-
-
-def png(image: Image.Image) -> bytes:
-    out = io.BytesIO()
-    image.save(out, "PNG")
-    return out.getvalue()
 
 
 PICTURE = textured_scene(1, 96, 64)
@@ -207,11 +196,15 @@ def test_stop_keeps_what_was_done_and_the_next_run_does_the_rest(library: Librar
     """The stop comes while the third preview is fetched, so it lands after that one request."""
     third = library.ids[2]
     library.images.hook = lambda asset: library.analysis.stop() if asset == third else None
-    assert counts(library.run()) == ("stopped", 3, 5, 0, 0)
+    stopped = library.run()
+    assert counts(stopped) == ("stopped", 3, 5, 0, 0)
+    assert_timed(stopped)
     assert library.images.fetched == library.ids[:3]
     assert sorted(library.rows()) == library.ids[:3]
     library.images.hook = lambda _asset: None
-    assert counts(library.run()) == ("finished", 2, 2, 3, 0)
+    finished = library.run()
+    assert counts(finished) == ("finished", 2, 2, 3, 0)
+    assert_timed(finished)
     assert library.images.fetched == library.ids[3:]
 
 
@@ -227,6 +220,7 @@ def test_a_crash_keeps_what_the_batch_had_done(library: Library) -> None:
     library.images.answers[library.ids[2]] = RuntimeError("boom")
     document = library.run()
     assert (document["state"], document["error"]) == ("failed", "The photo analysis crashed: RuntimeError")
+    assert_timed(document)
     assert sorted(library.rows()) == library.ids[:2]
 
 
@@ -435,13 +429,17 @@ def test_the_routes_start_read_and_stop_a_run_while_the_store_is_not_loaded(tmp_
             "skipped": 0,
             "waiting_for": [],
             "error": None,
+            "started_at": None,
+            "ended_at": None,
         }
         assert client.post("/api/analysis/stop", json={}).status_code == 409
         started = client.post("/api/analysis", json={})
         assert (started.status_code, started.json()["state"]) == (202, "running")
         assert client.post("/api/analysis", json={}).status_code == 409
         wait_for(lambda: client.get("/api/analysis").json()["waiting_for"] != [], what="the wait")
-        assert client.post("/api/analysis/stop", json={}).status_code == 200
+        other = client.post("/api/analysis/stop", json={"run": "0" * 32})
+        assert (other.status_code, other.json()["detail"]) == (409, "Another photo analysis is running")
+        assert client.post("/api/analysis/stop", json={"run": started.json()["run"]}).status_code == 200
         wait_for(lambda: client.get("/api/analysis").json()["state"] == "stopped", what="the stop")
         stub.queues = []
         assert client.post("/api/analysis", json={}).status_code == 202

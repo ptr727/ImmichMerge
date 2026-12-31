@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import psycopg
@@ -38,7 +38,6 @@ from immich_merge.immich_schema import (
     PERSON_FACES_SQL,
     SMART_SEARCH_BY_ID_COPY_SQL,
     SMART_SEARCH_COPY_SQL,
-    SMART_SEARCH_COUNT_SQL,
     SMART_SEARCH_SAMPLE_SQL,
     connect_read_only,
 )
@@ -492,6 +491,26 @@ def embedding_chunks(
         yield EmbeddingChunk(ids, np.stack(vectors))
 
 
+class EmbeddingReads(Protocol):
+    """The owner-scoped database reads of a scan, over the admitted assets that have an embedding and no edit."""
+
+    def smart_search_state(self) -> str:
+        """Whether `smart_search` is granted, missing, or not granted."""
+        ...
+
+    def sample(self, size: int, seed: int | str = 0) -> list[str]:
+        """Up to `size` of their ids, in an order that one seed repeats."""
+        ...
+
+    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
+        """The stored embeddings of the named assets."""
+        ...
+
+    def stream(self, rows: int) -> Generator[EmbeddingChunk]:
+        """Every embedding in chunks of at most `rows`."""
+        ...
+
+
 class SmartSearchReads:
     """The owner's CLIP embeddings from `smart_search`, over a read-only session for each call.
 
@@ -501,12 +520,6 @@ class SmartSearchReads:
     def __init__(self, url: str, owner: str) -> None:
         self._url = url
         self._owner = check_uuid(owner, "the owner id")
-
-    def count(self) -> int:
-        """How many admitted assets with no edit have a `smart_search` row."""
-        with connect_read_only(self._url) as conn:
-            row = conn.execute(SMART_SEARCH_COUNT_SQL, (self._owner,)).fetchone()
-        return int(row[0]) if row else 0
 
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         """Up to `size` of those assets' ids, chosen by a hash of each id and the seed, so one seed repeats."""

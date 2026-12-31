@@ -42,7 +42,7 @@ PERSON_1, PERSON_2, PERSON_3 = (f"d0000000-0000-4000-8000-00000000000{number}" f
 FACE_1 = "e0000000-0000-4000-8000-000000000001"
 ROTATE = [{"action": "rotate", "parameters": {"angle": 90}}]
 NO_MARK = ChangeMark(0, frozenset())
-MODEL, VERSION, ENGINE = "model-a", "4.0.0", "engine-a"
+VERSION, ENGINE = "4.0.0", "engine-a"
 OWNED = state._OWNED_TABLES  # pyright: ignore[reportPrivateUsage]
 VOLATILE = frozenset(
     {"id", "run_id", "created_at", "updated_at", "decided_at", "finished_at", "answered_at", "scored_at"}
@@ -51,12 +51,8 @@ VOLATILE = frozenset(
 
 
 def dump(config_dir: Path, owner: str, drop: frozenset[str] = frozenset()) -> dict[str, list[dict[str, Any]]]:
-    """Every row of one owner, the checks of the owner's classifiers included, without the columns in `drop`."""
+    """Every row of one owner, without the columns in `drop`."""
     queries = {table: f"SELECT * FROM {table} WHERE owner_id = ? ORDER BY rowid" for table in OWNED}
-    queries["clip_checks"] = (
-        "SELECT k.* FROM clip_checks k JOIN clip_classifiers c ON c.id = k.classifier_id "
-        "WHERE c.owner_id = ? ORDER BY k.rowid"
-    )
     found: dict[str, list[dict[str, Any]]] = {}
     with closing(open_state(config_dir)) as conn:
         conn.row_factory = sqlite3.Row
@@ -78,7 +74,6 @@ class World:
     change: int
     ready: int
     request: int
-    classifier: int
     turn: TurnItem
     turns: list[state.AcceptedTurn]
     pair: DuplicatePair
@@ -134,20 +129,19 @@ def seed(user: UserState, tag: str = "b") -> World:
     )
     state.set_ready(user, ready)
     state.flag_suspect(user, ASSET_5, "flag", seen=state.Seen(edits_fingerprint=tag))
-    state.replace_bulk_turns(user, [TurnItem(ASSET_2, 180, "print")])
+    state.accept_turn(user, TurnItem(ASSET_2, 180, "print"))
     state.add_dismissal(user, PERSON_1, "person", PERSON_3)
     state.set_schedule_watermark(user, "2030-01-01T00:00:00Z")
     state.add_dismissal(user, PERSON_1, "person", PERSON_2)
     state.add_confirmations(user, PERSON_1, {FACE_1: {}})
-    classifier = state.store_clip_classifier(user, MODEL, VERSION, 4, b"w", "{}", 100, 0.9)
-    state.record_clip_check(user, classifier, _opinion(ASSET_2, 0), None, set(), state.change_mark(user))
+    state.record_rotation_look(user, _rotation_opinion(ASSET_2, 0), None, set(), state.change_mark(user))
     pair = DuplicatePair(ASSET_1, ASSET_2, "clip", 0.99, (4, 3), (4, 3), "{}", ENGINE)
     state.store_duplicate_pair(user, pair)
     state.answer_duplicate_pair(user, ASSET_1, ASSET_2, "same")
     state.take_duplicate_seed(user)
     state.advance_rotation_mark(user, "revision", 0.25)
     state.store_features(user, [_features(ASSET_1), _features(ASSET_2, "broken")])
-    return World(merge, move, open_run, change, ready, request, classifier, turn, state.accepted_turns(user), pair)
+    return World(merge, move, open_run, change, ready, request, turn, state.accepted_turns(user), pair)
 
 
 def diverge(user: UserState) -> None:
@@ -157,10 +151,6 @@ def diverge(user: UserState) -> None:
 
 def _decision(candidate: str) -> state.Decision:
     return state.Decision("person", "merge", state.pair_detail(PERSON_1, "person", candidate), "page")
-
-
-def _opinion(asset_id: str, turn: int) -> state.Opinion:
-    return state.Opinion(asset_id, "clip", turn, None, "print", {"name": "clip"})
 
 
 def _rotation_opinion(asset_id: str, turn: int) -> state.Opinion:
@@ -201,8 +191,6 @@ CALLS: dict[str, list[Call]] = {
     "clear_confirmations": [lambda u, w: state.clear_confirmations(u, PERSON_1, [FACE_1])],
     "clear_dismissal": [lambda u, w: state.clear_dismissal(u, PERSON_2, "person", PERSON_1)],
     "clear_dismissals": [lambda u, w: state.clear_dismissals(u, PERSON_1)],
-    "clip_checked_ids": [lambda u, w: state.clip_checked_ids(u, w.classifier)],
-    "clip_classifier": [lambda u, w: state.clip_classifier(u, MODEL, VERSION)],
     "confirmed_faces": [lambda u, w: state.confirmed_faces(u, PERSON_1)],
     "dismiss_answers": [lambda u, w: state.dismiss_answers(u, [ASSET_3])],
     "dismissed_for": [
@@ -239,7 +227,6 @@ CALLS: dict[str, list[Call]] = {
     "later_moves": [lambda u, w: state.later_moves(u, 0)],
     "holding_ids": [lambda u, w: state.holding_ids(u)],
     "holding_sources": [lambda u, w: state.holding_sources(u)],
-    "latest_clip_classifier": [lambda u, w: state.latest_clip_classifier(u)],
     "list_changes": [
         lambda u, w: state.list_changes(u, None, 10),
         lambda u, w: state.list_changes(u, ASSET_4, 10),
@@ -252,15 +239,10 @@ CALLS: dict[str, list[Call]] = {
     "move_undo_state": [lambda u, w: state.move_undo_state(u, w.move)],
     "open_detection_requests": [lambda u, w: state.open_detection_requests(u, ASSET_1, None)],
     "pair_rows": [lambda u, w: state.pair_rows(u, ASSET_1)],
-    "record_clip_check": [
-        lambda u, w: state.record_clip_check(u, w.classifier, _opinion(ASSET_4, 0), None, set(), NO_MARK),
-        lambda u, w: state.record_clip_check(
-            u, w.classifier, _opinion(ASSET_4, 90), Proposal(ASSET_4, "clip", None, 90, 0.9), set(), NO_MARK
-        ),
-    ],
     "all_opinions": [lambda u, w: state.all_opinions(u)],
     "advance_rotation_mark": [lambda u, w: state.advance_rotation_mark(u, "revision", 0.5)],
     "judged_ids": [lambda u, w: state.judged_ids(u, "rotation", "revision")],
+    "unqueued_opinions": [lambda u, w: state.unqueued_opinions(u, "rotation", "revision")],
     "record_rotation_look": [
         lambda u, w: state.record_rotation_look(u, _rotation_opinion(ASSET_4, 0), None, set(), NO_MARK),
         lambda u, w: state.record_rotation_look(
@@ -268,11 +250,7 @@ CALLS: dict[str, list[Call]] = {
         ),
     ],
     "rotation_mark": [lambda u, w: state.rotation_mark(u)],
-    "record_upright_opinions": [
-        lambda u, w: state.record_upright_opinions(u, [_opinion(ASSET_1, 0), _opinion(ASSET_2, 0)], set(), NO_MARK)
-    ],
     "remove_turns": [lambda u, w: state.remove_turns(u, [ASSET_1])],
-    "replace_bulk_turns": [lambda u, w: state.replace_bulk_turns(u, [w.turn])],
     "save_merge_results": [lambda u, w: state.save_merge_results(u, w.open_run, {"changed": True})],
     "schedule_watermark": [lambda u, w: state.schedule_watermark(u)],
     "set_change_outcome": [lambda u, w: state.set_change_outcome(u, w.change, "unknown", "detail", w.turn)],
@@ -282,6 +260,10 @@ CALLS: dict[str, list[Call]] = {
         lambda u, w: state.set_ready(u, w.ready),
     ],
     "set_schedule_watermark": [lambda u, w: state.set_schedule_watermark(u, "2031-01-01T00:00:00Z")],
+    "correct_answer": [
+        lambda u, w: state.correct_answer(u, ASSET_3, "unclear", "b", set(), NO_MARK, "page", {}),
+        lambda u, w: state.correct_answer(u, ASSET_3, 90, "b", set(), NO_MARK, "page", {}),
+    ],
     "set_suspect_status": [
         lambda u, w: state.set_suspect_status(u, [ASSET_1], "dismissed", set(), {}, NO_MARK),
         lambda u, w: state.set_suspect_status(u, [ASSET_3], "pending", set(), {}, NO_MARK),
@@ -290,9 +272,6 @@ CALLS: dict[str, list[Call]] = {
         lambda u, w: quiet(state.start_merge(u, PERSON_1, {}, "live", {}, unconfirmed=[FACE_1])),
         lambda u, w: quiet(state.start_merge(u, PERSON_1, {}, "live", {}, released_run=w.move)),
         lambda u, w: quiet(state.start_merge(u, PERSON_1, {}, "live", {}, dismissed=[FACE_1])),
-    ],
-    "store_clip_classifier": [
-        lambda u, w: quiet(state.store_clip_classifier(u, MODEL, VERSION, 4, b"x", "{}", 100, 0.8))
     ],
     "store_duplicate_pair": [lambda u, w: state.store_duplicate_pair(u, w.pair)],
     "stored_turns": [lambda u, w: state.stored_turns(u, [w.turn])],
@@ -416,7 +395,7 @@ def test_two_owners_with_the_same_keys_do_not_touch_each_other(tmp_path: Path, c
     first = dump(tmp_path, OWNER_A)
     seed(UserState(tmp_path, OWNER_B))
     assert dump(tmp_path, OWNER_A) == first
-    differs = VOLATILE | {"owner_id", "classifier_id", "detail_json", "payload_json"}
+    differs = VOLATILE | {"owner_id", "detail_json", "payload_json"}
     for table, rows in dump(tmp_path, OWNER_B, differs).items():
         assert rows, table
         assert rows == [{name: row[name] for name in row if name not in differs} for row in first[table]], table
@@ -475,8 +454,11 @@ def indexes(conn: sqlite3.Connection) -> set[str]:
     return {row[0] for row in conn.execute(query)}
 
 
-def test_the_owner_migration_keeps_every_row_unclaimed(tmp_path: Path) -> None:
+def test_the_owner_migration_keeps_every_row_unclaimed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     version_fourteen(tmp_path)
+    # A later migration drops two of these tables, so the database is read as it stands before that one.
+    removal = next(number for number, script in enumerate(state.MIGRATIONS) if "DROP TABLE clip_checks" in script)
+    monkeypatch.setattr(state, "MIGRATIONS", state.MIGRATIONS[:removal])
     before = rows_of(tmp_path)
     with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
         earlier = indexes(conn)
@@ -529,7 +511,11 @@ def test_an_old_database_is_served_while_immich_is_down_and_claimed_at_the_first
     assert (user.owner_id, held.owner_id) == (OWNER_A, OWNER_A)
     assert state.confirmed_faces(held, "p") == {"f"}
     claimed = dump(tmp_path, OWNER_A)
-    assert [table for table, rows in claimed.items() if not rows] == ["rotation_marks", "photo_features"]
+    assert [table for table, rows in claimed.items() if not rows] == [
+        "turn_opinions",
+        "rotation_marks",
+        "photo_features",
+    ]
     assert not any(dump(tmp_path, UNCLAIMED).values())
     with closing(open_state(tmp_path)) as conn:
         stored = conn.execute("SELECT key_sha256, owner_id FROM key_owners").fetchall()

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { DENSITIES, type Density } from "./CandidateGrid";
 import { chip, Segmented } from "./controls";
 import { PanelIcon } from "./icons";
@@ -19,6 +19,40 @@ export function CardSizeControl({ value, onChange, noun }: { value: Density; onC
       }))}
     />
   );
+}
+
+// The browser keeps a page's card size under its own key.
+export function useStoredDensity(key: string): [Density, (density: Density) => void] {
+  const [density, setDensity] = useState<Density>(() => {
+    try {
+      const stored = window.localStorage.getItem(key);
+      return stored !== null && Object.hasOwn(DENSITIES, stored) ? (stored as Density) : "medium";
+    } catch {
+      // Storage the browser refuses leaves the default.
+      return "medium";
+    }
+  });
+  const keep = useCallback(
+    (next: Density) => {
+      setDensity(next);
+      try {
+        window.localStorage.setItem(key, next);
+      } catch {
+        // The choice then lasts as long as the page.
+      }
+    },
+    [key],
+  );
+  return [density, keep];
+}
+
+// Whether at least half of the element shows in the grid, or a taller one fills at least half of the grid.
+// An element with no height counts as shown.
+export function inSight(element: Element, grid: Element): boolean {
+  const box = element.getBoundingClientRect();
+  const frame = grid.getBoundingClientRect();
+  const shown = Math.min(box.bottom, frame.bottom, window.innerHeight) - Math.max(box.top, frame.top, 0);
+  return box.height === 0 || shown >= Math.min(box.height, frame.height) / 2;
 }
 
 export function InspectorToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {

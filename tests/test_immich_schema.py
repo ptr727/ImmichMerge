@@ -229,7 +229,6 @@ def test_the_orientation_tabs_columns_are_required_and_named_when_missing() -> N
         "PHOTOS_SQL",
         "PHOTOS_BY_SHA1_SQL",
         "PREVIEW_VERSIONS_SQL",
-        "SMART_SEARCH_COUNT_SQL",
         "SMART_SEARCH_SAMPLE_SQL",
         "SMART_SEARCH_COPY_SQL",
         "SMART_SEARCH_BY_ID_COPY_SQL",
@@ -248,7 +247,6 @@ def test_each_orientation_query_is_scoped_to_one_owner(name: str) -> None:
         "ORIENTATION_NEWEST_SQL",
         "ORIENTATION_IDS_SQL",
         "DUPLICATE_IMAGES_SQL",
-        "SMART_SEARCH_COUNT_SQL",
         "SMART_SEARCH_SAMPLE_SQL",
         "SMART_SEARCH_COPY_SQL",
         "SMART_SEARCH_BY_ID_COPY_SQL",
@@ -345,7 +343,6 @@ def test_a_missing_smart_search_does_not_fail_the_required_schema() -> None:
 
 def test_the_smart_search_queries_admit_what_the_orientation_queue_admits_and_no_edited_asset() -> None:
     for query in (
-        immich_schema.SMART_SEARCH_COUNT_SQL,
         immich_schema.SMART_SEARCH_SAMPLE_SQL,
         immich_schema.SMART_SEARCH_COPY_SQL,
         immich_schema.SMART_SEARCH_BY_ID_COPY_SQL,

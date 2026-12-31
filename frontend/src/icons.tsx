@@ -72,6 +72,25 @@ export const ChevronIcon = ({ className }: IconProps) => (
   </Svg>
 );
 
+export const RefreshIcon = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+    <path d="M13.5 2v3h-3" />
+  </Svg>
+);
+
+export const ChevronLeftIcon = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M10 3L5 8l5 5" />
+  </Svg>
+);
+
+export const ChevronRightIcon = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M6 3l5 5-5 5" />
+  </Svg>
+);
+
 export const PanelIcon = ({ className }: IconProps) => (
   <Svg className={className}>
     <rect x="2" y="3" width="12" height="10" rx="1.5" />

@@ -7,13 +7,13 @@ from typing import Any
 
 import pytest
 from stub_immich import StubAsset, StubImmich
-from support import user_state
+from support import assert_timed, asset_id, user_state
 
 from immich_merge import rotation_model, rotation_scan, state
-from immich_merge.clip_detector import ImageDecodeError
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImageBytes, ImmichClient, ImmichError
-from immich_merge.orientation import Orientation, Source, SuspectError
+from immich_merge.media import ImageDecodeError
+from immich_merge.orientation import Orientation, SuspectError
 from immich_merge.rotation_model import Judgment, RotationModelError
 from immich_merge.rotation_scan import RotationEnvironment, RotationScan, position
 from immich_merge.state import NewChange, Proposal
@@ -22,10 +22,6 @@ UPRIGHT = Judgment(0, None)
 SIDEWAYS = Judgment(90, 0.9)
 UNSURE = Judgment(180, 0.2)
 ROTATE: list[dict[str, Any]] = [{"action": "rotate", "parameters": {"angle": 90}}]
-
-
-def asset_id(n: int) -> str:
-    return f"00000000-0000-4000-8000-{n:012d}"
 
 
 class FakeImages:
@@ -137,7 +133,7 @@ def test_a_scan_proposes_above_the_threshold_and_keeps_an_opinion_of_every_photo
     document = library.run()
     assert (document["state"], document["error"]) == ("finished", None)
     assert (document["done"], document["total"], document["added"], document["unscored"]) == (8, 8, 1, 0)
-    assert (document["waiting"], document["limit"], document["unavailable"]) == (1, 300, None)
+    assert (document["started_by"], document["unavailable"]) == ("person", None)
     assert library.rows() == {sideways: ("rotation", 90, 0.9)}
     (row,) = state.suspects(user_state(library.config_dir))
     assert row.proposal_fingerprint == edits_fingerprint([])
@@ -219,17 +215,15 @@ def test_the_card_of_an_edited_photo_shows_no_opinion_of_the_unedited_picture(li
     assert [(entry["asset_id"], entry["opinions"]) for entry in listed] == [(edited, [])]
 
 
-def test_a_photo_answered_above_the_mark_still_gets_its_opinion(
-    library: Library, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_photo_answered_above_the_mark_still_gets_its_opinion(library: Library) -> None:
     first, answered = library.order[0], library.order[5]
     library.model.answers = {each: SIDEWAYS for each in library.ids}
-    monkeypatch.setattr(rotation_scan, "LIMIT", 1)
+    library.images.failures = {library.order[1]: ImmichError("refused", None)}
     library.run()
     assert library.mark() == position(first)
+    library.images.failures = {}
     library.queue_photos(answered)
     library.queue.dismiss([answered, first])
-    monkeypatch.setattr(rotation_scan, "LIMIT", 300)
     library.run()
     assert library.mark() == position(library.order[7])
     assert answered in library.opinions()
@@ -304,7 +298,7 @@ def test_a_scan_of_an_empty_library_stores_no_mark(tmp_path: Path) -> None:
     assert library.mark() is None
 
 
-def test_ten_skips_in_a_row_end_the_scan_with_the_mark_before_them(tmp_path: Path) -> None:
+def test_ten_skips_in_a_row_end_the_scan_with_the_mark_past_them(tmp_path: Path) -> None:
     library = Library(tmp_path, 14)
     library.images.failures = {each: ImmichError("broken", 500) for each in library.order[2:]}
     document = library.run()
@@ -312,7 +306,22 @@ def test_ten_skips_in_a_row_end_the_scan_with_the_mark_before_them(tmp_path: Pat
     assert "10 photos in a row" in document["error"]
     assert document["unscored"] == 10
     assert len(library.images.fetched) == 12
-    assert library.mark() == position(library.order[1])
+    assert library.mark() == position(library.order[11])
+
+
+def test_the_scan_after_ten_skips_goes_past_them_and_tries_them_again(tmp_path: Path) -> None:
+    library = Library(tmp_path, 14)
+    broken = library.order[2:12]
+    library.images.failures = {each: ImmichError("broken", 500) for each in broken}
+    assert library.run()["state"] == "failed"
+    library.images.fetched.clear()
+    document = library.run()
+    assert (document["state"], document["unscored"]) == ("finished", len(broken))
+    assert library.images.fetched == library.order[2:]
+    assert set(library.opinions()) == set(library.ids) - set(broken)
+    library.images.failures = {}
+    library.run()
+    assert set(library.opinions()) == set(library.ids)
 
 
 def test_the_retries_of_skips_the_mark_passed_do_not_end_a_scan(tmp_path: Path) -> None:
@@ -365,7 +374,7 @@ def test_an_immich_that_fails_every_photo_ends_the_scan_in_the_rest(tmp_path: Pa
     library.images.failures = {each: ImmichError("broken", 500) for each in library.ids}
     document = library.run()
     assert (document["state"], document["unscored"]) == ("failed", 20)
-    assert library.mark() is None
+    assert library.mark() == position(library.images.fetched[-1])
 
 
 def test_the_mark_never_moves_down_within_a_revision(tmp_path: Path) -> None:
@@ -380,96 +389,8 @@ def test_an_immich_that_answers_nothing_ends_the_scan(library: Library) -> None:
     document = library.run()
     assert document["state"] == "failed"
     assert document["error"] == "Immich failed: refused"
+    assert_timed(document)
     assert library.mark() == position(library.order[0])
-
-
-def test_the_scan_pauses_while_the_limit_of_its_proposals_waits(
-    library: Library, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(rotation_scan, "LIMIT", 3)
-    library.model.answers = {each: SIDEWAYS for each in library.ids}
-    document = library.run()
-    assert document["state"] == "finished"
-    assert document["error"].startswith("3 of its proposals wait for an answer")
-    assert (document["added"], document["waiting"], document["done"]) == (3, 3, 3)
-    assert library.mark() == position(library.order[2])
-
-    library.queue_photos(library.order[5])
-    library.images.fetched.clear()
-    document = library.run()
-    assert library.images.fetched == [library.order[5]]
-    assert document["error"].startswith("4 of its proposals wait")
-
-    library.queue.dismiss(library.order[:2])
-    library.images.fetched.clear()
-    document = library.run()
-    assert library.images.fetched == [library.order[3]]
-    assert document["waiting"] == 3
-
-
-def test_a_proposal_the_user_can_no_longer_answer_does_not_hold_the_pause(
-    library: Library, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(rotation_scan, "LIMIT", 2)
-    library.model.answers = {each: SIDEWAYS for each in library.ids}
-    library.run()
-    trashed, fixed = library.order[:2]
-    library.stub.assets[trashed].trashed = True
-    library.journal(fixed, ROTATE)
-    library.stub.assets[fixed].edits = ROTATE
-    document = library.run()
-    assert document["added"] == 2
-    assert document["waiting"] == 2
-
-
-@pytest.mark.parametrize("dry_run", [False, True], ids=["live", "dry_run"])
-def test_an_accepted_photo_does_not_hold_the_pause(
-    library: Library, monkeypatch: pytest.MonkeyPatch, dry_run: bool
-) -> None:
-    monkeypatch.setattr(rotation_scan, "LIMIT", 3)
-    library.model.answers = {each: SIDEWAYS for each in library.ids}
-    assert library.run()["waiting"] == 3
-    accepted = library.order[:3]
-    for each in accepted:
-        library.queue.accept(each, 90, edits_fingerprint([]))
-        if dry_run:
-            library.journal(each, ROTATE, "simulated")
-    assert library.scan.document()["waiting"] == 0
-    document = library.run()
-    assert (document["added"], document["waiting"]) == (3, 3)
-
-
-@pytest.mark.parametrize(("judgment", "reads", "judged"), [(UPRIGHT, 1, 5), (SIDEWAYS, 2, 3)])
-def test_the_pause_reads_what_waits_once_a_batch_and_again_only_at_the_limit(
-    library: Library, monkeypatch: pytest.MonkeyPatch, judgment: Judgment, reads: int, judged: int
-) -> None:
-    monkeypatch.setattr(rotation_scan, "LIMIT", 3)
-    library.model.answers = {each: SIDEWAYS for each in library.ids}
-    library.run()
-    for each in library.order[:3]:
-        library.queue.accept(each, 90, edits_fingerprint([]))
-    library.model.answers = {each: judgment for each in library.ids}
-    calls: list[str] = []
-    waiting = Orientation.waiting
-
-    def counted(queue: Orientation, source: Source) -> int:
-        calls.append(source)
-        return waiting(queue, source)
-
-    monkeypatch.setattr(Orientation, "waiting", counted)
-    library.images.fetched.clear()
-    library.scan.begin()
-    library.scan.join(30)
-    assert (len(library.images.fetched), len(calls)) == (judged, reads)
-
-
-def test_a_turn_accepted_against_other_edits_answers_nothing(library: Library) -> None:
-    target = library.order[0]
-    library.model.answers = {target: SIDEWAYS}
-    library.run()
-    library.queue.accept(target, 90, edits_fingerprint([]))
-    library.stub.assets[target].edits = ROTATE
-    assert library.scan.document()["waiting"] == 1
 
 
 @pytest.mark.parametrize("judgment", [UPRIGHT, UNSURE, SIDEWAYS], ids=["upright", "unsure", "sideways"])
@@ -494,6 +415,29 @@ def test_an_answer_that_lands_while_a_photo_is_judged_keeps_the_opinion_and_no_p
     assert library.opinions()[target].turn == judgment.turn
     assert library.rows()[target] == ("search", None, None)
     assert document["added"] == document["updated"] == 0
+
+
+def test_a_change_verified_while_a_batch_is_read_keeps_its_photo_from_a_proposal(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = library.order[0]
+    library.model.answers = {target: SIDEWAYS}
+    proposable = Orientation.proposable
+    landed: list[str] = []
+
+    def changed_meanwhile(queue: Orientation, asset_ids: list[str]) -> tuple[set[str], set[str], set[str]]:
+        found = proposable(queue, asset_ids)
+        if target in asset_ids and not landed:
+            landed.append(target)
+            library.journal(target, ROTATE, "verified")
+        return found
+
+    monkeypatch.setattr(Orientation, "proposable", changed_meanwhile)
+    document = library.run()
+    assert landed == [target]
+    assert library.opinions()[target].turn == SIDEWAYS.turn
+    assert target not in library.rows()
+    assert document["added"] == 0
 
 
 def test_edits_fixes_and_the_change_mark_are_read_again_for_each_batch(
@@ -534,6 +478,7 @@ def test_a_stop_ends_the_scan_and_the_next_start_goes_on(library: Library) -> No
     handle.join(10)
     assert not library.scan.running
     assert library.scan.document()["state"] == "stopped"
+    assert_timed(library.scan.document())
     assert library.mark() == position(library.order[2])
     library.model.hook = lambda _asset: None
     document = library.run()
@@ -597,11 +542,13 @@ def test_a_model_file_that_cannot_be_loaded_refuses_the_start(library: Library) 
     assert refused.value.status == 503
 
 
-def test_the_document_counts_nothing_waiting_where_immich_cannot_be_read(library: Library) -> None:
+def test_a_status_read_asks_immichs_database_nothing(library: Library) -> None:
     library.model.answers = {library.ids[0]: SIDEWAYS}
     library.run()
     library.stub.reads_fail = "down"
-    assert library.scan.document()["waiting"] is None
+    reads = len(library.stub.read_calls)
+    assert library.scan.document()["state"] == "finished"
+    assert len(library.stub.read_calls) == reads
     assert library.run()["error"] == "down"
 
 
@@ -610,3 +557,76 @@ def test_a_confidence_at_the_threshold_is_not_proposed(library: Library) -> None
     library.run()
     assert library.rows() == {}
     assert library.opinions()[library.ids[0]].detail["above_threshold"] is False
+
+
+def stored(library: Library, identifier: str, judgment: Judgment, revision: str = rotation_model.REVISION) -> None:
+    """Store the model's opinion of a photo with no queue row, as a scan that proposed nothing left it."""
+    detail = {**rotation_model.detector(), "revision": revision, "position": position(identifier)}
+    opinion = state.Opinion(identifier, "rotation", judgment.turn, judgment.confidence, edits_fingerprint([]), detail)
+    state.record_rotation_look(user_state(library.config_dir), opinion, None, set(), state.ChangeMark(0, frozenset()))
+
+
+def test_stored_opinions_are_proposed_before_any_picture_is_read(library: Library) -> None:
+    wanted, unsure, upright, other, edited, fixed, trashed, unjudged = library.ids
+    for each in (wanted, edited, fixed, trashed):
+        stored(library, each, SIDEWAYS)
+    stored(library, unsure, UNSURE)
+    stored(library, upright, UPRIGHT)
+    stored(library, other, SIDEWAYS, "another")
+    library.stub.assets[edited].edits = ROTATE
+    library.stub.assets[trashed].trashed = True
+    library.journal(fixed, [])
+    seen: list[set[str]] = []
+    library.model.hook = lambda _asset: seen.append(set(library.rows()))
+    document = library.run()
+    assert seen[0] == {wanted}
+    assert sorted(library.images.fetched) == sorted([other, unjudged])
+    assert library.rows() == {wanted: ("rotation", 90, 0.9)}
+    assert (document["added"], document["done"], document["total"]) == (1, 2, 2)
+    (row,) = state.suspects(user_state(library.config_dir))
+    assert row.proposal_fingerprint == edits_fingerprint([])
+    assert row.detector_json is not None
+    assert library.run()["added"] == 0
+
+
+def test_stored_opinions_propose_nothing_for_a_photo_with_a_row(library: Library) -> None:
+    pending, dismissed = library.ids[:2]
+    for each in (pending, dismissed):
+        stored(library, each, SIDEWAYS)
+    library.queue_photos(pending, dismissed)
+    library.queue.dismiss([dismissed])
+    document = library.run()
+    assert (document["added"], document["updated"], document["kept"]) == (0, 0, 0)
+    assert library.rows() == {pending: ("search", None, None), dismissed: ("search", None, None)}
+
+
+@pytest.mark.parametrize("answer", ["dismiss", "accept", "apply", "applied"])
+def test_an_answer_given_during_the_stored_opinions_phase_is_never_overwritten(
+    library: Library, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    target = library.ids[0]
+    stored(library, target, SIDEWAYS)
+    proposable = Orientation.proposable
+    landed: list[str] = []
+
+    def answered_meanwhile(queue: Orientation, asset_ids: list[str]) -> tuple[set[str], set[str], set[str]]:
+        found = proposable(queue, asset_ids)
+        if not landed:
+            landed.append(answer)
+            library.queue_photos(target)
+            if answer == "dismiss":
+                library.queue.dismiss([target])
+            elif answer == "accept":
+                library.queue.accept(target, 270, edits_fingerprint([]))
+            else:
+                library.journal(target, ROTATE, "sent" if answer == "apply" else "verified")
+        return found
+
+    monkeypatch.setattr(Orientation, "proposable", answered_meanwhile)
+    library.run()
+    assert landed == [answer]
+    (row,) = state.suspects(user_state(library.config_dir))
+    assert row.status == ("dismissed" if answer == "dismiss" else "pending")
+    assert row.proposed_turn == (90 if answer == "accept" else None)
+    turns = [turn.turn for turn in state.accepted_turns(user_state(library.config_dir))]
+    assert turns == ([270] if answer == "accept" else [])

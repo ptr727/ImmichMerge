@@ -440,6 +440,20 @@ describe("useMergePolling", () => {
     vi.useRealTimers();
   });
 
+  it("reads at once where the first wait is 0, and ends at a run not found where that is asked for", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve("{}") }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onMissing = vi.fn();
+    const { result } = renderHook(() => useMergePolling("7", () => undefined, { firstMs: 0, onMissing }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(onMissing).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(MERGE_POLL_MS * 5));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current).toBeNull();
+    vi.useRealTimers();
+  });
+
   it("reports a failed poll and keeps polling", async () => {
     vi.useFakeTimers();
     let fail = true;

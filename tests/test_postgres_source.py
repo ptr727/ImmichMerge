@@ -3,7 +3,7 @@
 import os
 import struct
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,13 +12,14 @@ import psycopg
 import pytest
 from psycopg import conninfo, sql
 
-from immich_merge import postgres_source
+from immich_merge import orientation, postgres_source
 from immich_merge.face_store import AssetEdit, AssignmentSnapshot, CropRect, EditStep, FaceStore
 from immich_merge.immich_schema import check_database, connect_read_only
 from immich_merge.postgres_source import (
     BinaryCopyReader,
     CopyFormatError,
     FaceFields,
+    OwnerLookupError,
     PostgresSource,
     asset_edits_from_rows,
     embedding_chunks,
@@ -549,3 +550,37 @@ def test_the_original_size_follows_the_exif_orientation(
     width: int, height: int, orientation: str | None, expected: tuple[int, int]
 ) -> None:
     assert exif_oriented_size(width, height, orientation) == expected
+
+
+URL = "postgresql://role@db.example.invalid/immich"
+
+
+def failing_connect(_url: str) -> object:
+    raise psycopg.OperationalError("down")
+
+
+def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    def owner_lookup() -> str:
+        raise OwnerLookupError("the key cannot read its user", retryable=False)
+
+    call: Callable[[], object]
+    for resolver in (owner_lookup, lambda: "not-a-uuid"):
+        reads = orientation.PostgresEmbeddingReads(URL, resolver)
+        for call in (
+            lambda reads=reads: reads.sample(1),
+            lambda reads=reads: reads.read([ASSET_A]),
+            lambda reads=reads: list(reads.stream(10)),
+        ):
+            with pytest.raises(orientation.ReadFailedError):
+                call()
+    monkeypatch.setattr(postgres_source, "connect_read_only", failing_connect)
+    monkeypatch.setattr(orientation, "connect_read_only", failing_connect)
+    reads = orientation.PostgresEmbeddingReads(URL, lambda: ASSET_B)
+    for call in (
+        lambda: reads.sample(1),
+        lambda: reads.read([ASSET_A]),
+        lambda: list(reads.stream(10)),
+        reads.smart_search_state,
+    ):
+        with pytest.raises(orientation.ReadFailedError, match="OperationalError"):
+            call()

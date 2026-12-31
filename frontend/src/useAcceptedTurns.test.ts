@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acceptProposals, acceptedEntries, clearAccepted, pick, toggleAccept } from "./SuspectCard";
+import { acceptedEntries, clearAccepted, pick, toggleAccept } from "./SuspectCard";
 import { TurnsServer } from "./testStubs";
 import type { Suspect, Turn } from "./types";
 import { useAcceptedTurns, type AcceptedTurns } from "./useAcceptedTurns";
@@ -16,7 +16,6 @@ const suspect = (id: string, patch: Partial<Suspect> = {}): Suspect => ({
   pair_asset_id: null,
   paired: false,
   proposed_turn: 90,
-  proposal_current: true,
   opinions: [],
   confidence: 0.9,
   status: "pending",
@@ -44,8 +43,8 @@ const accept = (at: Browser, item: Suspect, turn: Turn) =>
 const toggle = (at: Browser, item: Suspect) => act(() => at.current.edit([item.asset_id], (review) => toggleAccept(review, item)));
 const settle = (at: Browser) => act(() => at.current.settled());
 const read = (at: Browser) => act(() => at.current.read());
-const shown = (turns: AcceptedTurns) => acceptedEntries(turns.review).map((entry) => [entry.suspect.asset_id, entry.turn, entry.bulk === true]);
-const held = () => server.held.map(({ item, bulk }) => [item.asset_id, item.turn, bulk]);
+const shown = (turns: AcceptedTurns) => acceptedEntries(turns.review).map((entry) => [entry.suspect.asset_id, entry.turn]);
+const held = () => server.held.map((item) => [item.asset_id, item.turn]);
 
 function gate(): () => void {
   let open = () => {};
@@ -77,8 +76,8 @@ describe("useAcceptedTurns", () => {
     toggle(at, b);
     accept(at, b, 270);
     expect(shown(at.current)).toEqual([
-      ["a", 90, false],
-      ["b", 270, false],
+      ["a", 90],
+      ["b", 270],
     ]);
     await act(async () => Promise.resolve());
     expect(server.writes).toHaveLength(1);
@@ -105,9 +104,9 @@ describe("useAcceptedTurns", () => {
     await settle(second);
     expect(shown(first.current)).toHaveLength(2);
     await read(first);
-    expect(shown(first.current)).toEqual([["a", 90, false]]);
+    expect(shown(first.current)).toEqual([["a", 90]]);
     expect(dropped).toEqual(["b"]);
-    expect(held()).toEqual([["a", 90, false]]);
+    expect(held()).toEqual([["a", 90]]);
   });
 
   it("keeps a pick that is not accepted through a read, and never sends it", async () => {
@@ -130,7 +129,7 @@ describe("useAcceptedTurns", () => {
     toggle(at, a);
     await settle(at);
     await waitFor(() => expect(at.current.failed.size).toBe(0));
-    expect(held()).toEqual([["a", 90, false]]);
+    expect(held()).toEqual([["a", 90]]);
   });
 
   it("shows a turn accepted again where its removal was refused", async () => {
@@ -142,7 +141,7 @@ describe("useAcceptedTurns", () => {
     act(() => at.current.edit(["a"], clearAccepted));
     expect(shown(at.current)).toEqual([]);
     await settle(at);
-    await waitFor(() => expect(shown(at.current)).toEqual([["a", 90, false]]));
+    await waitFor(() => expect(shown(at.current)).toEqual([["a", 90]]));
     await waitFor(() => expect(at.current.readError).toBe("away"));
   });
 
@@ -154,13 +153,86 @@ describe("useAcceptedTurns", () => {
     act(() => at.current.edit(["a"], (review) => pick(review, a, 180)));
     toggle(at, a);
     await settle(at);
-    expect(shown(at.current)).toEqual([["a", 180, false]]);
-    expect(held()).toEqual([["a", 180, false]]);
+    expect(shown(at.current)).toEqual([["a", 180]]);
+    expect(held()).toEqual([["a", 180]]);
     expect(at.current.failed.size).toBe(0);
   });
 
+  // The server stores the write and its answer is lost.
+  const loseAnswers = () => {
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const answer = await real(url, init);
+      if (init?.method === "POST") throw new Error("lost");
+      return answer;
+    });
+    return () => vi.stubGlobal("fetch", real);
+  };
+
+  it("takes back a failure once a read shows that the write was stored, an accept or a removal", async () => {
+    const at = browser();
+    const restore = loseAnswers();
+    accept(at, a, 90);
+    await settle(at);
+    await waitFor(() => expect(at.current.failed.size).toBe(0));
+    expect(shown(at.current)).toEqual([["a", 90]]);
+    act(() => at.current.edit(["a"], clearAccepted));
+    await settle(at);
+    await waitFor(() => expect(at.current.readError).toBeNull());
+    await waitFor(() => expect(at.current.failed.size).toBe(0));
+    expect(held()).toEqual([]);
+    restore();
+  });
+
+  it("keeps a failure where a read that started before the write lands late, or shows another turn", async () => {
+    server.held = [{ asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }];
+    const early = await server.answer("/api/orientation/turns");
+    server.held = [];
+    const at = browser();
+    let open = () => {};
+    const gated = new Promise<void>((resolve) => (open = resolve));
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (init?.method === "POST" ? real(url, init) : gated.then(() => early)));
+    const reading = at.current.read();
+    vi.stubGlobal("fetch", real);
+    server.refuse = "away";
+    server.failReads = "away";
+    accept(at, a, 90);
+    await settle(at);
+    await waitFor(() => expect(at.current.failed.get("a")).toBe("away"));
+    await act(async () => {
+      open();
+      await reading;
+    });
+    expect(at.current.failed.get("a")).toBe("away");
+    server.failReads = null;
+    server.held = [{ asset_id: "a", turn: 180, edits_fingerprint: a.edits_fingerprint }];
+    await read(at);
+    expect(at.current.failed.get("a")).toBe("away");
+    server.held = [{ asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }];
+    await read(at);
+    expect(at.current.failed.size).toBe(0);
+  });
+
+  it("keeps an earlier failure while the card is saved again, and drops it once that is stored", async () => {
+    const at = browser();
+    server.refuse = "away";
+    accept(at, a, 90);
+    await settle(at);
+    await waitFor(() => expect(at.current.failed.size).toBe(1));
+    server.refuse = null;
+    const open = gate();
+    toggle(at, a);
+    expect(at.current.failed.size).toBe(1);
+    expect(at.current.retrying.size).toBe(1);
+    open();
+    await settle(at);
+    await waitFor(() => expect(at.current.failed.size).toBe(0));
+    expect(at.current.retrying.size).toBe(0);
+  });
+
   it("ignores what a read started before a change says about that card", async () => {
-    server.held = [a, b].map((item) => ({ item: { asset_id: item.asset_id, turn: 90, edits_fingerprint: item.edits_fingerprint }, bulk: false }));
+    server.held = [a, b].map((item) => ({ asset_id: item.asset_id, turn: 90 as const, edits_fingerprint: item.edits_fingerprint }));
     const at = browser();
     await read(at);
     let open = () => {};
@@ -176,41 +248,7 @@ describe("useAcceptedTurns", () => {
       open();
       await reading;
     });
-    expect(shown(at.current)).toEqual([["c", 270, false]]);
-  });
-
-  it("narrows only its own turns when a bulk accept runs again after a reload", async () => {
-    const first = browser();
-    accept(first, a, 270);
-    await act(() => first.current.storeBulk(acceptProposals(first.current.current(), [a, b, c])).then(() => undefined));
-    expect(shown(first.current)).toEqual([
-      ["a", 270, false],
-      ["b", 90, true],
-      ["c", 90, true],
-    ]);
-    act(() => first.current.edit(["b"], (review) => pick(review, b, 90)));
-    await settle(first);
-    const second = browser();
-    await read(second);
-    const again = await act(() => second.current.storeBulk(acceptProposals(second.current.current(), [])));
-    expect(again.accepted).toBe(0);
-    expect(shown(second.current).map(([id]) => id).sort()).toEqual(["a", "b"]);
-    expect(held()).toEqual(shown(second.current));
-  });
-
-  it("counts what the server passed over in a bulk accept, and changes nothing where it fails", async () => {
-    const other = browser();
-    accept(other, a, 180);
-    await settle(other);
-    const at = browser();
-    const taken = await act(() => at.current.storeBulk(acceptProposals(at.current.current(), [a, b])));
-    expect(taken).toMatchObject({ accepted: 1, skipped: { picked: 1, changed: 0 } });
-    server.refuse = "away";
-    await act(() => expect(at.current.storeBulk(acceptProposals(at.current.current(), []))).rejects.toThrow("away"));
-    expect(shown(at.current)).toEqual([
-      ["a", 180, false],
-      ["b", 90, true],
-    ]);
+    expect(shown(at.current)).toEqual([["c", 270]]);
   });
 
   it("asks before the page is left only while a write is unanswered", async () => {
@@ -223,5 +261,28 @@ describe("useAcceptedTurns", () => {
     open();
     await settle(at);
     expect(leave()).toBe(false);
+  });
+
+  it("keeps what a read dropped until the card is accepted again or the message is closed, and nothing the user removed", async () => {
+    const at = browser();
+    accept(at, a, 90);
+    accept(at, b, 180);
+    await settle(at);
+    toggle(at, b);
+    await settle(at);
+    expect(at.current.dropped.size).toBe(0);
+
+    act(() => at.current.match([suspect("a", { edits_fingerprint: "changed" })]));
+    expect([...at.current.dropped.keys()]).toEqual(["a"]);
+    expect(at.current.dropped.get("a")).toMatchObject({ turn: 90, fingerprint: "fp-a" });
+    act(() => at.current.closeDropped(["a"]));
+    expect(at.current.dropped.size).toBe(0);
+
+    accept(at, c, 90);
+    await settle(at);
+    act(() => at.current.match([suspect("c", { status: "fixed" })]));
+    expect([...at.current.dropped.keys()]).toEqual(["c"]);
+    accept(at, c, 270);
+    expect(at.current.dropped.size).toBe(0);
   });
 });

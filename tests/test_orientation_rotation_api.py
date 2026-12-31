@@ -1,15 +1,18 @@
 """The `/api/orientation/rotation` routes: start, read, and stop, with their status codes."""
 
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, make_env, wait_for
 
+from immich_merge import user_context
 from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app
 from immich_merge.config import SettingsStore
 from immich_merge.immich_client import ImmichClient
@@ -76,8 +79,9 @@ def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
         "kept": 0,
         "unscored": 0,
         "error": None,
-        "waiting": 0,
-        "limit": 300,
+        "started_at": None,
+        "ended_at": None,
+        "started_by": None,
         "unavailable": None,
     }
     assert client.post("/api/orientation/rotation/stop", json={}).status_code == 409
@@ -85,7 +89,9 @@ def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
     assert started.status_code == 202
     assert started.json()["state"] == "running"
     assert client.post("/api/orientation/rotation", json={}).status_code == 409
-    stopped = client.post("/api/orientation/rotation/stop", json={})
+    other = client.post("/api/orientation/rotation/stop", json={"run": "0" * 32})
+    assert (other.status_code, other.json()["detail"]) == (409, "Another rotation model scan is running")
+    stopped = client.post("/api/orientation/rotation/stop", json={"run": started.json()["run"]})
     assert stopped.status_code == 200
     assert stopped.json()["run"] == started.json()["run"] is not None
     model.release.set()
@@ -112,6 +118,24 @@ def test_the_routes_answer_503_while_the_tab_is_unconfigured(tmp_path: Path) -> 
     client = make_client(tmp_path, make_stub(), HeldModel(), configured=False)
     assert client.get("/api/orientation/rotation").status_code == 503
     assert client.post("/api/orientation/rotation", json={}).status_code == 503
+
+
+def test_the_shutdown_waits_one_shared_deadline_for_the_tick_and_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(user_context, "STOP_JOIN_SECONDS", 1.0)
+    model = HeldModel()
+    client = make_client(tmp_path, make_stub(), model)
+    started = 0.0
+    try:
+        with client:
+            assert client.post("/api/orientation/schedule/run", json={}).status_code == 200
+            assert model.reached.wait(10)
+            started = time.monotonic()
+        elapsed = time.monotonic() - started
+    finally:
+        model.release.set()
+    assert elapsed < 1.7
 
 
 def test_the_apps_shutdown_stops_a_running_scan(tmp_path: Path) -> None:

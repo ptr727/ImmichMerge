@@ -1,8 +1,9 @@
 import { getJson, postJson } from "./api";
-import { clipCounts } from "./ClipScan";
 import { plural, scanNote, searchNote } from "./merge";
-import { buttonClass } from "./Modal";
-import type { ClipScanState, Schedule, Tick } from "./types";
+import { rotationCounts } from "./RotationScan";
+import { ScanButton, ScanRow } from "./ScanControls";
+import { useScanRow } from "./scanPanel";
+import type { RotationScanState, Schedule, Tick } from "./types";
 import { useScanPoll, type ScanRefresh } from "./useScanPoll";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
@@ -13,21 +14,21 @@ export function intervalText(hours: number): string {
 
 export function tickLines(tick: Tick): string[] {
   const lines: string[] = [];
-  const { duplicates, search, clip } = tick.steps;
+  const { duplicates, search, rotation } = tick.steps;
   if (duplicates !== undefined) {
     lines.push("skipped" in duplicates ? `Duplicate scan skipped: ${duplicates.skipped}` : scanNote(duplicates));
   }
   for (const step of search ?? []) {
     lines.push(searchNote(step, `Smart search "${step.prompt}"`));
   }
-  if (clip !== undefined) lines.push(clipNote(clip));
+  if (rotation !== undefined) lines.push(rotationLine(rotation));
   return lines;
 }
 
-function clipNote(clip: ClipScanState | { skipped: string }): string {
-  if ("skipped" in clip) return `CLIP scan skipped: ${clip.skipped}`;
-  const error = clip.error ? `: ${clip.error}` : "";
-  return `CLIP scan ${clip.state}, ${clipCounts(clip)}${error}`;
+function rotationLine(rotation: RotationScanState | { skipped: string }): string {
+  if ("skipped" in rotation) return `Rotation scan skipped: ${rotation.skipped}`;
+  const why = rotation.error;
+  return `Rotation scan ${rotation.state}, ${rotationCounts(rotation)}${why === null ? "" : `: ${why}`}`;
 }
 
 export function tickHeadline(tick: Tick): string {
@@ -41,7 +42,7 @@ interface Props {
 }
 
 export default function AutomaticScans({ onChanged }: Props) {
-  const { data: schedule, error: pollError, actionError, acting, act } = useScanPoll<Schedule>({
+  const { data: schedule, error: pollError, actionError, note, acting, act, refresh } = useScanPoll<Schedule>({
     read: (signal) => getJson<Schedule>(SCHEDULE_URL, signal),
     isRunning: (next) => next.running,
     ended: (before, next) => (before.last?.finished_at ?? null) !== (next.last?.finished_at ?? null),
@@ -49,35 +50,47 @@ export default function AutomaticScans({ onChanged }: Props) {
   });
 
   const scanNow = () => {
-    void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), "Scan now", true, (known) => ({ ...known, running: true }));
+    void act((signal) => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}, signal), "Scan now", true, { conflict: (known) => ({ ...known, running: true }) });
   };
 
+  const busy = schedule?.running === true || acting;
+  const last = schedule?.last ?? null;
+  useScanRow(
+    "automatic",
+    {
+      running: schedule === null ? null : schedule.running,
+      run: last?.finished_at ?? null,
+      name: "Automatic scans",
+      detail: "running",
+      progress: null,
+      failures: [last?.outcome === "failed" ? `the last run failed${last.reason === null ? "" : `: ${last.reason}`}` : null, actionError, pollError].flatMap((failure) =>
+        failure === null ? [] : [`Automatic scans: ${failure}`],
+      ),
+      notes: note === null ? [] : [`Automatic scans: ${note}`],
+    },
+    refresh,
+  );
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="automatic-scans">
-      <span className="text-sm text-muted">Automatic scans</span>
+    <ScanRow
+      testId="automatic-scans"
+      label="Automatic scans"
+      about="Runs the duplicate scan, the smart searches, and the rotation scan on a schedule."
+      running={schedule?.running === true}
+      button={
+        <ScanButton
+          text="Scan now"
+          title="Run the scheduled scans now: the duplicate scan, the two smart searches, and the rotation scan. They add suspects and change nothing in Immich, so dry run does not apply."
+          waiting={busy ? "A scan is already running" : null}
+          onPress={scanNow}
+        />
+      }
+    >
       {schedule !== null && (
         <>
           <span className="text-sm" data-testid="schedule-interval">
             {intervalText(schedule.interval_hours)}
           </span>
           {schedule.next_run_at !== null && !schedule.running && <span className="text-sm text-muted">next {new Date(schedule.next_run_at).toLocaleString()}</span>}
-        </>
-      )}
-      <button
-        type="button"
-        className={buttonClass}
-        disabled={schedule?.running === true || acting}
-        title={
-          schedule?.running === true || acting
-            ? "A scan is already running"
-            : "Run the scheduled scans now: the duplicate scan, the two smart searches, and the CLIP scan. They add suspects and change nothing in Immich, so dry run does not apply."
-        }
-        onClick={scanNow}
-      >
-        Scan now
-      </button>
-      {schedule !== null && (
-        <>
           {schedule.running && (
             <span role="status" className="text-sm text-muted">
               A scan is running
@@ -95,6 +108,7 @@ export default function AutomaticScans({ onChanged }: Props) {
           )}
         </>
       )}
+      {note !== null && <span className="text-sm">{note}</span>}
       {[actionError, pollError].map(
         (error) =>
           error !== null && (
@@ -103,6 +117,6 @@ export default function AutomaticScans({ onChanged }: Props) {
             </p>
           ),
       )}
-    </div>
+    </ScanRow>
   );
 }

@@ -160,6 +160,107 @@ def test_static_serving_refuses_traversal_outside_static_dir(tmp_path: Path) -> 
     assert "secret" not in response.text
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/assets/%2e%2e/%2e%2e/secret.txt",
+        "/assets/..%2f..%2fsecret.txt",
+        "/assets/%2F{secret}",
+        "/assets/link.txt",
+        "/%2F{secret}",
+        "/link.txt",
+    ],
+)
+def test_no_path_leaves_the_static_dir(tmp_path: Path, path: str) -> None:
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret", encoding="utf-8")
+    (static / "link.txt").symlink_to(secret)
+    (static / "assets" / "link.txt").symlink_to(secret)
+    response = make_client(tmp_path, []).get(path.format(secret=str(secret).lstrip("/")))
+    assert "secret" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("path", "cache_control"),
+    [
+        ("/", "no-cache"),
+        ("/index.html", "no-cache"),
+        ("/some/client/path", "no-cache"),
+        ("/icon.svg", "no-cache"),
+        ("/assets/plain.js", "no-cache"),
+        ("/assets/index-d7tCEUNX.js", "public, max-age=31536000, immutable"),
+        ("/assets/index-a_-4Bc9Z.js.map", "public, max-age=31536000, immutable"),
+    ],
+)
+def test_static_files_say_how_long_to_keep_them(tmp_path: Path, path: str, cache_control: str) -> None:
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    for name in (
+        "index.html",
+        "icon.svg",
+        "assets/plain.js",
+        "assets/index-d7tCEUNX.js",
+        "assets/index-a_-4Bc9Z.js.map",
+    ):
+        (static / name).write_text(name, encoding="utf-8")
+    response = make_client(tmp_path, []).get(path)
+    assert (response.status_code, response.headers["cache-control"]) == (200, cache_control)
+
+
+@pytest.mark.parametrize("path", ["/assets", "/assets/", "/assets/index-00000000.js"])
+@pytest.mark.parametrize("built", [True, False])
+def test_a_missing_asset_is_not_answered_with_the_page(tmp_path: Path, path: str, built: bool) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    if built:
+        (static / "assets").mkdir()
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    response = make_client(tmp_path, []).get(path)
+    assert response.status_code == 404
+    assert "immutable" not in response.headers.get("cache-control", "")
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "cache_control"),
+    [
+        ("/", 200, "no-cache"),
+        ("/assets/index-d7tCEUNX.js", 200, "public, max-age=31536000, immutable"),
+        ("/assets/index-00000000.js", 404, None),
+        ("/healthz-x", 200, "no-cache"),
+    ],
+)
+def test_head_answers_as_get_without_the_body(
+    tmp_path: Path, path: str, status: int, cache_control: str | None
+) -> None:
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    (static / "assets" / "index-d7tCEUNX.js").write_text("script", encoding="utf-8")
+    client = make_client(tmp_path, [])
+    got, head = client.get(path), client.head(path)
+    for response in (got, head):
+        assert (response.status_code, response.headers.get("cache-control")) == (status, cache_control)
+    assert head.headers["content-length"] == got.headers["content-length"]
+    assert head.content == b""
+
+
+@pytest.mark.parametrize(
+    ("path", "get_status"),
+    [("/api/nothing", 200), ("/img/nothing", 200), ("/api/status", 200), ("/healthz", 200)],
+)
+def test_head_outside_the_page_is_refused(tmp_path: Path, path: str, get_status: int) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    client = make_client(tmp_path, [])
+    assert client.get(path).status_code == get_status
+    head = client.head(path)
+    assert (head.status_code, head.headers["allow"]) == (405, "GET")
+
+
 @pytest.mark.parametrize("path", ["/healthz", "/api/status"])
 def test_no_static_dir_still_serves_api(tmp_path: Path, path: str) -> None:
     assert make_client(tmp_path, []).get(path).status_code == 200

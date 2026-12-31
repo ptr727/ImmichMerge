@@ -16,14 +16,13 @@ from PIL import Image
 
 from immich_merge import state
 from immich_merge.background_scan import (
-    FAILED,
     RUNNING,
+    SKIP_RUN_LIMIT,
     BackgroundScan,
-    EndedError,
+    ImageClient,
     Progress,
     ScanEndedError,
 )
-from immich_merge.clip_scan import SKIP_RUN_LIMIT, ImageClient
 from immich_merge.duplicate_engines import color_square
 from immich_merge.immich_client import ImmichError
 from immich_merge.media import decode_rgb
@@ -122,7 +121,7 @@ class PhotoAnalysis(BackgroundScan[_Plan, AnalysisProgress]):
         self._environment = environment
 
     def read(self) -> dict[str, Any]:
-        """`{run, state, done, total, unchanged, skipped, waiting_for, error}`, with 503 while unconfigured."""
+        """The progress as `AnalysisProgress` holds it, with 503 while unconfigured."""
         if self._environment is None:
             raise SuspectError(503, self._unconfigured)
         return self.document()
@@ -185,8 +184,8 @@ class PhotoAnalysis(BackgroundScan[_Plan, AnalysisProgress]):
                     if earlier is None or not earlier.failed:
                         streak += 1
                     if streak >= SKIP_RUN_LIMIT:
-                        raise EndedError(
-                            FAILED, f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing"
+                        raise ScanEndedError(
+                            f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing"
                         )
             finally:
                 if rows:

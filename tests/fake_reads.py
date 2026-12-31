@@ -19,18 +19,11 @@ class FakeReads:
     def __init__(self, stored: dict[str, NDArray[np.float32]], table: str = SMART_SEARCH_GRANTED) -> None:
         self.stored = stored
         self.table = table
-        self.edited_ids: set[str] = set()
         self.seeds: list[int | str] = []
         self.on_stream: Callable[[], None] = lambda: None
 
     def smart_search_state(self) -> str:
         return self.table
-
-    def count(self) -> int:
-        return len(self.stored)
-
-    def edited(self, asset_ids: Sequence[str]) -> set[str]:
-        return self.edited_ids & set(asset_ids)
 
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         self.seeds.append(seed)

@@ -13,6 +13,8 @@ from typing import Any, Protocol
 
 import psycopg
 
+from immich_merge import state
+from immich_merge.immich_client import ImageBytes
 from immich_merge.orientation import ReadFailedError, SuspectError
 
 IDLE = "idle"
@@ -20,6 +22,20 @@ RUNNING = "running"
 FINISHED = "finished"
 STOPPED = "stopped"
 FAILED = "failed"
+SKIP_RUN_LIMIT = 10
+STOP_JOIN_SECONDS = 5.0
+
+
+class ImageClient(Protocol):
+    """The one Immich call a scan makes."""
+
+    def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
+        """Fetch an asset image, the edited one when `edited`."""
+        ...
+
+    def close(self) -> None:
+        """Release resources."""
+        ...
 
 
 class ScanEndedError(Exception):
@@ -27,10 +43,14 @@ class ScanEndedError(Exception):
 
 
 class ScanHandle:
-    """The scan one `begin` started: its thread, its own stop event, and its final state document once it ended."""
+    """The scan one `begin` started: its thread, its own stop event, and its state documents.
+
+    `begun` is the document as it started, and `final` the one once it ended.
+    """
 
     def __init__(self) -> None:
         self.thread: threading.Thread | None = None
+        self.begun: dict[str, Any] = {}
         self.final: dict[str, Any] | None = None
         self.stop = threading.Event()
         self.ended = False
@@ -39,15 +59,6 @@ class ScanHandle:
         """Wait for this scan's thread, never another scan's."""
         if self.thread is not None:
             self.thread.join(timeout)
-
-
-class EndedError(Exception):
-    """A scan's end before its last step: `outcome` is finished or failed, with the message the tab shows."""
-
-    def __init__(self, outcome: str, message: str) -> None:
-        super().__init__(message)
-        self.outcome = outcome
-        self.message = message
 
 
 class StoppedError(Exception):
@@ -69,6 +80,14 @@ class Progress:
     done: int = 0
     total: int = 0
     error: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+
+    def end(self, outcome: str, message: str | None) -> None:
+        """Record how the run ended, and why."""
+        self.state = outcome
+        self.error = message
+        self.ended_at = state.now()
 
 
 @dataclass
@@ -138,12 +157,12 @@ class BackgroundScan[P: Plan, S: Progress]:
 
     def start(self) -> dict[str, Any]:
         """Start a scan in the background and answer its state document, with the refusals of `begin`."""
-        self.begin()
-        return self.document()
+        return self.begin().begun
 
-    def begin(self) -> ScanHandle:
+    def begin(self, **started: Any) -> ScanHandle:
         """Check what the scan needs and start it in the background, handing back the scan it started.
 
+        `started` sets the fields of the new run's document that only the caller knows.
         It raises `SuspectError` with 409 while a scan runs, 503 naming what is missing, and 502 for a failed read.
         """
         if not self._configured():
@@ -157,7 +176,8 @@ class BackgroundScan[P: Plan, S: Progress]:
             previous_thread = self._thread
             closed = self._closed
             if not closed:
-                self._progress = self._started(uuid.uuid4().hex)
+                run = self._started(uuid.uuid4().hex)
+                self._progress = dataclasses.replace(run, started_at=state.now(), **started)
                 self._current = handle
         if closed:
             self._lock.release()
@@ -169,6 +189,7 @@ class BackgroundScan[P: Plan, S: Progress]:
             with self._guard:
                 handle.thread = thread
                 self._thread = thread
+                handle.begun = self._snapshot()
                 thread.start()
         except BaseException:
             if plan is not None:
@@ -183,15 +204,18 @@ class BackgroundScan[P: Plan, S: Progress]:
             raise
         return handle
 
-    def stop(self) -> dict[str, Any]:
+    def stop(self, run: str | None = None) -> dict[str, Any]:
         """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs.
 
+        A `run` that is given names the scan to stop, and another one that runs meanwhile is refused with 409 too.
         The answer is read before the guard is released, so it is always of the scan asked to stop.
         """
         with self._guard:
             handle = self._current
             if handle is None or handle.ended:
                 raise SuspectError(409, f"No {self.name} is running")
+            if run is not None and run != self._progress.run:
+                raise SuspectError(409, f"Another {self.name} is running")
             handle.stop.set()
             return self._snapshot()
 
@@ -217,8 +241,6 @@ class BackgroundScan[P: Plan, S: Progress]:
             try:
                 self._scan(plan)
                 outcome, message = FINISHED, None
-            except EndedError as ended:
-                outcome, message = ended.outcome, ended.message
             except StoppedError:
                 outcome, message = STOPPED, None
             except ScanEndedError as error:
@@ -231,8 +253,7 @@ class BackgroundScan[P: Plan, S: Progress]:
             with contextlib.suppress(Exception):
                 self._close(plan)
             with self._guard:
-                self._progress.state = outcome or FAILED
-                self._progress.error = message
+                self._progress.end(outcome or FAILED, message)
                 handle.ended = True
             try:
                 handle.final = self._final()

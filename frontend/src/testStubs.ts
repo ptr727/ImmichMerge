@@ -71,6 +71,8 @@ export const ANALYSIS_IDLE: PhotoAnalysisState = {
   skipped: 0,
   waiting_for: [],
   error: null,
+  started_at: null,
+  ended_at: null,
 };
 
 export const ROTATION_IDLE: RotationScanState = {
@@ -84,8 +86,9 @@ export const ROTATION_IDLE: RotationScanState = {
   kept: 0,
   unscored: 0,
   error: null,
-  waiting: 0,
-  limit: 300,
+  started_at: null,
+  ended_at: null,
+  started_by: null,
   unavailable: null,
 };
 
@@ -204,7 +207,7 @@ interface TurnItem {
 
 // The accepted turn routes over the suspects `queue` returns, holding the turns as the server stores them.
 export class TurnsServer {
-  held: { item: TurnItem; bulk: boolean }[] = [];
+  held: TurnItem[] = [];
   writes: { url: string; body: unknown }[] = [];
   // Each write waits for this before it is stored, while it is set.
   gate: Promise<void> | null = null;
@@ -231,20 +234,14 @@ export class TurnsServer {
   }
 
   private document(): { turns: StoredTurn[] } {
-    this.held = this.held.filter(({ item }) => this.find(item) !== undefined);
-    return { turns: this.held.map(({ item, bulk }) => ({ turn: item.turn, bulk, suspect: this.find(item)! })) };
+    this.held = this.held.filter((item) => this.find(item) !== undefined);
+    return { turns: this.held.map((item) => ({ turn: item.turn, suspect: this.find(item)! })) };
   }
 
   private write(url: string, body: unknown): unknown {
-    if (url.endsWith("/bulk")) {
-      this.held = this.held.filter(({ bulk }) => !bulk);
-      const own = new Set(this.held.map(({ item }) => item.asset_id));
-      this.held.push(...(body as { items: TurnItem[] }).items.filter((item) => !own.has(item.asset_id)).map((item) => ({ item, bulk: true })));
-      return this.document();
-    }
     const gone = url.endsWith("/remove") ? (body as { asset_ids: string[] }).asset_ids : [(body as TurnItem).asset_id];
-    this.held = this.held.filter(({ item }) => !gone.includes(item.asset_id));
-    if (!url.endsWith("/remove")) this.held.push({ item: body as TurnItem, bulk: false });
+    this.held = this.held.filter((item) => !gone.includes(item.asset_id));
+    if (!url.endsWith("/remove")) this.held.push(body as TurnItem);
     return {};
   }
 }
