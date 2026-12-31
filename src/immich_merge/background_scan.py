@@ -14,6 +14,7 @@ from typing import Any, Protocol
 import psycopg
 
 from immich_merge import state
+from immich_merge.immich_client import ImageBytes
 from immich_merge.orientation import ReadFailedError, SuspectError
 
 IDLE = "idle"
@@ -21,6 +22,20 @@ RUNNING = "running"
 FINISHED = "finished"
 STOPPED = "stopped"
 FAILED = "failed"
+SKIP_RUN_LIMIT = 10
+STOP_JOIN_SECONDS = 5.0
+
+
+class ImageClient(Protocol):
+    """The one Immich call a scan makes."""
+
+    def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
+        """Fetch an asset image, the edited one when `edited`."""
+        ...
+
+    def close(self) -> None:
+        """Release resources."""
+        ...
 
 
 class ScanEndedError(Exception):

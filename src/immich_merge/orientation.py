@@ -40,12 +40,15 @@ from immich_merge.immich_schema import (
     PHOTOS_BY_SHA1_SQL,
     PHOTOS_SQL,
     PREVIEW_VERSIONS_SQL,
+    check_smart_search,
     connect_read_only,
 )
 from immich_merge.media import CLOCKWISE
 from immich_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunManager, RunRefused
 from immich_merge.postgres_source import (
+    EmbeddingChunk,
     OwnerLookupError,
+    SmartSearchReads,
     read_edit_lists,
 )
 from immich_merge.state import (
@@ -328,6 +331,56 @@ class PostgresSuspectReads:
         try:
             with connect_read_only(self._url) as conn:
                 yield _PostgresSession(conn, owner)
+        except psycopg.Error as error:
+            raise database_failure(error) from error
+
+
+class PostgresEmbeddingReads:
+    """The production reads, which resolve the key's owner on each call and map a failure to `ReadFailedError`."""
+
+    def __init__(self, url: str, resolve_owner: Callable[[], str]) -> None:
+        self._url = url
+        self._resolve = resolve_owner
+
+    def _reads(self) -> SmartSearchReads:
+        return SmartSearchReads(self._url, resolve_owner_id(self._resolve))
+
+    def smart_search_state(self) -> str:
+        """Read the table's presence and grant."""
+        try:
+            with connect_read_only(self._url) as conn, conn.cursor() as cur:
+                return check_smart_search(cur)
+        except psycopg.Error as error:
+            raise database_failure(error) from error
+
+    def count(self) -> int:
+        """Count the assets a scan can score."""
+        return self._guarded(lambda reads: reads.count())
+
+    def edited(self, asset_ids: Sequence[str]) -> set[str]:
+        """Find the named assets that carry an edit."""
+        with PostgresSuspectReads(self._url, self._resolve).open() as session:
+            return set(session.edits(list(asset_ids)))
+
+    def sample(self, size: int, seed: int | str = 0) -> list[str]:
+        """Sample their ids."""
+        return self._guarded(lambda reads: reads.sample(size, seed))
+
+    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
+        """Read the named assets' embeddings."""
+        return self._guarded(lambda reads: reads.read(asset_ids))
+
+    def stream(self, rows: int) -> Generator[EmbeddingChunk]:
+        """Stream every embedding, mapping a database failure to `ReadFailedError`."""
+        try:
+            yield from self._reads().stream(rows)
+        except psycopg.Error as error:
+            raise database_failure(error) from error
+
+    def _guarded[T](self, work: Callable[[SmartSearchReads], T]) -> T:
+        reads = self._reads()
+        try:
+            return work(reads)
         except psycopg.Error as error:
             raise database_failure(error) from error
 

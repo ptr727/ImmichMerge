@@ -13,7 +13,7 @@ from PIL import Image
 from support import answering
 
 from immich_merge import rotation_model as rm
-from immich_merge.clip_detector import ImageDecodeError
+from immich_merge.media import ImageDecodeError
 
 
 def jpeg(

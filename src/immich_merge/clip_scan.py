@@ -12,13 +12,12 @@ import itertools
 import json
 import threading
 import time
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast
 
 import numpy as np
-import psycopg
 from numpy.typing import NDArray
 from PIL import Image
 
@@ -27,19 +26,20 @@ from immich_merge.background_scan import FAILED as FAILED
 from immich_merge.background_scan import FINISHED as FINISHED
 from immich_merge.background_scan import IDLE as IDLE
 from immich_merge.background_scan import RUNNING as RUNNING
-from immich_merge.background_scan import STOPPED as STOPPED
 from immich_merge.background_scan import (
+    SKIP_RUN_LIMIT,
     BackgroundScan,
     EndedError,
+    ImageClient,
     ProposalProgress,
     ScanEndedError,
     StoppedError,
 )
+from immich_merge.background_scan import STOPPED as STOPPED
 from immich_merge.background_scan import (
     ScanHandle as ScanHandle,
 )
 from immich_merge.clip_detector import (
-    ImageDecodeError,
     TurnClassifier,
     choose_turn,
     cosine_rows,
@@ -49,10 +49,10 @@ from immich_merge.clip_detector import (
     turn_labels,
     turned_pngs,
 )
+from immich_merge.duplicates import READ_CHUNK
 from immich_merge.face_settings import lookup
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import (
-    ImageBytes,
     ImmichError,
     MachineLearningAssetError,
     MachineLearningClient,
@@ -60,21 +60,10 @@ from immich_merge.immich_client import (
     MachineLearningServiceError,
     choose_ml_url,
 )
-from immich_merge.immich_schema import (
-    SMART_SEARCH_GRANTED,
-    SMART_SEARCH_MISSING,
-    check_smart_search,
-    connect_read_only,
-)
-from immich_merge.orientation import (
-    Orientation,
-    PostgresSuspectReads,
-    ReadFailedError,
-    SuspectError,
-    database_failure,
-    resolve_owner_id,
-)
-from immich_merge.postgres_source import EmbeddingChunk, SmartSearchReads
+from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSING
+from immich_merge.media import ImageDecodeError
+from immich_merge.orientation import Orientation, ReadFailedError, SuspectError
+from immich_merge.postgres_source import EmbeddingReads
 from immich_merge.state import Proposal, UserState
 
 CLASSIFIER_FLOOR = 0.40
@@ -87,10 +76,7 @@ MODEL_CHECK_SAMPLE = 20
 MODEL_CHECK_MINIMUM = 5
 REFERENCE_COUNT = 20
 REFERENCE_MINIMUM = 12
-SKIP_RUN_LIMIT = 10
-READ_CHUNK = 500
 SEED_RANGE = 2**31
-STOP_JOIN_SECONDS = 5.0
 REMEDY = "Run smart search again on all assets in Immich to renew the stored embeddings."
 SETTINGS = ("machineLearning.enabled", "machineLearning.clip.enabled")
 
@@ -115,46 +101,6 @@ class MachineLearningApi(Protocol):
         ...
 
 
-class ImageClient(Protocol):
-    """The one Immich call a scan makes."""
-
-    def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
-        """Fetch an asset image, the edited one when `edited`."""
-        ...
-
-    def close(self) -> None:
-        """Release resources."""
-        ...
-
-
-class ClipReads(Protocol):
-    """The owner-scoped database reads of a scan, over the admitted assets that have an embedding and no edit."""
-
-    def smart_search_state(self) -> str:
-        """Whether `smart_search` is granted, missing, or not granted."""
-        ...
-
-    def count(self) -> int:
-        """How many assets a scan can score."""
-        ...
-
-    def edited(self, asset_ids: Sequence[str]) -> set[str]:
-        """The named assets that now carry an edit."""
-        ...
-
-    def sample(self, size: int, seed: int | str = 0) -> list[str]:
-        """Up to `size` of their ids, in an order that one seed repeats."""
-        ...
-
-    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
-        """The stored embeddings of the named assets."""
-        ...
-
-    def stream(self, rows: int) -> Generator[EmbeddingChunk]:
-        """Every embedding in chunks of at most `rows`."""
-        ...
-
-
 AdminConfig = Callable[[], dict[str, Any] | None]
 MachineLearningConnect = Callable[[Sequence[str]], MachineLearningApi]
 
@@ -168,61 +114,11 @@ class ClipEnvironment:
     `version` reads the Immich server version and raises `ImmichError` where it cannot.
     """
 
-    reads: ClipReads
+    reads: EmbeddingReads
     admin_config: AdminConfig
     connect: MachineLearningConnect
     client: Callable[[], ImageClient]
     version: Callable[[], str]
-
-
-class PostgresClipReads:
-    """The production reads, which resolve the key's owner on each call and map a failure to `ReadFailedError`."""
-
-    def __init__(self, url: str, resolve_owner: Callable[[], str]) -> None:
-        self._url = url
-        self._resolve = resolve_owner
-
-    def _reads(self) -> SmartSearchReads:
-        return SmartSearchReads(self._url, resolve_owner_id(self._resolve))
-
-    def smart_search_state(self) -> str:
-        """Read the table's presence and grant."""
-        try:
-            with connect_read_only(self._url) as conn, conn.cursor() as cur:
-                return check_smart_search(cur)
-        except psycopg.Error as error:
-            raise database_failure(error) from error
-
-    def count(self) -> int:
-        """Count the assets a scan can score."""
-        return self._guarded(lambda reads: reads.count())
-
-    def edited(self, asset_ids: Sequence[str]) -> set[str]:
-        """Find the named assets that carry an edit."""
-        with PostgresSuspectReads(self._url, self._resolve).open() as session:
-            return set(session.edits(list(asset_ids)))
-
-    def sample(self, size: int, seed: int | str = 0) -> list[str]:
-        """Sample their ids."""
-        return self._guarded(lambda reads: reads.sample(size, seed))
-
-    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
-        """Read the named assets' embeddings."""
-        return self._guarded(lambda reads: reads.read(asset_ids))
-
-    def stream(self, rows: int) -> Generator[EmbeddingChunk]:
-        """Stream every embedding, mapping a database failure to `ReadFailedError`."""
-        try:
-            yield from self._reads().stream(rows)
-        except psycopg.Error as error:
-            raise database_failure(error) from error
-
-    def _guarded[T](self, work: Callable[[SmartSearchReads], T]) -> T:
-        reads = self._reads()
-        try:
-            return work(reads)
-        except psycopg.Error as error:
-            raise database_failure(error) from error
 
 
 def connect_machine_learning(override: str | None) -> MachineLearningConnect:

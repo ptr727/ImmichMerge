@@ -46,8 +46,8 @@ from PIL import Image
 from tier2_corpus import replace_file
 
 from immich_merge import interrupt
-from immich_merge.clip_detector import cosine_rows, normalize_rows
-from immich_merge.clip_scan import SKIP_RUN_LIMIT
+from immich_merge.background_scan import SKIP_RUN_LIMIT
+from immich_merge.clip_detector import cosine_rows
 from immich_merge.config import load_environment
 from immich_merge.duplicate_engines import (
     CATEGORIES,
@@ -59,6 +59,7 @@ from immich_merge.duplicate_engines import (
     color_square,
     correlation,
 )
+from immich_merge.duplicates import normalize_rows
 from immich_merge.immich_client import ImmichClient, ImmichError, check_uuid
 from immich_merge.media import CLOCKWISE, decode_rgb
 from immich_merge.orientation import COMPARE_EDGE, gray_square

@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from immich_merge import clip_detector as cd
+from immich_merge.media import ImageDecodeError
 
 DIMENSION = 24
 
@@ -54,12 +55,6 @@ def test_the_label_is_the_turn_that_undoes_the_one_applied() -> None:
     assert [cd.turn_label(t) for t in (0, 90, 180, 270)] == [0, 3, 2, 1]
     with pytest.raises(ValueError, match="multiple of 90"):
         cd.turn_label(45)
-
-
-def test_normalize_gives_unit_rows_and_keeps_a_zero_row() -> None:
-    out = cd.normalize_rows(np.array([[3.0, 4.0], [0.0, 0.0]]))
-    assert out[0].tolist() == pytest.approx([0.6, 0.8])
-    assert out[1].tolist() == [0.0, 0.0]
 
 
 def test_cosines_are_row_wise_with_a_median_helper() -> None:
@@ -236,5 +231,5 @@ def test_every_turn_is_compressed_at_a_fast_level() -> None:
 
 
 def test_bytes_that_are_not_an_image_are_refused() -> None:
-    with pytest.raises(cd.ImageDecodeError):
+    with pytest.raises(ImageDecodeError):
         cd.turned_pngs(b"not an image")

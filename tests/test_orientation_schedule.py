@@ -11,8 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, assert_timed, make_env, user_state, wait_for
+from support import asset_id as asset_id_of
 from test_clip_scan import Library, embedding_of
-from test_clip_scan import asset_id as asset_id_of
 
 from immich_merge import state
 from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app

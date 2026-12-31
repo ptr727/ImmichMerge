@@ -18,12 +18,13 @@ from immich_merge import state
 from immich_merge.background_scan import (
     FAILED,
     RUNNING,
+    SKIP_RUN_LIMIT,
     BackgroundScan,
     EndedError,
+    ImageClient,
     Progress,
     ScanEndedError,
 )
-from immich_merge.clip_scan import SKIP_RUN_LIMIT, ImageClient
 from immich_merge.duplicate_engines import color_square
 from immich_merge.immich_client import ImmichError
 from immich_merge.media import decode_rgb

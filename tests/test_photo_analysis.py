@@ -19,7 +19,7 @@ from synthetic_images import textured_scene
 
 from immich_merge import photo_analysis, state
 from immich_merge.api import Dependencies, create_app
-from immich_merge.clip_scan import SKIP_RUN_LIMIT
+from immich_merge.background_scan import SKIP_RUN_LIMIT
 from immich_merge.config import SettingsStore
 from immich_merge.duplicate_engines import correlation
 from immich_merge.immich_client import ImageBytes, ImmichClient, ImmichError

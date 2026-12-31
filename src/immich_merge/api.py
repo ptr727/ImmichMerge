@@ -20,7 +20,7 @@ from immich_merge import api_models as models
 from immich_merge import face_settings, get_version, key_grant, pipeline
 from immich_merge.analysis_api import build_router as build_analysis_router
 from immich_merge.api_models import EmptyBody, answers
-from immich_merge.clip_scan import ClipReads, MachineLearningConnect, PostgresClipReads
+from immich_merge.clip_scan import MachineLearningConnect
 from immich_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
 from immich_merge.duplicates_api import build_router as build_duplicates_router
 from immich_merge.face_settings import Gates, WriteRefused
@@ -57,13 +57,14 @@ from immich_merge.moves import MAX_FACES, MOVE, MOVE_UNDO, NewPerson
 from immich_merge.orientation import (
     APPLY,
     UNDO,
+    PostgresEmbeddingReads,
     PostgresSuspectReads,
     SuspectReads,
     database_failure,
 )
 from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.outliers import Order
-from immich_merge.postgres_source import PostgresSource
+from immich_merge.postgres_source import EmbeddingReads, PostgresSource
 from immich_merge.replay import ReplayRefused
 from immich_merge.rotation_model import RotationModel
 from immich_merge.rotation_scan import RotationJudge
@@ -140,8 +141,8 @@ class Dependencies:
     workbench: Workbench = field(default_factory=Workbench)
     cache_max_bytes: int = CACHE_MAX_BYTES
     orientation_reads: SuspectReads | None = None
-    clip_reads: ClipReads | None = None
-    duplicate_reads: ClipReads | None = None
+    clip_reads: EmbeddingReads | None = None
+    duplicate_reads: EmbeddingReads | None = None
     machine_learning: MachineLearningConnect | None = None
     load_rotation_model: Callable[[Path], RotationJudge] = RotationModel
     key_owner: KeyOwner = field(default_factory=KeyOwner)
@@ -1258,7 +1259,7 @@ def _unconfigured_reason(env: Environment) -> str:
     return "The Orientation tab's database reads are not configured"
 
 
-def _database_reads(env: Environment, owner: KeyOwner) -> tuple[PostgresSource, SuspectReads, ClipReads] | None:
+def _database_reads(env: Environment, owner: KeyOwner) -> tuple[PostgresSource, SuspectReads, EmbeddingReads] | None:
     """The face store's source, the Orientation tab's reads, and the CLIP scan's, sharing one `KeyOwner`.
 
     It answers None while unconfigured.
@@ -1269,5 +1270,5 @@ def _database_reads(env: Environment, owner: KeyOwner) -> tuple[PostgresSource, 
     return (
         source,
         PostgresSuspectReads(env.database_url, owner.resolve),
-        PostgresClipReads(env.database_url, owner.resolve),
+        PostgresEmbeddingReads(env.database_url, owner.resolve),
     )

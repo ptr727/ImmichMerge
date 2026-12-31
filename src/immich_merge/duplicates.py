@@ -26,16 +26,13 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from immich_merge import state
-from immich_merge.clip_detector import normalize_rows
-from immich_merge.clip_scan import (
+from immich_merge.background_scan import (
     FAILED,
     FINISHED,
     IDLE,
-    READ_CHUNK,
     RUNNING,
     SKIP_RUN_LIMIT,
     STOPPED,
-    ClipReads,
     ImageClient,
 )
 from immich_merge.duplicate_engines import (
@@ -53,7 +50,7 @@ from immich_merge.immich_client import ImmichError, check_uuid
 from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSING
 from immich_merge.media import decode_rgb
 from immich_merge.orientation import DuplicateImage, ReadFailedError, SuspectError, SuspectReads
-from immich_merge.postgres_source import EmbeddingChunk
+from immich_merge.postgres_source import EmbeddingChunk, EmbeddingReads
 from immich_merge.state import Client, DuplicateAnswer, DuplicateChoice, DuplicatePair, UserState
 
 ANSWER_SKIP = "skip"
@@ -74,6 +71,7 @@ GROUP_PAIR_CAP = 6
 """The pairs one Immich duplicate group can give a search, so a large group cannot fill it."""
 GROUP_BATCH = 200
 QUERY_SAMPLE = 10_000
+READ_CHUNK = 500
 NEIGHBORS = 3
 STREAM_CHUNK = 1000
 """A chunk's similarities to every query are held at once, so it is what bounds the memory of the search."""
@@ -101,7 +99,7 @@ Checkpoint = Callable[[], None]
 class DuplicateEnvironment:
     """What a search reads and calls, each replaceable in tests."""
 
-    reads: ClipReads
+    reads: EmbeddingReads
     suspects: SuspectReads
     client: Callable[[], ImageClient]
 
@@ -139,6 +137,16 @@ def group_pairs(images: Iterable[DuplicateImage], known: Collection[PairKey], se
         unknown = (key for one, other in itertools.pairwise(ids) if (key := pair_key(one, other)) not in known)
         found.extend(itertools.islice(unknown, GROUP_PAIR_CAP))
     return sorted(set(found), key=lambda key: hash_order(*key, seed=seed))
+
+
+def normalize_rows(embeddings: NDArray[np.floating]) -> NDArray[np.float32]:
+    """Each row scaled to unit length, a zero row staying zero.
+
+    It is apart from the face store's in-place normalizer because it returns a copy and must keep a zero row finite.
+    """
+    matrix = np.asarray(embeddings, dtype=np.float32)
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    return (matrix / np.where(norms > 0, norms, 1.0)).astype(np.float32)
 
 
 def neighbor_pairs(

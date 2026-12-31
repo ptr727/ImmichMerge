@@ -10,9 +10,9 @@ from stub_immich import StubAsset, StubImmich
 from support import assert_timed, user_state
 
 from immich_merge import rotation_model, rotation_scan, state
-from immich_merge.clip_detector import ImageDecodeError
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImageBytes, ImmichClient, ImmichError
+from immich_merge.media import ImageDecodeError
 from immich_merge.orientation import Orientation, Source, SuspectError
 from immich_merge.rotation_model import Judgment, RotationModelError
 from immich_merge.rotation_scan import RotationEnvironment, RotationScan, position

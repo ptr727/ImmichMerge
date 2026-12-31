@@ -42,7 +42,7 @@ from PIL import Image
 from tier2_corpus import cache_dir, replace_file
 
 from immich_merge import interrupt
-from immich_merge.background_scan import ScanEndedError
+from immich_merge.background_scan import SKIP_RUN_LIMIT, ScanEndedError
 from immich_merge.clip_detector import (
     TurnClassifier,
     choose_turn,
@@ -53,7 +53,6 @@ from immich_merge.clip_detector import (
 )
 from immich_merge.clip_scan import (
     MODEL_CHECK_FLOOR,
-    SKIP_RUN_LIMIT,
     STAGE1_THRESHOLD,
     TRAINING_MINIMUM,
     AssetSkippedError,
