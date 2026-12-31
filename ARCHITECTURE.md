@@ -1795,6 +1795,8 @@ Until the store is ready every workbench route answers 503 with `{"detail": {"st
 An id that is not in the store answers 404.
 Immich failures on the `/img` routes answer 502 with the failure text.
 A failed read of Immich's database answers 502 with its reason on every route that does not handle the failure itself.
+Every response of the app carries `ImmichMerge-Answer: app`, those of errors and of sign-in included.
+So the page can tell the app's own error from that of a proxy in front of it, whatever its status or body.
 
 | Route | Answer |
 | --- | --- |
@@ -2228,7 +2230,7 @@ A progress bar shows while the run has a total.
 - **Who started it** shows as "Started automatically" for a rotation scan the schedule started.
   Scan now counts as a person, and no schedule starts the other scans.
 - **A run that ended as planned is no error.**
-  Its `note` shows as plain text, and only a failed run's `error` shows as an alert.
+  Only a failed run's `error` shows as an alert.
 
 ### Keyboard
 
@@ -4286,7 +4288,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 
 | Route | Answer |
 | --- | --- |
-| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, note, started_at, ended_at, started_by, unavailable}`, `run` is a random mark each scan gets as it starts, and `null` before any scan since the process started. `state` is `idle`, then `running`, `finished`, `stopped`, or `failed`. The times are ISO 8601 in UTC. `phase` is `queued`, `library`, or `null`, and `started_by` is `schedule`, `person`, or `null`. A read asks Immich's database nothing. A stop also takes `{run}`, the run to stop. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs, or where another run than the named one does |
+| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, started_at, ended_at, started_by, unavailable}`, `run` is a random mark each scan gets as it starts, and `null` before any scan since the process started. `state` is `idle`, then `running`, `finished`, `stopped`, or `failed`. The times are ISO 8601 in UTC. `phase` is `queued`, `library`, or `null`, and `started_by` is `schedule`, `person`, or `null`. A read asks Immich's database nothing. A stop also takes `{run}`, the run to stop. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs, or where another run than the named one does |
 | `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `rotation`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in the order `rotation`, `duplicates`, `import`, `search`, `flag`, `clip`, then by confidence descending with none last. The `rotation` source's 180 degree proposals come after its others. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
@@ -4545,6 +4547,18 @@ Changing a stored same or different to another answer marks it revised, and it s
 A revised answer was not given blind, so the export leaves it out and the progress document counts it.
 A search first drops every pair judged by another engine version, and the queue never shows one.
 
+A save reads Immich's database before it stores the answer, and that read has no time limit.
+So two saves of one pair can reach the store in another order than their presses.
+The page therefore sends a random id, made once for each load of the page, and a number that rises with every press.
+The server holds in memory the newest number it stored for each pair from each page.
+It ignores an answer from the same page with a lower number, so it stores and records nothing.
+The reply is then the answer it holds, with the newer number in `superseded_by`.
+An equal number is a repeat of one request, and is stored like any answer.
+The compare, the store, and the new number are one step under a lock, and the read of Immich's database comes before it.
+A restart ends every open request, so memory is enough.
+Answers from two pages or browsers have no order, and neither do a script's, which sends no number.
+Of those, the one that finishes last stands.
+
 ### The Run
 
 A search runs in the background, one at a time, with a stop that lands between requests and a shutdown that joins it.
@@ -4617,17 +4631,18 @@ Answers are saved one at a time, in the order of the presses.
 A save with no answer in 15 seconds is named as not known to be saved, and the next one goes.
 The server may still have stored it, so the same answer is then sent even where the pair already shows it.
 The page listens for its reply for 60 seconds more.
-A save whose connection is lost, or that a gateway answers with 502, 503 or 504, is treated the same.
+A save whose connection is lost is treated the same.
+So is one that something between the page and the app answers, whose error lacks the app's header (section 5, HTTP API).
+A reply without the header that is no JSON, such as a proxy's sign-in page, counts as such an error too.
+The message then names the HTTP status, so that a proxy that refuses every save shows as that.
 No reply can come for it, so it does not hold the reload prompt.
-A refusal is an error the app itself answers with its reason.
-Where a lost save and another save of the pair held different answers, the pair says that it may be left out.
+A refusal is an error with that header, and it alone says that nothing was stored.
 An answer that comes late completes its pair, unless a newer answer of that pair is already confirmed.
-The server can handle such a request after a newer one, and it stores whichever it handles last.
-So a late reply to an older request has the newest confirmed answer sent again, also after a newer press failed.
-Where that resend fails, a press of the same answer is sent, and the failure stays until one is confirmed.
-**Last answer** follows the order of the presses, so a late reply or a resend for an older pair does not replace it.
-Until the older request replies, a different answer says that the stored one is not known.
-After it, the pair says that it may be left out of the export.
+Once a newer answer is confirmed, the server ignores every older one (Queue and Answers), so the page sends nothing again by itself.
+An older save with no known result can then only have been stored before it.
+Where that would have made the newer answer a change, the pair says that it may be left out of the export.
+A late reply settles that, since it says whether the older answer was stored.
+**Last answer** follows the order of the presses, so a late reply for an older pair does not replace it.
 Sending the stored answer again never marks a pair revised (`answer_duplicate_pair`).
 One at a time takes no press while an answer is being saved.
 The browser asks before a reload while an answer is waiting, or a request given up on is still open.
@@ -4643,7 +4658,7 @@ On a reopened pair that pair's own line comes first, its answer or that it has n
 The latest answer stands on a line under it, where it is another pair's.
 
 Previous reopens an earlier pair with its answer marked, and says first what a change does to the export.
-Answering it the same way again sends nothing, unless the stored answer is in question as above.
+Answering it the same way again sends nothing, unless a later save has no known result.
 Next on a reopened pair steps toward the newest, and keeps the stored answer.
 Next on an unanswered pair passes it, sending nothing, so it stays waiting on the server and joins the trail unanswered.
 A passed pair reopened shows no verdicts of its own, and answering it is a first answer.
@@ -4662,9 +4677,11 @@ No card shows a verdict or a kind while any card of the grid waits for an answer
 An answered card then says its answer, and that the result shows once all the pairs there are answered.
 A skipped pair counts as answered, and so does one no longer proposed.
 A result once shown stays, and a pair that joins later holds back only answers not yet shown.
+In a grid that a read of the queue leaves empty nothing waits, so the results held until then show.
 Results show only after the grid has read the queue, since until then its cards may be only some of those waiting.
 A skip showed no result, so what it is changed to is held like a new answer.
 A pair answered on a card, or opened from one, holds its result back one at a time too.
+The strip there says that the grid shows it.
 A pair answered in One at a time itself shows its result there as before, and the grid holds it like any other.
 A round can end past the grid's last card, so shown verdicts can narrow a pair the grid has not loaded.
 The area under its buttons is three small lines of a fixed height, so an answer moves no card.
@@ -4676,7 +4693,11 @@ Where the rows above the grid change height, the grid scrolls by the change, so 
 Where no scroll can make up for it, a pointer's press on a card is ignored for 600 ms.
 The grid holds up to 20 cards, in the order they were added.
 A read of the queue adds pairs at the end, and never moves or removes a card.
-An answered card stays with its answer, can be changed, and leaves at **Show more pairs** or a reload.
+A pair from outside the grid gets a card too, as the layout changes to the grid with it on screen.
+So does one that **Show that pair** goes to.
+In a full grid it takes the place of the first answered card that has no save under way or failed.
+Where there is no such card it comes on top as card 21, in place of an earlier card 21, so no other card moves.
+An answered card otherwise stays with its answer, can be changed, and leaves at **Show more pairs** or a reload.
 The bar under the grid has one height, so nothing in it moves a card.
 Its one line holds a message, and counts the answers not saved, which **Show that pair** goes through.
 A message from a refused press lasts four seconds, or until a press is taken.
@@ -4720,7 +4741,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 | `POST /api/duplicates/find` | `{}` starts a search and answers 202 with that document. 409 while one runs |
 | `POST /api/duplicates/stop` | `{}` or `{run}` asks the search to stop and answers the document. 409 where none runs, or where another run than `run` does |
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
-| `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer, records it (section 5, Decision Record), and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. It takes the `ImmichMerge-Client` header. 404 for a pair the tool did not propose. Storing nothing, 503 while the database, Immich, or the key is not set, and 502 where the photos cannot be read |
+| `POST /api/duplicates/answers` | `{first, second, answer, page?, press?}` stores the answer, records it (section 5, Decision Record), and answers `{first, second, answer, category, verdicts, superseded_by}`, `category` and `verdicts` `null` for a skip. `page` is up to 64 characters and `press` is 1 or more, and one without the other answers 422. `superseded_by` is `null`, or the newer press whose answer is held in place of this one (Queue and Answers). It takes the `ImmichMerge-Client` header. 404 for a pair the tool did not propose. Storing nothing, 503 while the database, Immich, or the key is not set, and 502 where the photos cannot be read |
 | `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
 | `GET /api/analysis` | `{run, state, done, total, unchanged, skipped, waiting_for, error, started_at, ended_at}`. `run` and `state` are as a search's. `total` counts the photos this run has to do, `unchanged` those already current, and `skipped` those that failed. `unchanged` is null until the run has read the library. `waiting_for` names the busy queues the run waits for, else it is empty. 503 while the database, Immich, or the key is not set |
 | `POST /api/analysis` | `{}` starts an analysis and answers 202 with that document. 409 while one runs, 503 while unconfigured |

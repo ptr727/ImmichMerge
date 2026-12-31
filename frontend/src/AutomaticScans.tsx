@@ -27,7 +27,7 @@ export function tickLines(tick: Tick): string[] {
 
 function rotationLine(rotation: RotationScanState | { skipped: string }): string {
   if ("skipped" in rotation) return `Rotation scan skipped: ${rotation.skipped}`;
-  const why = rotation.error ?? rotation.note;
+  const why = rotation.error;
   return `Rotation scan ${rotation.state}, ${rotationCounts(rotation)}${why === null ? "" : `: ${why}`}`;
 }
 

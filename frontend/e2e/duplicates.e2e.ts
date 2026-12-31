@@ -181,7 +181,7 @@ test("analyzes the photos, keeps the result over a reload, and leaves the pipeli
 test("answers a card in the grid by pointer, and keeps the focus on it", async ({ page }) => {
   await page.route("**/api/duplicates/answers", (route) => {
     const sent = route.request().postDataJSON() as { first: string; second: string; answer: string };
-    return route.fulfill({ json: { ...sent, category: "control", verdicts: { alignment: { outcome: "different", score: 0.1 } } } });
+    return route.fulfill({ json: { ...sent, category: "control", verdicts: { alignment: { outcome: "different", score: 0.1 } }, superseded_by: null } });
   });
   await page.goto(`${SMALL}/#/duplicates`);
   await chooseLayout(page, "Grid");

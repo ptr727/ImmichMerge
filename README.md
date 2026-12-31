@@ -724,12 +724,15 @@ No answer covers more than one pair.
 
 A press on a photo opens its pair too, and **Back to the grid** or Esc returns to the card.
 An answered card stays in its place with your answer.
+Only in a full grid can another pair take its place.
+That is the pair you were looking at in One at a time, or one that **Show that pair** brings back.
 What the two methods said shows once all the pairs in the grid are answered, so that no result hints at another pair.
 The same holds for a pair you open from a card.
 You can change its answer there, with the same effect on the export.
 **Show more pairs** takes the answered cards away and shows the next ones.
 An answer that could not be saved is named, and its card stays unanswered.
 A save that gets no reply in 15 seconds is named as not known to be saved, and the next answers go on.
+So is one that a proxy between the page and the tool answers with an error, and its HTTP status is named.
 Press an answer again then, and note that a different one, a skip included, may leave the pair out of the export.
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.

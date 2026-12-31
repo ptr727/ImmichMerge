@@ -113,8 +113,10 @@ async function readAnswer<T>(response: Response): Promise<T> {
 // The server's decision record says who sent each decision, and takes a request without this for a script's.
 const SEND_HEADERS = { "Content-Type": "application/json", "ImmichMerge-Client": "page" };
 
+const requestJson = (method: "POST" | "PUT", url: string, body: unknown, signal?: AbortSignal): Promise<Response> => fetch(url, { method, headers: SEND_HEADERS, body: JSON.stringify(body), signal });
+
 async function sendJson<T>(method: "POST" | "PUT", url: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  return readAnswer<T>(await fetch(url, { method, headers: SEND_HEADERS, body: JSON.stringify(body), signal }));
+  return readAnswer<T>(await requestJson(method, url, body, signal));
 }
 
 export const postJson = <T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> => sendJson<T>("POST", url, body, signal);
@@ -226,5 +228,29 @@ export const stopDuplicates = (signal?: AbortSignal, run?: string): Promise<Dupl
 export const readDuplicateQueue = (limit: number, signal?: AbortSignal): Promise<{ pairs: DuplicatePair[] }> =>
   getJson<{ pairs: DuplicatePair[] }>(`${DUPLICATES_URL}/queue?limit=${limit}`, signal);
 
-export const answerDuplicate = (pair: DuplicatePair, answer: DuplicateChoice, signal?: AbortSignal): Promise<DuplicateResult> =>
-  postJson<DuplicateResult>(`${DUPLICATES_URL}/answers`, { first: pair.first, second: pair.second, answer }, signal);
+// The app puts this on every response, so an error without it comes from a proxy in front of it.
+export const APP_HEADER = "ImmichMerge-Answer";
+
+// Names this load of the page, within which the server keeps the answers in the order of their presses.
+// `randomUUID` is missing over plain HTTP.
+const PAGE_ID = crypto.getRandomValues(new Uint32Array(4)).join("-");
+
+// A reply that did not come from the app, so it says nothing of what the app stored.
+export class ProxyError extends Error {
+  constructor(readonly status: number) {
+    super(`Something between this page and the tool answered HTTP ${status}`);
+  }
+}
+
+// Fails with an ApiError only where the app itself refused the answer, which then stored nothing.
+export async function answerDuplicate(pair: DuplicatePair, answer: DuplicateChoice, press: number, signal?: AbortSignal): Promise<DuplicateResult> {
+  const response = await requestJson("POST", `${DUPLICATES_URL}/answers`, { first: pair.first, second: pair.second, answer, page: PAGE_ID, press }, signal);
+  if (response.headers.has(APP_HEADER)) return readAnswer<DuplicateResult>(response);
+  if (!response.ok) throw new ProxyError(response.status);
+  try {
+    return await readAnswer<DuplicateResult>(response);
+  } catch (error) {
+    // A proxy's own page, such as its sign-in, can come with a 200.
+    throw error instanceof SyntaxError ? new ProxyError(response.status) : error;
+  }
+}

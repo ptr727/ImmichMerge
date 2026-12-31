@@ -18,8 +18,8 @@ export const ANSWER_LABELS: Record<DuplicateChoice, string> = { same: "Same", di
 export const HOW_TO_ASK = "Same shot, even if edited?";
 
 export const MAYBE_REVISED = "An earlier answer may have been stored, so the pair may be left out of the export.";
-export const NOT_SETTLED = "The stored answer is not known until an earlier save replies, and the pair may be left out of the export.";
-export const RESULTS_HELD = "The result shows once all the pairs in the grid are answered.";
+export const NOT_SETTLED = "The stored answer is not known until one is saved, and the pair may be left out of the export.";
+const RESULTS_HELD = "The result shows once all the pairs in the grid are answered.";
 
 // The least width of a card at each size, which sets how many stand in a row.
 export const CARD_WIDTHS: Record<Density, number> = { small: 400, medium: 600, large: 760 };
@@ -30,7 +30,7 @@ export function AnswerLine({ result, held, label, testId, className = "" }: { re
       <span className="font-semibold">
         {label}: {ANSWER_LABELS[result.answer]}
       </span>
-      {held && result.answer !== "skip" && <span className="text-muted">{RESULTS_HELD}</span>}
+      {held && result.answer !== "skip" && <span className="text-muted">The grid shows the result once all its pairs are answered.</span>}
       {!held && result.category !== null && <span>Kind: {result.category}</span>}
       {!held &&
         Object.entries(result.verdicts ?? {}).map(([engine, verdict]) => (
@@ -57,7 +57,7 @@ interface Props {
   notice: string | null;
   // A save before this answer was never confirmed, and it held another one.
   doubtful: boolean;
-  // An answer given up on, and not yet replied to, differs from this one.
+  // A later answer, not known to be stored, differs from this one.
   unsettled: boolean;
   // The verdicts and the kind are not shown yet.
   held: boolean;
@@ -144,7 +144,7 @@ function Result({ pending, result, held }: { pending: DuplicateChoice | null; re
 
 function Warning({ result, revised, doubtful, unsettled }: { result: DuplicateResult | null; revised: boolean; doubtful: boolean; unsettled: boolean }) {
   if (result === null) return null;
-  if (unsettled) return <Line className="text-muted" short="Stored answer not known until a save replies." full={NOT_SETTLED} />;
+  if (unsettled) return <Line className="text-muted" short="Stored answer not known until one is saved." full={NOT_SETTLED} />;
   if (revised) return <Line className="text-muted" short="Changed: left out of the export." full="This answer was changed, so the pair is left out of the export." />;
   if (doubtful) return <Line className="text-muted" short="May be left out of the export." full={MAYBE_REVISED} />;
   if (result.answer === "skip") return null;

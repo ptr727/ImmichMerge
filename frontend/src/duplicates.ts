@@ -1,5 +1,5 @@
 import type { Reading } from "./timeLeft";
-import type { DuplicatePair, DuplicateResult, DuplicatesDocument } from "./types";
+import type { DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument } from "./types";
 import { FIT, clampView, type View } from "./zoom";
 
 export const QUEUE_LIMIT = 20;
@@ -15,6 +15,38 @@ export interface Seen {
   // Null where the pair was passed over and still waits.
   result: DuplicateResult | null;
   revised: boolean;
+}
+
+export interface Sent {
+  press: number;
+  choice: DuplicateChoice;
+  // Neither an open one, given up on with its reply still to come, nor a lost one says whether it was stored.
+  outcome: "awaited" | "open" | "lost" | "stored" | "unstored";
+}
+
+export interface Standing {
+  // The answers after the newest stored one that may have replaced it.
+  unknown: readonly DuplicateChoice[];
+  // The stored answer replaced another one, which leaves the pair out of the export, or may have.
+  revised: boolean;
+  doubtful: boolean;
+}
+
+const revises = (sent: readonly Sent[]) => sent.some((one, at) => one.choice !== "skip" && at + 1 < sent.length && sent[at + 1].choice !== one.choice);
+
+// The requests are in the order of their presses.
+// The server ignores an answer older than one it stored, so an older one can only have been replaced.
+export function standing(sent: readonly Sent[] = []): Standing {
+  const stored = (one: Sent) => one.outcome === "stored";
+  const unknown = (one: Sent) => one.outcome === "open" || one.outcome === "lost";
+  const end = sent.findLastIndex(stored) + 1;
+  const until = sent.slice(0, end);
+  const revised = revises(until.filter(stored));
+  return {
+    unknown: sent.slice(end).filter(unknown).map((one) => one.choice),
+    revised,
+    doubtful: !revised && revises(until.filter((one) => stored(one) || unknown(one))),
+  };
 }
 
 export interface DuplicatesMemory {
@@ -128,8 +160,16 @@ export function filled(memory: DuplicatesMemory, pairs: readonly DuplicatePair[]
   return added.length === 0 ? memory : { ...memory, batch: [...memory.batch, ...added] };
 }
 
-export const carded = (memory: DuplicatesMemory, pair: DuplicatePair): DuplicatesMemory =>
-  memory.batch.some((held) => pairKey(held) === pairKey(pair)) ? memory : { ...memory, batch: [...memory.batch, pair] };
+// In a full grid the pair takes the place of the first answered card not in `kept`, so no other card moves.
+// Where there is none, it comes on top of the grid's size, in place of an earlier one there.
+export function carded(memory: DuplicatesMemory, pair: DuplicatePair, kept: ReadonlySet<string>): DuplicatesMemory {
+  if (memory.batch.some((held) => pairKey(held) === pairKey(pair))) return memory;
+  if (memory.batch.length < QUEUE_LIMIT) return { ...memory, batch: [...memory.batch, pair] };
+  const done = new Set(memory.trail.filter((entry) => entry.result !== null).map((entry) => pairKey(entry.pair)));
+  const first = memory.batch.findIndex((held) => done.has(pairKey(held)) && !kept.has(pairKey(held)));
+  const at = first < 0 ? QUEUE_LIMIT : first;
+  return { ...memory, batch: [...memory.batch.slice(0, at), pair, ...memory.batch.slice(at + 1)] };
+}
 
 export const uncarded = (memory: DuplicatesMemory, keys: ReadonlySet<string>): DuplicatesMemory => ({ ...memory, batch: memory.batch.filter((pair) => !keys.has(pairKey(pair))) });
 

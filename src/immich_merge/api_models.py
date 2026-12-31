@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 22
+API_VERSION = 23
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -853,7 +853,6 @@ class RotationAnswer(TypedDict):
     kept: int
     unscored: int
     error: str | None
-    note: str | None
     started_at: str | None
     ended_at: str | None
     started_by: Literal["schedule", "person"] | None
