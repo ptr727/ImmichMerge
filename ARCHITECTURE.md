@@ -4817,7 +4817,6 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 
 <!-- Repo -->
 
-[domain-ready-made-models]: ./DOMAIN.md#ready-made-rotation-models
 [domain-replacement-test]: ./DOMAIN.md#the-test-that-decided-to-replace-local-training
 [issue-294]: https://github.com/ptr727/ImmichMerge/issues/294
 [issue-295]: https://github.com/ptr727/ImmichMerge/issues/295
