@@ -89,8 +89,7 @@ export const ROTATION_IDLE: RotationScanState = {
   note: null,
   started_at: null,
   ended_at: null,
-  waiting: 0,
-  limit: 300,
+  started_by: null,
   unavailable: null,
 };
 

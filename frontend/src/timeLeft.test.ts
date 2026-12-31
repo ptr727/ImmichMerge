@@ -79,11 +79,9 @@ describe("the time left", () => {
     expect(secondsLeft(held)).toBeCloseTo(20);
   });
 
-  it("counts the rotation scan's limit only in the library", () => {
-    const running = { ...ROTATION_IDLE, run: "one", state: "running" as const, done: 5, total: 100, added: 3, updated: 2, waiting: 290 };
-    expect(rotationReading({ ...running, phase: "library" }).cap).toEqual({ room: 10, made: 5 });
-    expect(rotationReading({ ...running, phase: "queued" }).cap).toBeNull();
-    expect(rotationReading({ ...running, phase: "library", waiting: null }).cap).toBeNull();
+  it("counts the rotation scan to its end alone, and starts over in each phase", () => {
+    const running = { ...ROTATION_IDLE, run: "one", state: "running" as const, done: 5, total: 100, added: 3, updated: 2 };
+    expect(rotationReading({ ...running, phase: "library" }).cap).toBeNull();
     expect(rotationReading({ ...running, phase: "queued" }).key).not.toBe(rotationReading({ ...running, phase: "library" }).key);
   });
 

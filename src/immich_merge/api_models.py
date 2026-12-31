@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 20
+API_VERSION = 21
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -879,7 +879,7 @@ class ClipAnswer(TypedDict):
 
 
 class RotationAnswer(TypedDict):
-    """The progress of a rotation model scan, and how many of its proposals wait for an answer."""
+    """The progress of a rotation model scan."""
 
     run: str | None
     state: ClipState
@@ -894,8 +894,7 @@ class RotationAnswer(TypedDict):
     note: str | None
     started_at: str | None
     ended_at: str | None
-    waiting: int | None
-    limit: int
+    started_by: Literal["schedule", "person"] | None
     unavailable: str | None
 
 
@@ -906,7 +905,7 @@ class Skipped(TypedDict):
 class ScheduleSteps(TypedDict):
     duplicates: NotRequired[ScanAnswer | Skipped]
     search: NotRequired[list[SearchStep]]
-    clip: NotRequired[ClipAnswer | Skipped]
+    rotation: NotRequired[RotationAnswer | Skipped]
 
 
 class ScheduledScan(TypedDict):

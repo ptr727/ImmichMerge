@@ -33,17 +33,15 @@ afterEach(() => {
 });
 
 describe("RotationScan", () => {
-  it("starts a scan and shows its progress and what waits", async () => {
+  it("starts a scan and shows its progress", async () => {
     const server = serve(ROTATION_IDLE);
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Idle"));
-    expect(screen.queryByTestId("rotation-waiting")).toBeNull();
-    server.document = { ...ROTATION_IDLE, run: "one", state: "running", phase: "library", done: 3, total: 9, added: 2, unscored: 1, waiting: 4 };
+    server.document = { ...ROTATION_IDLE, run: "one", state: "running", phase: "library", done: 3, total: 9, added: 2, unscored: 1 };
     fireEvent.click(button("Start rotation scan"));
     await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library"));
     expect(screen.getByTestId("rotation-done").textContent).toBe("3 of 9");
     expect(screen.getByTestId("rotation-counts").textContent).toBe("2 added, 0 updated, 0 kept, 1 unscored");
-    expect(screen.getByTestId("rotation-waiting").textContent).toBe("4 of 300 proposals waiting");
     expect(server.calls).toContain("POST /api/orientation/rotation");
     await waitFor(() => expect(off(button("Stop rotation scan"))).toBe(false));
     fireEvent.click(button("Stop rotation scan"));
@@ -107,19 +105,15 @@ describe("RotationScan", () => {
     });
   });
 
-  it("says why a paused scan ended", async () => {
-    serve({ ...ROTATION_IDLE, run: "one", state: "finished", note: "Paused: 300 of its proposals wait for an answer.", waiting: 300 });
+  it("says that the schedule started a scan, and names no one for one a person started", async () => {
+    serve({ ...ROTATION_IDLE, run: "one", state: "running", phase: "library", total: 9, started_by: "schedule" });
     render(<RotationScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("rotation-note").textContent).toContain("wait for an answer"));
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("says that the trial compares it with the CLIP scan", async () => {
-    serve(ROTATION_IDLE);
+    await waitFor(() => expect(screen.getByTestId("rotation-by").textContent).toBe("Started automatically"));
+    cleanup();
+    serve({ ...ROTATION_IDLE, run: "two", state: "running", phase: "library", total: 9, started_by: "person" });
     render(<RotationScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(off(button("Start rotation scan"))).toBe(false));
-    expect(button("Start rotation scan").title).toContain("compared with the CLIP one");
-    expect(screen.getByText("Rotation model").title).toContain("both opinions are stored");
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("running, the library"));
+    expect(screen.queryByTestId("rotation-by")).toBeNull();
   });
 
   it("says where the model file is missing and offers no start", async () => {

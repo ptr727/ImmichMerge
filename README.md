@@ -42,7 +42,7 @@ A release is published weekly on Monday, or on demand.
 - Keeps your `settings.json` and the history in `state.db`. The first start updates the layout of `state.db` by itself.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
 - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
-- Adds a second detector of sideways photos to the Orientation tab, on trial. It needs no admin key, smart search, or machine learning.
+- Adds a rotation model that finds sideways photos for the Orientation tab, and runs it in the automatic scans. It needs no admin key, smart search, or machine learning.
 - Adds a view that ranks one person's faces by how unlike the rest each is. You can move the wrong ones to another person or to unassigned, with undo.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
 - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
@@ -383,7 +383,7 @@ A turn that brings that angle back to 0 removes the rotate edit instead.
 Immich can undo it, and so can the tool, as described under Undo below.
 The tab only works on your own photos that are on the timeline, not trashed, and have recorded dimensions.
 A video, a live photo, a GIF, and an SVG are never queued.
-The duplicate scan, the two smart search presets, and the CLIP scan also run on their own, as described under Automatic Scans below.
+The duplicate scan, the two smart search presets, and the rotation scan also run on their own, as described under Automatic Scans below.
 The workbench flag runs only when you use it.
 
 The tab reads from top to bottom: **Find photos**, the review row, the photos, and the apply bar.
@@ -395,15 +395,15 @@ In the grid, **S**, **M**, and **L** set the card size, and the browser keeps th
 
 ### Automatic Scans
 
-`IMMICHMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
+`IMMICHMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns every automatic scan off.
 The first one runs 5 minutes after the app starts.
 Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
-Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each, then the CLIP scan.
-The CLIP scan is the last step, and it calls Immich's machine-learning service.
-Training a classifier can take over an hour on a large library.
-It repeats after each Immich upgrade or model change.
-It also repeats whenever a check at the start of a scan finds the machine-learning service's model files changed.
-A CLIP scan that cannot start, or that fails, is shown in its own line and never fails the scan.
+Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each, then the rotation scan.
+The rotation scan is the last step, and it runs to the end of your library.
+The first one of a large library takes hours, and the next automatic scan waits for it to end.
+The **Stop rotation scan** button stops it only until the next automatic scan.
+A rotation scan that cannot start, or that fails, is shown in its own line and never fails the scan.
+The CLIP scan runs only when you start it.
 The searches only look at photos Immich added since the last scan that ran with no failed step.
 Each search keeps its 200 best matches among them.
 A lower-ranked new photo is not searched again by a later scan.
@@ -447,7 +447,9 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
   It needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
   The CLIP scan has its own row, with one button that reads Start CLIP scan or Stop CLIP scan.
   While a scan runs, the row shows its phase, which is checking, training, scoring, or confirming, and how far it has got.
-  It says Started automatically where an automatic scan started it.
+  Training a classifier can take over an hour on a large library.
+  It repeats after each Immich upgrade or model change.
+  It also repeats whenever a check at the start of a scan finds the machine-learning service's model files changed.
   It also shows how many photos the scan added, updated, and kept, and how many it could not score.
   The grid refreshes about every 30 seconds while a scan runs, and once more when it ends.
   The tab shows the held-out accuracy of the classifier the scan used, and keeps showing the latest one after a restart.
@@ -459,15 +461,14 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
   It keeps showing them until the app restarts or a new scan starts.
   A scan that fails on a model mismatch shows that remedy in its error too.
 - **Rotation model.**
-  On trial as a second detector, to be compared with the CLIP one.
   A ready-made model in the image looks at each photo's unedited thumbnail, without the admin key, smart search, or machine learning.
-  Its row's button, Start rotation scan or Stop rotation scan, runs it by hand, and no automatic scan runs it.
-  It looks first at the photos already queued, then at the rest of your photos in a fixed random order.
+  Automatic scans run it, and its row's button, Start rotation scan or Stop rotation scan, runs it by hand.
+  The row says Started automatically where an automatic scan started it.
+  It first queues the turns it is confident of that it stored earlier, for photos that are not queued.
+  Then it looks at the photos already queued, then at the rest of your photos in a fixed random order.
   A turn it is confident of joins the queue, unless the photo is edited, fixed, or dismissed.
+  Its proposals come before those of the other sources, surest first, and its 180 degree proposals come after its others.
   Where it disagrees with a card's proposed turn, the card marks its turn as "Model says".
-  It pauses while 300 of its proposals wait for an answer.
-  Start the rotation scan, run the CLIP scan when it pauses or ends, and only then answer, so that both opinions are stored.
-  Accepting a turn counts as an answer, so start the rotation scan again once you have answered some.
   On an arm64 processor it takes about 112 ms to decode and judge a photo on one thread.
   That is about 3.1 hours for 100,000 photos, not counting the time to read them.
 - **Imported proposals.**
@@ -1148,7 +1149,6 @@ Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
 2. Answer the cards under the **Rotation model** source, one by one.
-   The scan pauses while 300 of its proposals wait, so answer some and start it again for more.
 3. Press the source filter's name to clear it, and answer the remaining pending cards that show a turn.
    A photo that another source queued first keeps that source, even where the model proposes a turn for it too.
 4. [Export your answers][export-answers].

@@ -1,7 +1,6 @@
 """The `/api/orientation/clip` routes: start, read, and stop, with their status codes."""
 
 import threading
-import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,7 @@ from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, answering, asset_id, make_env, png, wait_for
 from test_clip_scan import embedding_of, photo
 
-from immich_merge import clip_scan, user_context
+from immich_merge import clip_scan
 from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app
 from immich_merge.clip_scan import MachineLearningApi
 from immich_merge.config import SettingsStore
@@ -221,24 +220,6 @@ def test_the_machine_learning_url_override_reaches_the_connector(
     assert client.post("/api/orientation/clip", json={}).status_code == 202
     wait_for(lambda: client.get("/api/orientation/clip").json()["state"] != "running")
     assert seen == [(["http://configured.example.invalid:3003"], "http://override.example.invalid:9")]
-
-
-def test_the_shutdown_waits_one_shared_deadline_for_the_tick_and_the_scan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(user_context, "STOP_JOIN_SECONDS", 1.0)
-    service = HeldMachineLearning()
-    client = make_client(tmp_path, make_stub(), service, admin_api_key=ADMIN)
-    started = 0.0
-    try:
-        with client:
-            assert client.post("/api/orientation/schedule/run", json={}).status_code == 200
-            assert service.reached.wait(10)
-            started = time.monotonic()
-        elapsed = time.monotonic() - started
-    finally:
-        service.release.set()
-    assert elapsed < 1.7
 
 
 def test_a_malformed_service_url_in_immichs_config_answers_503_not_500(tmp_path: Path) -> None:

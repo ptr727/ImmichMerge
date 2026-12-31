@@ -3027,6 +3027,21 @@ def judged_ids(user: UserState, detector: str, revision: str) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
+def unqueued_opinions(user: UserState, detector: str, revision: str) -> list[Opinion]:
+    """The detector's opinions at the revision that name a turn, of photos with no row in the queue."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions m "
+            "WHERE owner_id = ? AND detector = ? AND turn <> 0 AND json_extract(detector_json, '$.revision') = ? "
+            "AND NOT EXISTS (SELECT 1 FROM orientation_suspects s "
+            "WHERE s.owner_id = m.owner_id AND s.asset_id = m.asset_id) "
+            "ORDER BY asset_id",
+            (owner, detector, revision),
+        ).fetchall()
+    return [opinion for held in _by_asset(rows).values() for opinion in held]
+
+
 def all_opinions(user: UserState) -> dict[str, list[Opinion]]:
     """Every stored opinion, whatever edits it was judged against, by asset."""
     owner = user.owner_id

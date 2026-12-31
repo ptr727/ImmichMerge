@@ -8,13 +8,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, assert_timed, asset_id, make_env, user_state, wait_for
-from test_clip_scan import Library, embedding_of
+from test_orientation_rotation_api import HeldModel
+from test_orientation_rotation_api import make_client as make_rotation_client
+from test_orientation_rotation_api import make_stub as make_rotation_stub
+from test_rotation_scan import SIDEWAYS
+from test_rotation_scan import Library as RotationLibrary
 
 from immich_merge import state
 from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app
+from immich_merge.background_scan import STOP_JOIN_SECONDS
 from immich_merge.config import SettingsStore
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.immich_schema import DatabaseStatus
@@ -27,13 +33,15 @@ from immich_merge.orientation import (
     busy_queues,
 )
 from immich_merge.orientation_schedule import (
-    CLIP_NOT_CONFIGURED,
     FIRST_TICK_DELAY,
+    ROTATION_NOT_CONFIGURED,
     ScanSchedule,
     TickContext,
-    clip_step,
+    rotation_step,
     watermark_text,
 )
+from immich_merge.rotation_scan import UNSET, RotationEnvironment, RotationScan
+from immich_merge.user_context import UserContext
 from immich_merge.workbench import Workbench
 
 URL = "http://immich-server.example.invalid:2283"
@@ -134,7 +142,7 @@ def test_an_idle_immich_runs_the_duplicate_scan_then_each_preset_in_order(tmp_pa
     harness = Harness(tmp_path, make_stub())
     last = tick(harness.schedule)
     assert (last["outcome"], last["reason"], last["busy_check"]) == ("ran", None, False)
-    assert list(last["steps"]) == ["duplicates", "search", "clip"]
+    assert list(last["steps"]) == ["duplicates", "search", "rotation"]
     assert last["steps"]["duplicates"]["pairs"] == 0
     assert [entry["prompt"] for entry in last["steps"]["search"]] == list(SEARCH_PRESETS)
     assert last["steps"]["search"][0] == {
@@ -159,7 +167,7 @@ def test_the_first_run_searches_the_whole_library_then_only_what_is_newer_than_t
     harness.stub.smart_results = [A, B, C]
     last = tick(harness.schedule)
     assert (last["outcome"], last["reason"]) == ("ran", None)
-    assert list(last["steps"]) == ["duplicates", "search", "clip"]
+    assert list(last["steps"]) == ["duplicates", "search", "rotation"]
     assert [body["filter"] for body in harness.searches()[2:]] == [{"createdAt": {"gte": NEW_TEXT}}] * 2
     assert [entry["results"] for entry in last["steps"]["search"]] == [2, 2]
     assert state.schedule_watermark(user_state(tmp_path)) == watermark_text(NEW + timedelta(hours=1))
@@ -280,7 +288,7 @@ def test_the_document_shows_the_interval_the_next_tick_and_the_last_one(tmp_path
     assert last["outcome"] == "ran"
     assert (last["started_at"], last["finished_at"]) == ("2026-01-01T12:00:00+00:00",) * 2
     assert last["busy_check"] is False
-    assert list(last["steps"]) == ["duplicates", "search", "clip"]
+    assert list(last["steps"]) == ["duplicates", "search", "rotation"]
     assert document["next_run_at"] == "2026-01-01T18:00:00+00:00"
     off = ScanSchedule(user_state(tmp_path), 0, harness.queue, "", harness.read_status)
     off.start()
@@ -492,142 +500,159 @@ def test_the_app_starts_and_stops_the_schedule_with_its_lifespan(tmp_path: Path)
     assert not any(thread.name == "orientation-schedule" for thread in threading.enumerate())
 
 
-def test_a_tick_without_a_clip_scan_records_the_step_as_skipped(tmp_path: Path) -> None:
+def rotation_schedule(library: RotationLibrary, **kwargs: Any) -> ScanSchedule:
+    """A schedule whose ticks run the rotation step alone, over the library's scan."""
+    return ScanSchedule(
+        user_state(library.config_dir),
+        6,
+        library.queue,
+        "",
+        lambda: None,
+        steps=[rotation_step],
+        rotation=library.scan,
+        **kwargs,
+    )
+
+
+def test_a_tick_without_a_rotation_scan_records_the_step_as_skipped(tmp_path: Path) -> None:
     last = tick(Harness(tmp_path, make_stub()).schedule)
     assert last["outcome"] == "ran"
-    assert last["steps"]["clip"] == {"skipped": CLIP_NOT_CONFIGURED}
+    assert last["steps"]["rotation"] == {"skipped": ROTATION_NOT_CONFIGURED}
 
 
-def test_a_tick_runs_one_clip_scan_and_reports_its_answer(tmp_path: Path) -> None:
-    library = Library(tmp_path, {5: 90, 6: 180, 7: 270})
-    schedule = ScanSchedule(
-        user_state(tmp_path), 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan
-    )
-    last = tick(schedule)
+def test_a_tick_runs_one_rotation_scan_and_reports_its_answer(tmp_path: Path) -> None:
+    library = RotationLibrary(tmp_path)
+    library.model.answers = {each: SIDEWAYS for each in library.ids[:3]}
+    last = tick(rotation_schedule(library))
     assert last["outcome"] == "ran"
-    answer = last["steps"]["clip"]
-    assert (answer["state"], answer["error"], answer["added"]) == ("finished", None, 3)
-    assert {asset: row[1] for asset, row in library.rows().items()} == {
-        asset_id(5): 270,
-        asset_id(6): 180,
-        asset_id(7): 90,
-    }
+    answer = last["steps"]["rotation"]
+    assert (answer["state"], answer["error"], answer["added"], answer["done"]) == ("finished", None, 3, 8)
+    assert set(library.rows()) == set(library.ids[:3])
 
 
-def test_a_clip_scan_that_cannot_start_is_a_skipped_step_not_a_failed_tick(tmp_path: Path) -> None:
-    library = Library(tmp_path, {5: 90})
-    library.config = None
-    schedule = ScanSchedule(
-        user_state(tmp_path), 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan
+def test_a_rotation_scan_with_no_model_file_is_a_skipped_step_not_a_failed_tick(tmp_path: Path) -> None:
+    library = RotationLibrary(tmp_path)
+    library.scan = RotationScan(
+        user_state(tmp_path), library.queue, RotationEnvironment(None, lambda: library.images), ""
     )
-    last = tick(schedule)
+    last = tick(rotation_schedule(library))
     assert last["outcome"] == "ran"
-    assert "admin API key is not set" in last["steps"]["clip"]["skipped"]
-    assert list(last["steps"]) == ["clip"]
+    assert last["steps"] == {"rotation": {"skipped": UNSET}}
+    assert state.schedule_watermark(user_state(tmp_path)) is not None
 
 
-def test_a_clip_scan_that_ends_failed_is_recorded_and_does_not_stall_the_watermark(tmp_path: Path) -> None:
-    library = Library(tmp_path)
-    library.ml.embed = lambda image: -embedding_of(image)
-    schedule = ScanSchedule(
-        user_state(tmp_path), 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan
-    )
-    last = tick(schedule)
+def test_a_rotation_scan_that_ends_failed_is_recorded_and_does_not_stall_the_watermark(tmp_path: Path) -> None:
+    library = RotationLibrary(tmp_path, 12)
+    library.images.failures = {each: ImmichError("broken", 500) for each in library.ids}
+    last = tick(rotation_schedule(library))
     assert last["outcome"] == "ran"
-    assert last["steps"]["clip"]["state"] == "failed"
-    assert "Model mismatch" in last["steps"]["clip"]["error"]
-    first = state.schedule_watermark(user_state(tmp_path))
-    assert first is not None
-    state.set_schedule_watermark(user_state(tmp_path), "2020-01-01T00:00:00.000Z")
-    assert tick(schedule)["steps"]["clip"]["state"] == "failed"
-    assert state.schedule_watermark(user_state(tmp_path)) == first
+    assert last["steps"]["rotation"]["state"] == "failed"
+    assert "10 photos in a row" in last["steps"]["rotation"]["error"]
+    assert state.schedule_watermark(user_state(tmp_path)) is not None
 
 
-def test_a_clip_scan_that_finishes_with_nothing_to_do_does_not_fail_the_tick(tmp_path: Path) -> None:
-    library = Library(tmp_path)
-    library.reads.stored = {}
-    schedule = ScanSchedule(
-        user_state(tmp_path), 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan
-    )
-    last = tick(schedule)
-    assert last["outcome"] == "ran"
-    assert last["steps"]["clip"]["state"] == "finished"
-    assert last["steps"]["clip"]["error"] is None
-    assert "nothing to score" in last["steps"]["clip"]["note"]
+def test_a_rotation_scan_with_nothing_left_to_judge_does_not_fail_the_tick(tmp_path: Path) -> None:
+    library = RotationLibrary(tmp_path)
+    library.run()
+    answer = tick(rotation_schedule(library))["steps"]["rotation"]
+    assert (answer["state"], answer["error"], answer["total"]) == ("finished", None, 0)
 
 
-def test_a_clip_scan_already_running_is_a_skipped_step(tmp_path: Path) -> None:
-    library = Library(tmp_path)
-    release = threading.Event()
-    reached = threading.Event()
+def test_a_rotation_scan_already_running_is_a_skipped_step_and_takes_no_second_start(tmp_path: Path) -> None:
+    library = RotationLibrary(tmp_path)
+    reached, release = threading.Event(), threading.Event()
 
-    def hold(_call: int) -> None:
+    def hold(_asset: str) -> None:
         reached.set()
         release.wait(10)
 
-    library.ml.hook = hold
+    library.model.hook = hold
     library.scan.start()
     assert reached.wait(10)
     context = TickContext(library.queue, None, None, library.scan)
     try:
-        assert clip_step(context) == ("clip", {"skipped": "A CLIP scan is already running"})
+        assert rotation_step(context) == ("rotation", {"skipped": "A rotation model scan is already running"})
     finally:
         release.set()
-        library.scan.join(60)
+        library.scan.join(30)
 
 
-def test_a_clip_scan_refused_for_a_failed_read_is_a_skipped_step_and_the_watermark_advances(tmp_path: Path) -> None:
-    library = Library(tmp_path)
-    library.config_error = ImmichError("Immich is down", 500)
-    schedule = ScanSchedule(
-        user_state(tmp_path), 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan
-    )
-    last = tick(schedule)
-    assert last["outcome"] == "ran"
-    assert "Immich is down" in last["steps"]["clip"]["skipped"]
-    assert state.schedule_watermark(user_state(tmp_path)) is not None
+def test_a_started_rotation_scan_is_refused_while_the_schedules_scan_runs(tmp_path: Path) -> None:
+    library = RotationLibrary(tmp_path)
+    reached, release = threading.Event(), threading.Event()
+
+    def hold(_asset: str) -> None:
+        reached.set()
+        release.wait(10)
+
+    library.model.hook = hold
+    schedule = rotation_schedule(library)
+    schedule.run_now()
+    try:
+        assert reached.wait(10)
+        with pytest.raises(SuspectError, match="already running") as refused:
+            library.scan.start()
+        assert refused.value.status == 409
+    finally:
+        release.set()
+    wait_for(lambda: not schedule.document()["running"])
 
 
-def test_a_clip_scan_whose_start_raises_any_error_is_a_skipped_step_and_the_watermark_advances(
+def test_a_rotation_scan_whose_start_raises_any_error_is_a_skipped_step_and_the_watermark_advances(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    library = Library(tmp_path)
+    library = RotationLibrary(tmp_path)
 
     def refuse(**_started: str) -> None:
         raise RuntimeError("can't start new thread")
 
     monkeypatch.setattr(library.scan, "begin", refuse)
-    schedule = ScanSchedule(
-        user_state(tmp_path), 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan
-    )
-    last = tick(schedule)
+    last = tick(rotation_schedule(library))
     assert last["outcome"] == "ran"
-    assert last["steps"]["clip"] == {"skipped": "can't start new thread"}
+    assert last["steps"]["rotation"] == {"skipped": "can't start new thread"}
     assert state.schedule_watermark(user_state(tmp_path)) is not None
 
 
 @pytest.mark.parametrize("by_schedule", [True, False])
-def test_the_clip_scans_document_says_whether_the_schedule_started_it(tmp_path: Path, by_schedule: bool) -> None:
-    library = Library(tmp_path, {5: 90})
-    schedule = ScanSchedule(
-        user_state(tmp_path),
-        6,
-        library.queue,
-        "",
-        lambda: None,
-        steps=[clip_step],
-        clip=library.scan,
-        first_delay=timedelta(0) if by_schedule else FIRST_TICK_DELAY,
-    )
+def test_the_rotation_scans_document_says_whether_the_schedule_started_it(tmp_path: Path, by_schedule: bool) -> None:
+    library = RotationLibrary(tmp_path)
+    schedule = rotation_schedule(library, first_delay=timedelta(0) if by_schedule else FIRST_TICK_DELAY)
     if by_schedule:
         schedule.start()
         try:
             wait_for(lambda: schedule.document()["last"] is not None and not schedule.document()["running"])
         finally:
             schedule.stop()
-        answer = schedule.document()["last"]["steps"]["clip"]
+        answer = schedule.document()["last"]["steps"]["rotation"]
     else:
-        answer = tick(schedule)["steps"]["clip"]
+        answer = tick(schedule)["steps"]["rotation"]
     assert answer["started_by"] == ("schedule" if by_schedule else "person")
     assert library.scan.document()["started_by"] == answer["started_by"]
     assert_timed(answer)
+
+
+def test_the_apps_scan_now_runs_the_rotation_scan_and_no_clip_scan(tmp_path: Path) -> None:
+    model = HeldModel()
+    model.release.set()
+    client = make_rotation_client(tmp_path, make_rotation_stub(), model)
+    client.post("/api/orientation/schedule/run", json={})
+    steps = finished(client)["last"]["steps"]
+    assert list(steps) == ["duplicates", "search", "rotation"]
+    assert (steps["rotation"]["state"], steps["rotation"]["added"]) == ("finished", 3)
+    assert client.get("/api/orientation/clip").json()["state"] == "idle"
+
+
+def test_the_apps_shutdown_ends_a_scheduled_rotation_scan_in_time(tmp_path: Path) -> None:
+    model = HeldModel()
+    with make_rotation_client(tmp_path, make_rotation_stub(), model) as client:
+        client.post("/api/orientation/schedule/run", json={})
+        assert model.reached.wait(10)
+        app = client.app
+        assert isinstance(app, FastAPI)
+        threading.Timer(0.2, model.release.set).start()
+        begun = time.monotonic()
+    assert time.monotonic() - begun < STOP_JOIN_SECONDS
+    user: UserContext = app.state.user
+    assert not user.rotation.running
+    assert user.schedule.document()["running"] is False
+    assert user.schedule.document()["last"]["steps"]["rotation"]["state"] == "stopped"

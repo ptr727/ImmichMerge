@@ -341,7 +341,7 @@ One container, one process.
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
 | `clip_detector` | exists | The CLIP detector's numpy core (section 14): the classifier and its training, the angle choice, and the image turning |
 | `rotation_model` | exists | The ready-made rotation model: its input, its answer, and the confidence a turn is proposed above (section 14, Rotation Model) |
-| `rotation_scan` | exists | The rotation model's scan (section 14, Rotation Model): its order, its pause, and what it stores |
+| `rotation_scan` | exists | The rotation model's scan (section 14, Rotation Model): its order, and what it stores |
 | `background_scan` | exists | The lifecycle the CLIP scan, the rotation scan, and the photo analysis share. It holds one background thread at a time, its stop flag, its run mark, and its state document. It also says how a failure ends the scan, and when each run started and ended. It also holds a scan's Immich image call, the limit of skips in a row, and the stop wait. The duplicate search uses these too |
 | `clip_scan` | exists | The CLIP scan (section 14): the model and reference checks, training, and the two stages |
 | `orientation_schedule` | exists | The scheduled suspect scans: the background thread, the busy check, each tick's steps, and the search watermark (section 14) |
@@ -2216,7 +2216,7 @@ On the Orientation tab the rows stand in the **Find photos** panel, and stay mou
 Each row tells the panel what runs, its figures, its failures, and its notes (`scanPanel.ts`).
 The closed line shows those, and a screen reader is told only the names of what runs.
 A scan that a row starts or ends makes the other rows read at once, so none waits for its idle poll.
-While the schedule runs, the CLIP row reads at the running pace, since the schedule may start a CLIP scan at any moment.
+While the schedule runs, the rotation row reads at the running pace, since the schedule may start a rotation scan at any moment.
 
 A row holds its name, one button, a spinner, the state, the progress, the counts, and its own messages.
 The spinner is the one `Busy.tsx` draws, a still icon under reduced motion.
@@ -2240,11 +2240,11 @@ A progress bar shows while the run has a total.
   It also starts over after a computer sleeps, which only the wall clock counts.
   It goes away once a run makes no progress for 30 seconds, while a stop finishes, and while polls fail.
   A run with further steps to come says it is for this step.
-  The rotation scan and the duplicate search can also end at a limit of what they add.
+  The duplicate search can also end at a limit of what it adds.
   The row takes the sooner end, and counts the limit only once it moved by 5 in the window.
 - **How the last run ended** shows as finished, stopped, or failed, and how long ago.
   The server holds `started_at` and `ended_at`, and a restart loses them with the rest of the document.
-- **Who started it** shows as "Started automatically" for a CLIP scan the schedule started.
+- **Who started it** shows as "Started automatically" for a rotation scan the schedule started.
   Scan now counts as a person, and no schedule starts the other scans.
 - **A run that ended as planned is no error.**
   Its `note` shows as plain text, and only a failed run's `error` shows as an alert.
@@ -3665,7 +3665,7 @@ That means the key owner's image, visible on the timeline, not trashed, and with
 It is not a live photo, and its file name is not a GIF or an SVG.
 A panorama passes that read, and its apply ends `refused` with Immich's reason.
 Every source except the import and the workbench flag has its own action on the tab.
-A schedule also runs the duplicate scan, the two smart search presets, and the CLIP scan on its own, by these rules.
+A schedule also runs the duplicate scan, the two smart search presets, and the rotation scan on its own, by these rules.
 
 - **Interval.**
   `IMMICHMERGE_SCAN_INTERVAL` is a whole number of hours from 0 to 168, with a default of 6.
@@ -3698,12 +3698,14 @@ A schedule also runs the duplicate scan, the two smart search presets, and the C
   Where a manual duplicate scan holds the scan's lock, that step is recorded as skipped and the tick goes on.
   The next step is the two smart search presets, "a photo rotated sideways" and "an upside-down photo", each with a limit of 200.
   They apply the same admission and add rules as a manual search.
-  The last step is one CLIP scan, run to its end.
-  A refused start is recorded as skipped with its reason, and so is a scan already running.
+  The last step is one rotation scan, run to its end (Rotation Model below).
+  A refused start is recorded as skipped with its reason, and so is a scan already running, or a model file that is not configured.
   A scan that ends, whether finished, stopped, or failed, is recorded as its state document.
   Its `started_by` is `schedule` for a scheduled tick and `person` for Scan now.
   Neither fails the tick, since the watermark covers only the search step's window.
-  So a persistent failure such as a model mismatch never stalls the watermark.
+  So a persistent failure never stalls the watermark.
+  The watermark is stored once the tick ends, so a restart during a long scan leaves the searches their window again.
+  The CLIP scan is no step of the schedule, and is started by hand.
 - **Watermark.**
   A search step limits itself to assets newer than a watermark, by passing the smart search filter `{"createdAt": {"gte": <watermark>}}`.
   The watermark is the newest `asset."createdAt"` among the key owner's admitted images.
@@ -4020,7 +4022,7 @@ The CLIP detector is named `clip`, and the rotation model `rotation`.
   `state` is `idle` before any scan since the process started, then `running`, `finished`, `stopped`, or `failed`.
   An `idle` document has no phase, zero counts, no error, no note, and no times or starter.
   Its `classifier` is the most recently trained one in `state.db`, or `null`, so the tab shows the stored accuracy after a restart.
-  `started_at` and `ended_at` are ISO 8601 in UTC, and `started_by` is `schedule` or `person`.
+  `started_at` and `ended_at` are ISO 8601 in UTC, and `started_by` is `person`.
   A scan that had nothing to do ends `finished`, with `note` naming why.
   That is nothing to score, or too few assets to check the model or to train.
   A scan that could not run ends `failed`, with `error` naming why.
@@ -4034,7 +4036,7 @@ The CLIP detector is named `clip`, and the rotation model `rotation`.
   The scan writes nothing to Immich, so it has nothing to journal, and its progress lives in memory.
   A restart loses a running scan, and the next one starts again.
   It skips every candidate `clip_checks` holds for the current classifier.
-- The schedule (above) runs it as its last step.
+- The schedule (above) does not run it.
 
 **Known limits.**
 
@@ -4224,6 +4226,7 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
 
 The image holds RightWayUp Fast, a ready-made model that reads a picture and says which quarter turn makes it upright.
 The maintainer decided on 2026-12-27, on #227, to try it as a second detector beside the CLIP one.
+The maintainer decided on 2026-12-30, on #227, that it replaces the CLIP detector, which still runs by hand until it is removed.
 The `rotation_model` module runs it, and the `rotation_scan` module is its one caller in the app.
 
 - **The file.**
@@ -4249,7 +4252,11 @@ The `rotation_model` module runs it, and the `rotation_scan` module is its one c
 
 **The scan.**
 
-The rotation scan is started and stopped by hand on the Orientation tab, and it is no step of the schedule.
+The rotation scan is the last step of each scheduled tick (Suspects above).
+It is also started and stopped by hand on the Orientation tab.
+One rotation scan runs at a time.
+A Stop ends it, and the next tick starts it again.
+It runs to the end of the library, however many proposals wait for an answer.
 It may run beside a CLIP scan, and it shares that scan's lifecycle (`background_scan`).
 It needs the database URL, the Immich URL, the API key, and the model file.
 It needs neither the admin key, the machine-learning service, nor smart search.
@@ -4268,6 +4275,12 @@ Bulk accept does not take its turns.
   No photo that is dismissed, fixed, edited, or changed since the mark gets a proposal, and a row with a turn keeps it.
   The scan takes that mark for each batch of 100.
   The opinion and the proposal are written in one transaction.
+- **Stored opinions first.**
+  Before it reads a picture, a scan proposes stored opinions of the model's revision.
+  Each is above the threshold, and is for a photo with no queue row.
+  The photo is admitted as a newly judged one is, so one that is edited or fixed gets none.
+  The scan takes the mark and reads the edits and fixes for each batch of 100, so an answer given meanwhile is kept.
+  A photo that has a row keeps it, answered or not.
 - **Order.**
   A photo's position is the first 8 bytes of the SHA-256 of its id, read as a fraction from 0 to 1.
   The photos with a `pending` row and no fix come first, and then the rest by rising position.
@@ -4289,25 +4302,16 @@ Bulk accept does not take its turns.
   So a mark that a killed scan left behind is made good by the next one that runs to its end.
   It never moves down, and another revision replaces it.
   It says nothing about a photo added to the library since the scan passed its position, so a comparison also needs the photo's opinion.
-- **Pause.**
-  The scan ends `finished` once 300 of its proposals wait for an answer, checked before each photo of the rest.
-  Its `note` then starts with "Paused" and says what to do, and `error` stays `null`.
-  What waits is read once for each batch of 100, and the scan adds its own proposals to it.
-  It is read again before the scan ends, so an answer given meanwhile may be seen a batch late.
-  A proposal waits while its row is `pending` with a turn, the tab shows it as `pending`, and no turn is accepted on it.
-  An accepted turn counts while the photo has the edits it was accepted against, applied or not.
-  The note names the CLIP scan, to be run before the answers.
-  Starting it again while 300 wait judges the queued photos and ends the same way.
 - **One photo failing.**
   A thumbnail that answers 4xx or 5xx, or cannot be decoded, skips the photo and counts it as `unscored`.
   A skipped photo has no opinion, so a later scan tries it again.
   Ten skipped in a row among the queued photos end that phase, and the rest starts with a fresh count.
   Ten skipped in a row in the rest end the scan as failed.
   A connection failure or a timeout ends it at once.
-  The mark passes a skipped photo only once a later photo is judged, or the scan runs to its end.
+  The mark passes a skipped photo once a later photo is judged, or the scan runs to its end.
+  It also passes the ten skips in a row that end a scan.
   A skip at or below the mark the scan started with is a retry, and does not count toward the ten.
-  So skipped photos the mark has passed do not end a later scan.
-  Ten unreadable photos in a row above the mark, in the rest, still end each scan at the same place.
+  So skipped photos the mark has passed do not end a later scan, and the next one goes on past them.
 
 ### Review
 
@@ -4505,7 +4509,7 @@ Its confirm button names the typed threshold, for example "Accept all proposed t
   Sources score confidence on different scales, so one threshold never spans two, and `clip` is the one source whose turns can be taken in bulk.
   A duplicate's turn depends on its partner, and nothing says which copy is wrong.
   No imported row has a record of the edits it was proposed against.
-  The rotation model is on trial, and the other sources propose no turn.
+  Each of the rotation model's proposals waits for its own answer, and the other sources propose no turn.
   The action shows while the source filter is `clip` and the `compared` filter is off.
   It follows the face count filter too, and always takes `pending` suspects, whatever the status filter.
 - **No default threshold.**
@@ -4809,11 +4813,11 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | Route | Answer |
 | --- | --- |
 | `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, note, started_at, ended_at, waiting, limit, unavailable}`, with `run`, `state`, and the times as the CLIP scan's. `phase` is `queued`, `library`, or `null`. `waiting` counts its proposals that wait, `null` where Immich's database cannot be read. `limit` is 300. A stop also takes `{run}`, the run to stop. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs, or where another run than the named one does |
-| `GET /api/orientation/suspects?source=&status=&faces=&compared=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `rotation`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. `compared=true` keeps only the pending cards the rotation comparison takes (Scoring the Rotation Model), and it is `false` by default. With a `status` other than `pending` it lists none. `counts.compared` is how many of those cards match `source`, `status`, and `faces`, whether or not `compared` is set. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, note, started_at, ended_at, started_by, unavailable}`, with `run`, `state`, and the times as the CLIP scan's. `phase` is `queued`, `library`, or `null`, and `started_by` is `schedule`, `person`, or `null`. A read asks Immich's database nothing. A stop also takes `{run}`, the run to stop. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs, or where another run than the named one does |
+| `GET /api/orientation/suspects?source=&status=&faces=&compared=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `rotation`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in the order `rotation`, `duplicates`, `clip`, `import`, `search`, `flag`, then by confidence descending with none last. The `rotation` source's 180 degree proposals come after its others. `counts` holds each source's and each status's count over the whole queue. `compared=true` keeps only the pending cards the rotation comparison takes (Scoring the Rotation Model), and it is `false` by default. With a `status` other than `pending` it lists none. `counts.compared` is how many of those cards match `source`, `status`, and `faces`, whether or not `compared` is set. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
-| `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
+| `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, rotation}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `rotation` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `rotation` is the rotation scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
 | `POST /api/orientation/schedule/run` | `{}` starts one tick in the background, with the same busy check, and answers the schedule document. It works while the interval is 0, and answers 409 while a tick runs |
 | `POST /api/orientation/flags` | `{asset_id}` adds a workbench flag and answers `{asset_id, added}`. 422 for an id that is not a UUID or an asset the owner-scoped read rejects |
 | `GET /api/orientation/turns` | `{turns}`, the accepted turns in the order they were accepted, each `{turn, bulk, suspect}` with the suspect as the listing answers it. It deletes each turn that is out of date rather than answering it |

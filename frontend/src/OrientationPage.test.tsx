@@ -47,6 +47,7 @@ interface Server {
   // What `GET /api/merge/current` and the run's own read answer, and 404 while it is null.
   run: ActiveRun | null;
   clip: Record<string, unknown>;
+  rotation: object;
   schedule: Record<string, unknown>;
   turns: TurnsServer;
 }
@@ -58,7 +59,7 @@ const IDLE_SCHEDULE = { interval_hours: 6, next_run_at: null, running: false, la
 const MOVED_ON = "The photo's answer was not changed, since the photo moved on.";
 
 function serve(queue: Suspect[]): Server {
-  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, clip: IDLE_CLIP, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
+  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, clip: IDLE_CLIP, rotation: ROTATION_IDLE, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
   const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
@@ -108,7 +109,7 @@ function serve(queue: Suspect[]): Server {
       if (parsed.pathname === "/api/orientation/clip") {
         return answer(server.clip);
       }
-      if (parsed.pathname === "/api/orientation/rotation") return answer(ROTATION_IDLE);
+      if (parsed.pathname === "/api/orientation/rotation") return answer(server.rotation);
       if (parsed.pathname === "/api/orientation/schedule") return answer(server.schedule);
       server.gets.push(parsed);
       if (server.gate !== null) {
@@ -3134,16 +3135,16 @@ describe("the Find photos panel", () => {
     }
   });
 
-  it("reads the CLIP scan at the running pace while the schedule runs, since it may start it", async () => {
+  it("reads the rotation scan at the running pace while the schedule runs, since it may start it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const server = serve([suspect(1)]);
       server.schedule = { ...IDLE_SCHEDULE, running: true };
       render(<Harness />);
       await waitFor(() => expect(screen.getByTestId("find-running").textContent).toContain("Automatic scans"));
-      server.clip = running;
+      server.rotation = { ...ROTATION_IDLE, run: "1", state: "running", phase: "library", done: 5, total: 10, started_by: "schedule" };
       await wait(SCAN_POLL_MS * 2);
-      await waitFor(() => expect(screen.getByTestId("find-status").textContent).toContain("CLIP scan"));
+      await waitFor(() => expect(screen.getByTestId("find-status").textContent).toContain("Rotation model"));
     } finally {
       vi.useRealTimers();
     }

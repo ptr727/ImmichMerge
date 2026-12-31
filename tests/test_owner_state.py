@@ -261,6 +261,7 @@ CALLS: dict[str, list[Call]] = {
     "all_opinions": [lambda u, w: state.all_opinions(u)],
     "advance_rotation_mark": [lambda u, w: state.advance_rotation_mark(u, "revision", 0.5)],
     "judged_ids": [lambda u, w: state.judged_ids(u, "rotation", "revision")],
+    "unqueued_opinions": [lambda u, w: state.unqueued_opinions(u, "rotation", "revision")],
     "compared_suspects": [lambda u, w: state.compared_suspects(u)],
     "record_rotation_look": [
         lambda u, w: state.record_rotation_look(u, _rotation_opinion(ASSET_4, 0), None, set(), NO_MARK),

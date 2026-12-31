@@ -351,6 +351,26 @@ def listing_stub() -> StubImmich:
     )
 
 
+def test_the_listing_puts_rotation_proposals_first_and_their_180s_last_across_pages(tmp_path: Path) -> None:
+    ids = (A, B, C, D, E)
+    stub = make_stub({each: StubAsset(size=(400, 300)) for each in ids})
+    add_suspects(
+        user_state(tmp_path),
+        [
+            Proposal(A, "duplicates", None, 90, 1.0),
+            Proposal(B, "rotation", None, 180, 0.99),
+            Proposal(C, "rotation", None, 90, 0.4),
+            Proposal(D, "rotation", None, 270, 0.8),
+            Proposal(E, "rotation", None, 180, 0.5),
+        ],
+        set(),
+        change_mark(user_state(tmp_path)),
+    )
+    queue = make_queue(tmp_path, stub)
+    pages = [queue.page(None, None, "any", 2, offset)["suspects"] for offset in (0, 2, 4)]
+    assert [entry["asset_id"] for page in pages for entry in page] == [D, C, B, E, A]
+
+
 def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source_and_status(tmp_path: Path) -> None:
     stub = listing_stub()
     mark = change_mark(user_state(tmp_path))
@@ -760,10 +780,10 @@ def test_the_compared_filter_combines_with_the_others_and_pages(tmp_path: Path) 
     state.advance_rotation_mark(user, "r1", 0.5)
     queue = make_queue(tmp_path, listing_stub())
     queue.dismiss([D])
-    assert compared(queue) == ([A, C], 2, 2)
-    assert compared(queue, None, None, "any", 1, 1) == ([C], 2, 2)
+    assert compared(queue) == ([C, A], 2, 2)
+    assert compared(queue, None, None, "any", 1, 1) == ([A], 2, 2)
     assert compared(queue, "rotation", None, "any", 10, 0) == ([C], 1, 1)
-    assert compared(queue, None, "pending", "any", 10, 0) == ([A, C], 2, 2)
+    assert compared(queue, None, "pending", "any", 10, 0) == ([C, A], 2, 2)
     assert compared(queue, None, "dismissed", "any", 10, 0) == ([], 0, 0)
     assert compared(queue, None, None, "none", 10, 0) == ([A], 1, 1)
     unfiltered = queue.page("rotation", "pending", "any", 10, 0)

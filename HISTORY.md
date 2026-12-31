@@ -26,7 +26,8 @@ Find and merge similar people in Immich using face-embedding distance.
   - A search on that page favors likely edited copies, and queues up to 300 pairs. The page counts the pairs answered and left, and arrows go to the previous and next pair.
   - Adds a grid layout to the Duplicates page, with several pairs on a screen, and says how to answer in its keys help.
   - Adds a photo analysis to the Duplicates page that stores small measurements of every photo in the background. Nothing uses them yet, and finding duplicates will.
-  - Adds a rotation scan to the Orientation tab, on trial as a second detector beside CLIP. A model in the image judges each photo without the admin key, smart search, or machine learning. You start it by hand, and it stops at 300 waiting proposals until you start it again. `scripts/rotation_score.py` compares both detectors with your answers, and the API can list the pending cards that comparison takes.
+  - Adds a rotation scan to the Orientation tab. A model in the image judges each photo without the admin key, smart search, or machine learning. `scripts/rotation_score.py` compares it and CLIP with your answers, and the API can list the pending cards that comparison takes.
+  - Runs the rotation scan in the automatic scans in place of the CLIP scan, to the end of the library, and lists its proposals first.
   - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
   - Keeps the Orientation tab's accepted turns on the server, so a reload no longer drops them and another browser shows them.
   - Fixes the Orientation tab's automatic scans. Before, Immich refused their smart search on every run after the first one that finished it, and the CLIP scan that follows did not run.
