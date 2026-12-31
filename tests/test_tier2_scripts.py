@@ -273,6 +273,20 @@ def test_the_machine_learning_wait_holds_once_the_service_answers_pong(body: str
     assert seen == ["/ping"]
 
 
+@pytest.mark.parametrize(
+    ("answered", "reason"),
+    [(httpx.Response(200, text="nope"), "HTTP 200 to its ping"), (None, "unreachable: ConnectError")],
+)
+def test_the_machine_learning_wait_names_why_it_does_not_hold(answered: httpx.Response | None, reason: str) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if answered is None:
+            raise httpx.ConnectError("refused", request=request)
+        return answered
+
+    with pytest.raises(tier2.MachineLearningNotReady, match=reason):
+        tier2.ml_ready("http://ml.example.invalid:3003", httpx.MockTransport(answer))
+
+
 def test_a_machine_learning_wait_that_times_out_names_the_services_reason() -> None:
     calls: list[str] = []
 
