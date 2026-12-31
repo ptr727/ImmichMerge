@@ -1822,22 +1822,30 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(server.queue[0].status).toBe("dismissed"));
   });
 
-  it("reads back the row of a refused dismissal whose page no listing read covers any more", async () => {
+  const ringed = () => screen.getByRole("button", { name: "Turn 90° clockwise (key 2)" }).getAttribute("aria-pressed");
+
+  it("reads back the row of a refused dismissal whose page no listing read covers any more, and drops its old pick", async () => {
     const server = await open(queue(302));
     const turned = { edits: [{ action: "rotate" as const, parameters: { angle: 90 } }], edits_fingerprint: "turned" };
+    key("2");
+    expect(ringed()).toBe("true");
     // Changed, and listed pages away from the walk.
     server.queue = [...server.queue.slice(1), { ...server.queue[0], ...turned }];
-    key("d");
+    key("x");
     await waitFor(() => expect(shown()).not.toBe(id(1)));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not saved: the photo or its pair partner changed."));
     fireEvent.click(arrow("Previous photo"));
     expect(shown()).toBe(id(1));
     expect(photo()!.querySelector("img")!.getAttribute("src")).toContain("turned");
+    expect(ringed()).toBe("false");
+    key("Enter");
+    expect(shown()).toBe(id(1));
+    expect(server.posts).toHaveLength(1);
     await waitFor(() => {
       key("d");
       expect(server.posts).toHaveLength(2);
     });
-    expect(server.posts.map((post) => post.body)).toEqual(["fp-1", "turned"].map((edits_fingerprint) => ({ items: [{ asset_id: id(1), edits_fingerprint }] })));
+    expect(server.posts[1].body).toEqual({ items: [{ asset_id: id(1), edits_fingerprint: "turned" }] });
     await waitFor(() => expect(server.queue[301].status).toBe("dismissed"));
   });
 

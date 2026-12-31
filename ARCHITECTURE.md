@@ -546,7 +546,8 @@ A record made before the field existed lacks the key.
 
 A record is written in the same transaction as its decision, so neither exists without the other.
 A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
-A decision about turning a photo that the database read does not find is refused or skipped, and adds no record.
+An accept, a dismissal, a correction, or a flag of a photo the database read does not find adds no record.
+Each is refused or skipped.
 A face a record holds, whose photo the read does not find, has a null identity.
 The photo is read from Immich's database just before that transaction, and a failed read refuses the decision with 502.
 A write to Immich cannot share the transaction.
