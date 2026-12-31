@@ -13,8 +13,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from immich_merge.clip_detector import ImageDecodeError
-from immich_merge.media import decode_rgb
+from immich_merge.media import ImageDecodeError, decode_rgb
 
 Array = NDArray[np.float32]
 

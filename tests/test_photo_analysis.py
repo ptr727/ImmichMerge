@@ -1,6 +1,5 @@
 """The photo analysis on stub photos, with drawn previews in place of Immich's."""
 
-import io
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -14,12 +13,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich, queue_row
-from support import KEY, assert_timed, make_env, user_state, wait_for
+from support import KEY, assert_timed, asset_id, make_env, png, user_state, wait_for
 from synthetic_images import textured_scene
 
 from immich_merge import photo_analysis, state
 from immich_merge.api import Dependencies, create_app
-from immich_merge.clip_scan import SKIP_RUN_LIMIT
+from immich_merge.background_scan import SKIP_RUN_LIMIT
 from immich_merge.config import SettingsStore
 from immich_merge.duplicate_engines import correlation
 from immich_merge.immich_client import ImageBytes, ImmichClient, ImmichError
@@ -33,16 +32,6 @@ from immich_merge.user_context import UserContext
 OWNER_A = "a1111111-1111-4111-8111-111111111111"
 OWNER_B = "b2222222-2222-4222-8222-222222222222"
 NEWER = "2025-05-05 05:05:05.000001+00"
-
-
-def asset_id(n: int) -> str:
-    return f"00000000-0000-4000-8000-{n:012d}"
-
-
-def png(image: Image.Image) -> bytes:
-    out = io.BytesIO()
-    image.save(out, "PNG")
-    return out.getvalue()
 
 
 PICTURE = textured_scene(1, 96, 64)

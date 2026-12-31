@@ -11,7 +11,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_merge.media import CLOCKWISE, decode_rgb
+from immich_merge.duplicates import normalize_rows
+from immich_merge.media import CLOCKWISE, ImageDecodeError, decode_rgb
 
 QUARTER_TURNS = 4
 LOG_FLOOR = 1e-12
@@ -22,10 +23,6 @@ DEFAULT_ITERATIONS = 400
 DEFAULT_LEARNING_RATE = 0.05
 
 Matrix = NDArray[np.float32]
-
-
-class ImageDecodeError(ValueError):
-    """The bytes are not an image Pillow can decode."""
 
 
 def turn_label(degrees_clockwise: int) -> int:
@@ -41,16 +38,6 @@ def turn_label(degrees_clockwise: int) -> int:
 def turn_labels(photos: int) -> NDArray[np.int64]:
     """The labels of `photos` upright photos, each turned as `turned_pngs` turns it, in that order."""
     return np.tile(np.array([turn_label(90 * r) for r in range(QUARTER_TURNS)], dtype=np.int64), photos)
-
-
-def normalize_rows(embeddings: NDArray[np.floating]) -> Matrix:
-    """Each row scaled to unit length, a zero row staying zero.
-
-    It is apart from the face store's in-place normalizer because it returns a copy and must keep a zero row finite.
-    """
-    matrix = np.asarray(embeddings, dtype=np.float32)
-    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-    return (matrix / np.where(norms > 0, norms, 1.0)).astype(np.float32)
 
 
 def cosine_rows(left: NDArray[np.floating], right: NDArray[np.floating]) -> NDArray[np.float64]:

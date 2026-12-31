@@ -1,5 +1,6 @@
 """Builders shared by the tests that run the app against a stub library."""
 
+import io
 import signal
 import socket
 import time
@@ -9,12 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+from PIL import Image
 from stub_immich import KeyRecord, Library, StubImmich
 from synthetic import Corpus
 
 from immich_merge.api import Dependencies, create_app
 from immich_merge.config import Environment, SettingsStore
-from immich_merge.immich_client import ImmichClient
+from immich_merge.immich_client import ImageBytes, ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.state import UNCLAIMED, UserState
 from immich_merge.workbench import Workbench
@@ -145,3 +147,35 @@ def assert_timed(document: dict[str, Any]) -> None:
     started, ended = (datetime.fromisoformat(document[name]) for name in ("started_at", "ended_at"))
     assert started <= ended
     assert started.utcoffset() == ended.utcoffset() == timedelta(0)
+
+
+def asset_id(n: int) -> str:
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+def png(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+class FakeImages:
+    """The Immich image route: each asset's preview bytes, with a failure or a hold to set per asset."""
+
+    def __init__(self, previews: dict[str, bytes]) -> None:
+        self.previews = previews
+        self.failures: dict[str, Exception] = {}
+        self.fetched: list[str] = []
+        self.closed = 0
+        self.on_fetch: Callable[[str], None] = lambda _asset: None
+
+    def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
+        assert (size, edited) == ("preview", True)
+        self.fetched.append(asset_id)
+        self.on_fetch(asset_id)
+        if asset_id in self.failures:
+            raise self.failures[asset_id]
+        return ImageBytes(self.previews[asset_id], "image/png")
+
+    def close(self) -> None:
+        self.closed += 1

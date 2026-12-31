@@ -21,15 +21,16 @@ from immich_merge.background_scan import (
     FAILED,
     FINISHED,
     RUNNING,
+    SKIP_RUN_LIMIT,
     BackgroundScan,
     EndedError,
+    ImageClient,
     ProposalProgress,
     ScanEndedError,
 )
-from immich_merge.clip_detector import ImageDecodeError
-from immich_merge.clip_scan import SKIP_RUN_LIMIT, ImageClient
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImmichError
+from immich_merge.media import ImageDecodeError
 from immich_merge.orientation import Orientation, ReadFailedError, Source, SuspectError
 from immich_merge.rotation_model import Judgment, RotationModel, RotationModelError
 from immich_merge.state import Proposal, UserState

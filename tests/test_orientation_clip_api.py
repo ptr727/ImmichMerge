@@ -12,8 +12,8 @@ from fake_reads import FakeReads
 from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, answering, make_env, wait_for
-from test_clip_scan import asset_id, embedding_of, photo, png
+from support import KEY, answering, asset_id, make_env, png, wait_for
+from test_clip_scan import embedding_of, photo
 
 from immich_merge import clip_scan, user_context
 from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app

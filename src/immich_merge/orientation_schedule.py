@@ -14,7 +14,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from immich_merge import state
-from immich_merge.clip_scan import STOP_JOIN_SECONDS, ClipScan
+from immich_merge.background_scan import STOP_JOIN_SECONDS
+from immich_merge.clip_scan import ClipScan
 from immich_merge.immich_client import ImmichError
 from immich_merge.orientation import (
     SEARCH_PRESET_LIMIT,

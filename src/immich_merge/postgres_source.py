@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import psycopg
@@ -490,6 +490,34 @@ def embedding_chunks(
         raise CopyFormatError("the COPY stream ended before its trailer")
     if ids:
         yield EmbeddingChunk(ids, np.stack(vectors))
+
+
+class EmbeddingReads(Protocol):
+    """The owner-scoped database reads of a scan, over the admitted assets that have an embedding and no edit."""
+
+    def smart_search_state(self) -> str:
+        """Whether `smart_search` is granted, missing, or not granted."""
+        ...
+
+    def count(self) -> int:
+        """How many assets a scan can score."""
+        ...
+
+    def edited(self, asset_ids: Sequence[str]) -> set[str]:
+        """The named assets that now carry an edit."""
+        ...
+
+    def sample(self, size: int, seed: int | str = 0) -> list[str]:
+        """Up to `size` of their ids, in an order that one seed repeats."""
+        ...
+
+    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
+        """The stored embeddings of the named assets."""
+        ...
+
+    def stream(self, rows: int) -> Generator[EmbeddingChunk]:
+        """Every embedding in chunks of at most `rows`."""
+        ...
 
 
 class SmartSearchReads:

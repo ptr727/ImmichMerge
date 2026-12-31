@@ -15,13 +15,14 @@ from numpy.typing import NDArray
 from support import answering
 
 from immich_merge import clip_scan
-from immich_merge.clip_detector import ImageDecodeError, TurnClassifier, train, turn_labels
+from immich_merge.clip_detector import TurnClassifier, train, turn_labels
 from immich_merge.immich_client import (
     ImmichError,
     MachineLearningAssetError,
     MachineLearningError,
     MachineLearningServiceError,
 )
+from immich_merge.media import ImageDecodeError
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "clip_spike.py"

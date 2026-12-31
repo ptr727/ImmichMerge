@@ -13,11 +13,11 @@ from immich_merge.clip_scan import (
     MODEL_CHECK_FLOOR,
     MODEL_CHECK_MINIMUM,
     MODEL_CHECK_SAMPLE,
-    PostgresClipReads,
     encode_asset,
 )
 from immich_merge.face_settings import lookup
 from immich_merge.immich_client import ImmichClient, MachineLearningClient
+from immich_merge.orientation import PostgresEmbeddingReads
 
 
 @pytest.fixture
@@ -28,8 +28,8 @@ def service(tier2: Tier2) -> Iterator[MachineLearningClient]:
 
 
 @pytest.fixture
-def reads(tier2: Tier2) -> PostgresClipReads:
-    return PostgresClipReads(tier2.database_url, lambda: tier2.owner_id)
+def reads(tier2: Tier2) -> PostgresEmbeddingReads:
+    return PostgresEmbeddingReads(tier2.database_url, lambda: tier2.owner_id)
 
 
 @pytest.fixture
@@ -70,7 +70,7 @@ def test_predict_answers_the_dimension_of_the_stored_embeddings(
 
 
 def test_the_real_array_read_streams_a_row_for_each_corpus_asset(
-    reads: PostgresClipReads, db: psycopg.Connection[Any], tier2: Tier2
+    reads: PostgresEmbeddingReads, db: psycopg.Connection[Any], tier2: Tier2
 ) -> None:
     (stored,) = stored_dimensions(db)
     seen: set[str] = set()
@@ -82,7 +82,7 @@ def test_the_real_array_read_streams_a_row_for_each_corpus_asset(
 
 
 def test_the_models_stored_and_fresh_embeddings_agree_above_the_model_check_floor(
-    service: MachineLearningClient, client: ImmichClient, reads: PostgresClipReads, model: str
+    service: MachineLearningClient, client: ImmichClient, reads: PostgresEmbeddingReads, model: str
 ) -> None:
     ids = reads.sample(MODEL_CHECK_SAMPLE)
     assert len(ids) >= MODEL_CHECK_MINIMUM

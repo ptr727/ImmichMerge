@@ -17,8 +17,7 @@ from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, assert_timed, make_env, user_state, wait_for
-from test_clip_scan import FakeImages, asset_id, png
+from support import KEY, FakeImages, assert_timed, asset_id, make_env, png, user_state, wait_for
 from test_duplicate_engines import graded, textured_scene
 
 from immich_merge import duplicates, state
@@ -46,6 +45,12 @@ def unit(*values: tuple[int, float]) -> NDArray[np.float32]:
 def random_vectors(count: int, dimension: int = 256) -> dict[str, NDArray[np.float32]]:
     rows = np.random.default_rng(1).normal(size=(count, dimension)).astype(np.float32)
     return {asset_id(n + 1): row for n, row in enumerate(rows)}
+
+
+def test_normalize_gives_unit_rows_and_keeps_a_zero_row() -> None:
+    out = duplicates.normalize_rows(np.array([[3.0, 4.0], [0.0, 0.0]]))
+    assert out[0].tolist() == pytest.approx([0.6, 0.8])
+    assert out[1].tolist() == [0.0, 0.0]
 
 
 class FakeEngine:

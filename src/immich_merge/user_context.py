@@ -11,11 +11,9 @@ import psycopg
 from fastapi import Depends, HTTPException, Request
 
 from immich_merge import face_settings
-from immich_merge.background_scan import RUNNING
+from immich_merge.background_scan import RUNNING, STOP_JOIN_SECONDS
 from immich_merge.clip_scan import (
-    STOP_JOIN_SECONDS,
     ClipEnvironment,
-    ClipReads,
     ClipScan,
     MachineLearningConnect,
     connect_machine_learning,
@@ -43,6 +41,7 @@ from immich_merge.orientation import (
 )
 from immich_merge.orientation_schedule import ScanSchedule
 from immich_merge.photo_analysis import AnalysisEnvironment, PhotoAnalysis, photos_to_analyze
+from immich_merge.postgres_source import EmbeddingReads
 from immich_merge.replay import replay_plan
 from immich_merge.rotation_model import RotationModel
 from immich_merge.rotation_scan import RotationEnvironment, RotationJudge, RotationScan
@@ -72,8 +71,8 @@ class UserContext:
         runs: RunManager,
         workbench: Workbench,
         orientation_reads: SuspectReads | None,
-        clip_reads: ClipReads | None,
-        duplicate_reads: ClipReads | None,
+        clip_reads: EmbeddingReads | None,
+        duplicate_reads: EmbeddingReads | None,
         machine_learning: MachineLearningConnect | None,
         admin_config: Callable[[], dict[str, Any] | None],
         queue_status: Callable[[], list[dict[str, Any]] | None],

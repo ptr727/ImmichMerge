@@ -10,20 +10,19 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import psycopg
 import pytest
 from fake_reads import FakeReads
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import StubAsset, StubImmich
-from support import assert_timed, user_state
+from support import FakeImages, assert_timed, asset_id, png, user_state
 
-from immich_merge import clip_scan, orientation, postgres_source, state
+from immich_merge import clip_scan, orientation, state
+from immich_merge.background_scan import SKIP_RUN_LIMIT
 from immich_merge.clip_detector import turned_pngs
 from immich_merge.clip_scan import STAGE1_THRESHOLD, ClipEnvironment, ClipScan, ScanHandle
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import (
-    ImageBytes,
     ImmichClient,
     ImmichError,
     MachineLearningAssetError,
@@ -33,7 +32,7 @@ from immich_merge.immich_schema import SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GR
 from immich_merge.media import CLOCKWISE
 from immich_merge.orientation import Orientation, SuspectError
 from immich_merge.orientation_schedule import TickContext, clip_step
-from immich_merge.postgres_source import EmbeddingChunk, OwnerLookupError
+from immich_merge.postgres_source import EmbeddingChunk
 from immich_merge.state import Proposal
 
 DIMENSION = 64
@@ -48,10 +47,6 @@ CONFIG: dict[str, Any] = {
 }
 
 
-def asset_id(n: int) -> str:
-    return f"00000000-0000-4000-8000-{n:012d}"
-
-
 def photo(seed: int) -> Image.Image:
     """An upright picture, bright at the top and dark at the bottom with noise, so a turn is plain to a linear model."""
     rng = np.random.default_rng(seed)
@@ -60,38 +55,10 @@ def photo(seed: int) -> Image.Image:
     return Image.fromarray(pixels, mode="L").convert("RGB").resize((32, 32), Image.Resampling.NEAREST)
 
 
-def png(image: Image.Image) -> bytes:
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
 def embedding_of(image_bytes: bytes) -> NDArray[np.float32]:
     """A stand-in for the service: the picture reduced to 8 by 8 gray values, centered, so a turn moves it."""
     gray = Image.open(io.BytesIO(image_bytes)).convert("L").resize((8, 8), Image.Resampling.BOX)
     return (np.asarray(gray, dtype=np.float32).reshape(-1) / 255.0 - 0.5).astype(np.float32)
-
-
-class FakeImages:
-    """The Immich image route: each asset's preview bytes, with a failure or a hold to set per asset."""
-
-    def __init__(self, previews: dict[str, bytes]) -> None:
-        self.previews = previews
-        self.failures: dict[str, Exception] = {}
-        self.fetched: list[str] = []
-        self.closed = 0
-        self.on_fetch: Callable[[str], None] = lambda _asset: None
-
-    def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
-        assert (size, edited) == ("preview", True)
-        self.fetched.append(asset_id)
-        self.on_fetch(asset_id)
-        if asset_id in self.failures:
-            raise self.failures[asset_id]
-        return ImageBytes(self.previews[asset_id], "image/png")
-
-    def close(self) -> None:
-        self.closed += 1
 
 
 class FakeMachineLearning:
@@ -615,13 +582,13 @@ def test_candidates_that_fail_after_lost_references_do_not_end_the_scan(library:
     first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     lost = clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM
     kept = [n for n in range(8, COUNT + 1) if asset_id(n) not in reference_ids(library)]
-    for n in kept[: clip_scan.SKIP_RUN_LIMIT - lost]:
+    for n in kept[: SKIP_RUN_LIMIT - lost]:
         library.reads.stored[asset_id(n)] = embedding_of(png(photo(n).transpose(CLOCKWISE[90])))
         library.images.failures[asset_id(n)] = ImmichError("broken", 500)
     delete_references(library, lost)
     document = library.run()
     assert (document["state"], document["error"]) == ("finished", None)
-    assert document["unscored"] >= clip_scan.SKIP_RUN_LIMIT
+    assert document["unscored"] >= SKIP_RUN_LIMIT
     assert state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0") == first
 
 
@@ -681,7 +648,7 @@ def test_ten_skipped_assets_in_a_row_end_the_scan(library: Library) -> None:
     document = library.run()
     assert document["state"] == "failed"
     assert "10 assets in a row" in document["error"]
-    assert document["unscored"] == clip_scan.SKIP_RUN_LIMIT
+    assert document["unscored"] == SKIP_RUN_LIMIT
     assert document["model_check"] == {"answers": 0, "median_cosine": None, "below_floor_share": None}
 
 
@@ -1232,45 +1199,6 @@ def test_a_failed_smart_search_read_at_start_answers_502(library: Library) -> No
     library.reads = Failing(library.reads.stored)
     library.rebuild()
     refused(library, 502, "could not be read")
-
-
-URL = "postgresql://role@db.example.invalid/immich"
-
-
-def failing_connect(_url: str) -> object:
-    raise psycopg.OperationalError("down")
-
-
-def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    def owner_lookup() -> str:
-        raise OwnerLookupError("the key cannot read its user", retryable=False)
-
-    call: Callable[[], object]
-    for resolver in (owner_lookup, lambda: "not-a-uuid"):
-        reads = clip_scan.PostgresClipReads(URL, resolver)
-        for call in (
-            reads.count,
-            lambda reads=reads: reads.sample(1),
-            lambda reads=reads: reads.read([asset_id(1)]),
-            lambda reads=reads: reads.edited([asset_id(1)]),
-            lambda reads=reads: list(reads.stream(10)),
-        ):
-            with pytest.raises(orientation.ReadFailedError):
-                call()
-    monkeypatch.setattr(postgres_source, "connect_read_only", failing_connect)
-    monkeypatch.setattr(orientation, "connect_read_only", failing_connect)
-    monkeypatch.setattr(clip_scan, "connect_read_only", failing_connect)
-    reads = clip_scan.PostgresClipReads(URL, lambda: asset_id(9))
-    for call in (
-        reads.count,
-        lambda: reads.sample(1),
-        lambda: reads.read([asset_id(1)]),
-        lambda: reads.edited([asset_id(1)]),
-        lambda: list(reads.stream(10)),
-        reads.smart_search_state,
-    ):
-        with pytest.raises(orientation.ReadFailedError, match="OperationalError"):
-            call()
 
 
 def test_a_stop_meant_for_a_finished_scan_never_reaches_the_next_one(library: Library) -> None:

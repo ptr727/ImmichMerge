@@ -7,12 +7,12 @@ from typing import Any
 
 import pytest
 from stub_immich import StubAsset, StubImmich
-from support import assert_timed, user_state
+from support import assert_timed, asset_id, user_state
 
 from immich_merge import rotation_model, rotation_scan, state
-from immich_merge.clip_detector import ImageDecodeError
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImageBytes, ImmichClient, ImmichError
+from immich_merge.media import ImageDecodeError
 from immich_merge.orientation import Orientation, Source, SuspectError
 from immich_merge.rotation_model import Judgment, RotationModelError
 from immich_merge.rotation_scan import RotationEnvironment, RotationScan, position
@@ -22,10 +22,6 @@ UPRIGHT = Judgment(0, None)
 SIDEWAYS = Judgment(90, 0.9)
 UNSURE = Judgment(180, 0.2)
 ROTATE: list[dict[str, Any]] = [{"action": "rotate", "parameters": {"angle": 90}}]
-
-
-def asset_id(n: int) -> str:
-    return f"00000000-0000-4000-8000-{n:012d}"
 
 
 class FakeImages:
