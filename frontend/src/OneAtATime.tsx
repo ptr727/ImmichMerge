@@ -213,7 +213,7 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
   runBlock: string | null;
   externalUrl: string | null;
   note: string | null;
-  // The filters that are on, which stand beside the progress count.
+  // The filters that are on.
   chips: ReactNode;
   narrow: boolean;
   // Each says whether it answered the photo, which is when the view goes on.
