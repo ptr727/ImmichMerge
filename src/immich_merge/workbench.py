@@ -883,9 +883,8 @@ class Workbench:
         )
         self._name_order = np.array(named + unnamed, dtype=np.intp)
         # Face count descending, ties by the name order's own key so equal counts stay stable.
-        self._faces_order = np.array(
-            sorted(present, key=lambda r: (-int(counts[r]), _name_key(people[r], r))), dtype=np.intp
-        )
+        by_count = sorted(present, key=lambda r: (-int(counts[r]), _name_key(people[r], r)))
+        self._faces_order = np.array(by_count, dtype=np.intp)
         self._is_named = np.array([person.name is not None for person in people], dtype=np.bool_)
         self._is_hidden = np.array([person.is_hidden for person in people], dtype=np.bool_)
         first = np.full(len(people), -1, dtype=np.intp)
