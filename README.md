@@ -57,52 +57,7 @@ See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
 
 See [Release History][history] for more detail and older versions.
 
-## Table of Contents <!-- omit from toc -->
-
-- [Getting Started](#getting-started)
-- [Setup](#setup)
-  - [Requirements](#requirements)
-  - [1. Create the Read-Only Database Role](#1-create-the-read-only-database-role)
-  - [2. Create the API Key](#2-create-the-api-key)
-  - [3. Prepare the Files](#3-prepare-the-files)
-  - [4. Start It](#4-start-it)
-  - [5. Turn Off Dry Run](#5-turn-off-dry-run)
-  - [Sign-In](#sign-in)
-  - [Configuration](#configuration)
-  - [Upgrading](#upgrading)
-  - [Upgrading from ImmichPeopleMerge](#upgrading-from-immichpeoplemerge)
-- [Checking a Person's Faces](#checking-a-persons-faces)
-- [The Orientation Tab](#the-orientation-tab)
-  - [Automatic Scans](#automatic-scans)
-  - [What Each Source Finds](#what-each-source-finds)
-  - [One Photo at a Time](#one-photo-at-a-time)
-  - [Turning Photos](#turning-photos)
-  - [Undo](#undo)
-  - [Detecting Faces Again](#detecting-faces-again)
-  - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
-- [The Duplicates Page](#the-duplicates-page)
-  - [How to Answer](#how-to-answer)
-  - [One Pair at a Time](#one-pair-at-a-time)
-  - [The Grid](#the-grid)
-- [The Decision Record](#the-decision-record)
-  - [Export Your Answers](#export-your-answers)
-- [Using It From a Script](#using-it-from-a-script)
-  - [Set Up the Script](#set-up-the-script)
-  - [Turn Photos](#turn-photos)
-  - [Merge People](#merge-people)
-  - [Go Live](#go-live)
-  - [Undo a Run](#undo-a-run)
-  - [Turn Dry Run Back On](#turn-dry-run-back-on)
-  - [Move Your Answers to Another Library](#move-your-answers-to-another-library)
-  - [Score the Tool Against Your Answers](#score-the-tool-against-your-answers)
-  - [Score the Rotation Model](#score-the-rotation-model)
-- [How This Project Is Built](#how-this-project-is-built)
-- [Questions or Issues](#questions-or-issues)
-- [Contributing](#contributing)
-- [3rd Party Tools](#3rd-party-tools)
-- [License](#license)
-
-## Getting Started
+## Getting Started <!-- omit from toc -->
 
 ImmichMerge finds people and loose faces that look like a chosen person, and merges those you select.
 It starts in dry run: merges, face moves, photo turns, and detection requests are simulated until you [turn dry run off][turn-off-dry-run].
@@ -144,6 +99,50 @@ The **Status** page lists every item, with a fix where one is known.
 - **Groups** finds unnamed people who look alike, merges them, and can name or hide the result.
 - **Orientation** turns sideways or upside-down photos, and can detect their faces again.
 - **Duplicates** records which photos are copies and changes nothing in Immich ([How to Answer][how-to-answer]).
+
+## Table of Contents <!-- omit from toc -->
+
+- [Setup](#setup)
+  - [Requirements](#requirements)
+  - [1. Create the Read-Only Database Role](#1-create-the-read-only-database-role)
+  - [2. Create the API Key](#2-create-the-api-key)
+  - [3. Prepare the Files](#3-prepare-the-files)
+  - [4. Start It](#4-start-it)
+  - [5. Turn Off Dry Run](#5-turn-off-dry-run)
+  - [Sign-In](#sign-in)
+  - [Configuration](#configuration)
+  - [Upgrading](#upgrading)
+  - [Upgrading from ImmichPeopleMerge](#upgrading-from-immichpeoplemerge)
+- [Checking a Person's Faces](#checking-a-persons-faces)
+- [The Orientation Tab](#the-orientation-tab)
+  - [Automatic Scans](#automatic-scans)
+  - [What Each Source Finds](#what-each-source-finds)
+  - [One Photo at a Time](#one-photo-at-a-time)
+  - [Turning Photos](#turning-photos)
+  - [Undo](#undo)
+  - [Detecting Faces Again](#detecting-faces-again)
+  - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
+- [The Duplicates Page](#the-duplicates-page)
+  - [How to Answer](#how-to-answer)
+  - [One Pair at a Time](#one-pair-at-a-time)
+  - [The Grid](#the-grid)
+- [The Decision Record](#the-decision-record)
+  - [Export Your Answers](#export-your-answers)
+- [Using It From a Script](#using-it-from-a-script)
+  - [Set Up the Script](#set-up-the-script)
+  - [Turn Photos](#turn-photos)
+  - [Merge People](#merge-people)
+  - [Go Live](#go-live)
+  - [Undo a Run](#undo-a-run)
+  - [Turn Dry Run Back On](#turn-dry-run-back-on)
+  - [Move Your Answers to Another Library](#move-your-answers-to-another-library)
+  - [Score the Tool Against Your Answers](#score-the-tool-against-your-answers)
+  - [Score the Rotation Model](#score-the-rotation-model)
+- [How This Project Is Built](#how-this-project-is-built)
+- [Questions or Issues](#questions-or-issues)
+- [Contributing](#contributing)
+- [3rd Party Tools](#3rd-party-tools)
+- [License](#license)
 
 ## Setup
 
