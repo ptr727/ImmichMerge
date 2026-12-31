@@ -1149,8 +1149,10 @@ Do these steps in order.
 1. Start the rotation scan on the Orientation tab.
 2. Answer the cards under the **Rotation model** source, one by one.
    The scan pauses while 300 of its proposals wait, so answer some and start it again for more.
-3. [Export your answers][export-answers].
-4. Run the script on that file.
+3. Press the source filter's name to clear it, and answer the remaining pending cards that show a turn.
+   A photo that another source queued first keeps that source, even where the model proposes a turn for it too.
+4. [Export your answers][export-answers].
+5. Run the script on that file.
 
 The command needs [uv][uv-link] and a checkout of this repository, at the release of the tool that wrote the file.
 Run it from that checkout, and give `--export` the path of your file.

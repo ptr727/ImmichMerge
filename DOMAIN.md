@@ -265,10 +265,11 @@ The RightWayUp and TinyLens Base scores are from 8-bit files, and the rest are f
 
 The bold row is the setup recommended below.
 
-- **None of these rows is the tool as it runs today.**
-  No classifier trained on public photos ships, and every scan trains on the user's own library.
-  For local training, only the figures under [The Detector][the-detector] exist, such as 98.5% for the right turn from all four turns.
+- **None of these rows was the tool as it ran then.**
+  No classifier trained on public photos ships, and the CLIP scan trains on the user's own library.
+  For local training, this comparison had only the figures under [The Detector][the-detector], such as 98.5% for the right turn from all four turns.
   Those cover one library, one CLIP model, and photos turned on purpose, so they are not comparable with this table.
+  [The later trial][replacement-test] measured local training on one library's own sideways photos.
 - **One look by a photo model finds many more turned photos than a classifier trained on public photos.**
   Most of the gap is the classifier's own answers, since four looks with no first stage still give only 56% to 67% the recorded turn.
   The first stage then loses another 11 to 12 points.
@@ -361,7 +362,9 @@ These are the figures it was chosen from, all on public photos.
 
 These rows flatter the threshold, since it was chosen and scored on the same 725 upright and 1,917 other photos.
 
-**Limits.** They were decided with the threshold, on the difference of RightWayUp Fast from the classifier.
+**Limits.** Each is on the difference of RightWayUp Fast from the classifier.
+The turned-copy and upright limits were decided with the threshold.
+The sideways limit is the one proposed before that, and it was never revised.
 
 | Measure | Limit on the difference |
 | --- | --- |
@@ -385,7 +388,11 @@ Reading a photo from Immich was not part of it, and the limit leaves about 747 m
 - Nobody collected sideways photos beforehand.
   A person answered yes or no on photos that either method proposed, and every compared card one by one.
 - The sideways photos were compared on the answered photos that both methods had an opinion of.
-  About 210 of them were required, a bar set before any answer was scored, and the trial passed it.
+- **The bar** was [decided on 2026-12-29][trial-bar], before any answer was scored.
+  The trial was to be decided from the first export with about 210 truly sideways photos compared.
+  It could also be decided once the whole library was judged and no card waited.
+  The 210 was a guide, worked out for another sample as the count giving a separate test a 90% chance of a pass.
+  The export that decided the trial passed it.
 
 **Result.**
 
@@ -395,7 +402,7 @@ Reading a photo from Immich was not part of it, and the limit leaves about 747 m
 | Sideways photos that only this one got right | 39% | 5% |
 | Share of its proposals that were right | 46% | 36% |
 
-- **The sideways limit is met by a wide margin.** The rotation model was higher, where 5 points lower was allowed.
+- **The sideways result is far inside its limit.** The rotation model was higher, where the unrevised limit allowed 5 points lower.
 - **The cost is known.** About 5% of the sideways photos were right by the CLIP scan alone.
   Where only the CLIP scan proposed a turn, 8% of its proposals were right.
 - **The model's confidence orders its proposals well.** At 0.97 and above, 89% were right, and at 0.99 and above, 95% were.
@@ -424,8 +431,8 @@ The answers were also not blind, since a person sees the proposal while answerin
 - **Public photos recorded as sideways scored lower than photos turned on purpose.**
   The first stage kept 64% to 75% of them, and the detector gave 56% to 67% the recorded turn.
   Some recorded turns look wrong, so these figures understate the detector by an unknown amount.
-- The library test used only photos turned on purpose, so accuracy on a library's own sideways photos is unknown.
-- It covered one CLIP model on one library.
+- The library test of local training used only photos turned on purpose, and covered one CLIP model on one library.
+  [The later trial][replacement-test] measured local training on the sideways photos of one library.
 - The comparison of ready-made rotation models used public photos only.
   Only RightWayUp Fast has since been tried on one real library.
 - The photo models learned from photos of the same kind as the test photos, so a family library can score lower.
@@ -659,6 +666,7 @@ Keep a result that a later one replaces, and say what replaced it.
 [architecture-shipped]: ./ARCHITECTURE.md#shipped-classifiers
 [architecture-survey]: ./ARCHITECTURE.md#existing-tools-surveyed
 [operations-tools]: ./OPERATIONS.md#tool-usage
+[replacement-test]: #the-test-that-decided-to-replace-local-training
 [the-detector]: #the-detector
 
 <!-- External -->
@@ -679,6 +687,7 @@ Keep a result that a later one replaces, and say what replaced it.
 [sscd-link]: https://github.com/facebookresearch/sscd-copy-detection
 [tinylens-base-link]: https://huggingface.co/tinylens/image-orientation-base
 [tinylens-small-link]: https://huggingface.co/tinylens/image-orientation-small
+[trial-bar]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-8192470331
 [trial-decision]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-8233596318
 [trial-design]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-8127628436
 [trial-followup]: https://github.com/ptr727/ImmichMerge/issues/227#issuecomment-8238492908

@@ -685,7 +685,7 @@ A queued photo nobody answered can have an opinion and no row in `photos`.
 `rotation_mark` is null before the rotation scan has judged a photo of the rest or run to its end.
 Both counts take in photos nobody answered, such as waiting ones, ones trashed since, and ones judged while edited.
 So `above_threshold` is not the number to divide right finds by.
-`scripts/rotation_score.py` scores the opinions against the answers (Scoring the Rotation Model).
+`scripts/rotation_score.py` scores the rotation model's opinions against the answers (Scoring the Rotation Model).
 
 The lists but `decisions` are the current state, and `decisions` is the record.
 The stored answers are read before the record.
