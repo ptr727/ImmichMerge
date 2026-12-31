@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, FoundBy, GroupingResult, GroupingStatus, JobRequest, PhotoAnalysisState, RotationScanState, Session, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
+import type { ActiveRun, AssetFaces, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, FoundBy, GroupingResult, GroupingStatus, JobRequest, PhotoAnalysisState, RotationScanState, Session, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -39,7 +39,7 @@ export interface TurnEntry {
   turn: Turn;
 }
 
-// A turn as the accept, bulk accept, and apply routes take it, with the edits its card showed.
+// A turn as the accept and apply routes take it, with the edits its card showed.
 export const turnItem = ({ suspect, turn }: TurnEntry) => ({ asset_id: suspect.asset_id, turn, edits_fingerprint: suspect.edits_fingerprint });
 
 const TURNS_URL = "/api/orientation/turns";
@@ -49,10 +49,6 @@ export const readTurns = (): Promise<{ turns: StoredTurn[] }> => getJson<{ turns
 export const acceptTurn = (entry: TurnEntry): Promise<unknown> => postJson<unknown>(TURNS_URL, turnItem(entry));
 
 export const removeTurns = (assetIds: readonly string[]): Promise<unknown> => postJson<unknown>(`${TURNS_URL}/remove`, { asset_ids: assetIds });
-
-// Replaces the turns an earlier bulk accept took, and answers every accepted turn.
-export const acceptBulkTurns = (entries: readonly TurnEntry[]): Promise<{ turns: StoredTurn[] }> =>
-  postJson<{ turns: StoredTurn[] }>(`${TURNS_URL}/bulk`, { items: entries.map(turnItem) });
 
 export const FIXED_PAGE = 100;
 
@@ -201,14 +197,6 @@ export const stopGrouping = (signal?: AbortSignal): Promise<GroupingStatus> => p
 
 // The finished result for a cap, which answers 404 once the library has changed since the job.
 export const readGroups = (cap: number, signal?: AbortSignal): Promise<GroupingResult> => getJson<GroupingResult>(`${GROUPS_URL}?cap=${encodeURIComponent(String(cap))}`, signal);
-
-const CLIP_URL ="/api/orientation/clip";
-
-export const readClipScan = (signal?: AbortSignal): Promise<ClipScanState> => getJson<ClipScanState>(CLIP_URL, signal);
-
-export const startClipScan = (signal?: AbortSignal): Promise<ClipScanState> => postJson<ClipScanState>(CLIP_URL, {}, signal);
-
-export const stopClipScan = (signal?: AbortSignal, run?: string): Promise<ClipScanState> => postJson<ClipScanState>(`${CLIP_URL}/stop`, { run }, signal);
 
 const ROTATION_URL = "/api/orientation/rotation";
 

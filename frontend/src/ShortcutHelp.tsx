@@ -176,7 +176,7 @@ export default function ShortcutHelp({ onClose, browser = false, orientation = f
             </dl>
           </>
         )}
-        {orientation && <p className="mt-3 text-muted">Enter accepts one card, and Accept all proposed turns takes many CLIP turns. Nothing is sent until you apply, and the confirmation shows each preview first.</p>}
+        {orientation && <p className="mt-3 text-muted">Enter accepts one card. Nothing is sent until you apply, and the confirmation shows each preview first.</p>}
         {orientation && (
           <>
             <h3 className="mt-4 font-semibold">How to answer</h3>

@@ -1,13 +1,12 @@
-// The Orientation tab's filters that are not in constant use: the source, the faces, and the cards both detectors judged.
+// The Orientation tab's filters that are not in constant use: the source and the faces.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getJson, suspectsUrl } from "./api";
 import { useFocusTrap } from "./hooks";
-import { CheckIcon, ChevronIcon } from "./icons";
+import { ChevronIcon } from "./icons";
 import { buttonClass } from "./Modal";
 import { FACE_FILTERS, SOURCES, sourceLabel, sourceTitle } from "./SuspectCard";
 import type { FaceFilter, SuspectQuery, SuspectsPage } from "./types";
 
-const COMPARED = "Both detectors judged it";
 const facesSet: Record<Exclude<FaceFilter, "any">, string> = { "at-most-one": "At most one face", none: "No face" };
 
 // The filters that are on, each with what takes it off.
@@ -15,7 +14,6 @@ function filtersOn(query: SuspectQuery): { name: string; off: Partial<SuspectQue
   return [
     query.source === null ? null : { name: sourceLabel(query.source), off: { source: null } },
     query.faces === "any" ? null : { name: facesSet[query.faces], off: { faces: "any" as const } },
-    query.compared ? { name: COMPARED, off: { compared: false } } : null,
   ].filter((filter) => filter !== null);
 }
 
@@ -61,7 +59,7 @@ export default function FiltersMenu(props: Props) {
         className={`${buttonClass} inline-flex items-center gap-1.5 ${filtersOn(query).length > 0 ? "ring-2 ring-accent" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="Show only some suspects: by source, by faces, or those both detectors judged"
+        title="Show only some suspects: by source or by faces"
         onClick={() => setOpen(true)}
       >
         Filters
@@ -72,29 +70,21 @@ export default function FiltersMenu(props: Props) {
   );
 }
 
-// The counts the listing does not answer, read while the menu is open.
-interface More {
-  faces: Partial<Record<FaceFilter, number>>;
-  compared: number | null;
-}
-
-function useMoreCounts({ source, faces, status }: SuspectQuery): More {
-  const [more, setMore] = useState<More>({ faces: {}, compared: null });
-  // Under another status the listing counts no compared card, since only a pending one is compared.
-  const other = status !== null && status !== "pending";
+// The face counts, which the listing does not answer, read while the menu is open.
+function useFaceCounts(): Partial<Record<FaceFilter, number>> {
+  const [counts, setCounts] = useState<Partial<Record<FaceFilter, number>>>({});
   useEffect(() => {
     const controller = new AbortController();
-    const read = (patch: Partial<SuspectQuery>) =>
-      getJson<SuspectsPage>(suspectsUrl({ source: null, status: null, faces: "any", compared: false, ...patch }, 0, 1), controller.signal);
-    // A count that cannot be read disables nothing.
-    const ignore = () => undefined;
-    for (const value of ["at-most-one", "none"] as const) {
-      read({ faces: value }).then((page) => setMore((previous) => ({ ...previous, faces: { ...previous.faces, [value]: page.total } })), ignore);
+    for (const faces of ["at-most-one", "none"] as const) {
+      getJson<SuspectsPage>(suspectsUrl({ source: null, status: null, faces }, 0, 1), controller.signal).then(
+        (page) => setCounts((previous) => ({ ...previous, [faces]: page.total })),
+        // A count that cannot be read disables nothing.
+        () => undefined,
+      );
     }
-    if (other) read({ source, faces }).then((page) => setMore((previous) => ({ ...previous, compared: page.counts.compared ?? null })), ignore);
     return () => controller.abort();
-  }, [source, faces, other]);
-  return other ? more : { ...more, compared: null };
+  }, []);
+  return counts;
 }
 
 function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: () => void }) {
@@ -129,11 +119,8 @@ function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: (
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const more = useMoreCounts(query);
+  const faceCounts = useFaceCounts();
   const total = counts === null ? undefined : SOURCES.reduce((sum, source) => sum + counts.source[source], 0);
-  const other = query.status !== null && query.status !== "pending";
-  const compared = other ? (more.compared ?? undefined) : counts?.compared;
-  const comparedOff = !query.compared && compared === 0;
   const set = filtersOn(query).length;
 
   const radio = (name: string, checked: boolean, label: string, count: number | undefined, title: string, choose: () => void) => (
@@ -163,7 +150,7 @@ function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: (
         <fieldset role="radiogroup" aria-label="Source">
           <legend className="font-medium text-muted">Source</legend>
           {radio("source", query.source === null, total === undefined ? "All" : `All ${total}`, undefined, "Show the suspects of every source. This filters the view only.", () => setQuery({ source: null }))}
-          {SOURCES.filter((source) => source !== "import" || (counts?.source.import ?? 0) > 0 || query.source === "import").map((source) =>
+          {SOURCES.filter((source) => (source !== "import" && source !== "clip") || (counts?.source[source] ?? 0) > 0 || query.source === source).map((source) =>
             radio(
               "source",
               query.source === source,
@@ -176,29 +163,8 @@ function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: (
         </fieldset>
         <fieldset role="radiogroup" aria-label="Faces">
           <legend className="font-medium text-muted">Faces</legend>
-          {FACE_FILTERS.map((option) => radio("faces", query.faces === option.value, option.label, option.value === "any" ? undefined : more.faces[option.value], option.title, () => setQuery({ faces: option.value })))}
+          {FACE_FILTERS.map((option) => radio("faces", query.faces === option.value, option.label, option.value === "any" ? undefined : faceCounts[option.value], option.title, () => setQuery({ faces: option.value })))}
         </fieldset>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={query.compared === true}
-          disabled={comparedOff}
-          className={`${buttonClass} flex w-full items-center justify-between gap-2 text-left`}
-          title={
-            comparedOff
-              ? "No pending card has been judged by both the CLIP scan and the rotation model"
-              : "Show only the pending cards both the CLIP scan and the rotation model judged, which the score of the rotation model compares. This filters the view only."
-          }
-          onClick={() => setQuery({ compared: !query.compared })}
-        >
-          <span className="inline-flex items-center gap-2">
-            <span aria-hidden="true" className={`inline-flex h-4 w-4 items-center justify-center rounded border border-line ${query.compared ? "bg-accent text-on-accent" : "bg-surface"}`}>
-              {query.compared && <CheckIcon className="h-3 w-3" />}
-            </span>
-            {COMPARED}
-          </span>
-          {compared !== undefined && <span className="text-muted tabular-nums" data-testid="compared-count">{compared}</span>}
-        </button>
         <div className="flex flex-wrap justify-between gap-2">
           <button
             type="button"
@@ -206,7 +172,7 @@ function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: (
             aria-disabled={set === 0}
             title={set === 0 ? "No filter is set" : "Show every source and face count again"}
             onClick={() => {
-              if (set > 0) setQuery({ source: null, faces: "any", compared: false });
+              if (set > 0) setQuery({ source: null, faces: "any" });
             }}
           >
             Clear filters
