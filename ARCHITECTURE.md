@@ -3847,6 +3847,7 @@ It shows once a card is selected or a turn is accepted.
 In the one-at-a-time view the accepted turns stand in the answer bar, whose room is kept while there are none.
 That room has a fixed width, so no number of accepted turns moves an answer button or shrinks a picture.
 Where the count has no room beside its buttons it is hidden whole, and **Apply N accepted** still names it.
+On a phone the filters that are on stand on a line of their own, which only a filter adds.
 The question "Which way up should the photo be?" ends the panel's closed line, with a **Keys** button for the help.
 The help holds the rules.
 A failed scan stands first on that line, and the running scans and the notes are cut to make room for it.
@@ -3963,8 +3964,9 @@ A photo waits while the queue lists it as pending and no turn is accepted for it
 It does not wait while a request for it is out, or while a live run holds it.
 So a photo passed with Right, one whose turn was dropped, and one whose loaded page was let go all come up again.
 Reading every page after each answer is slow in a long list.
-So once a full read finds no unseen photo, the view goes on among the seen ones without another, until the list grows.
-A photo added meanwhile without the list growing comes up later, but before the list ends.
+So a full read that finds no unseen photo starts a round of the seen ones that wait at that time.
+The view goes through that round without another full read, and the next full read starts a new round.
+A photo that joins the list during a round, or waits again, comes after the ones of that round.
 The view reads every page of the list before it says that nothing is left, and then reads no more.
 A photo the view missed while the queue shifted between two page reads comes up after the next read.
 After Previous, an answer goes to the next waiting photo of those gone back over, and Right to the next one, answered or not.
@@ -3973,7 +3975,8 @@ A failure that lands while the one-at-a-time view does not show that photo's wal
 That is so after a filter change, in the grid, and while another tab is open.
 A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
 Otherwise the page says which answer is stored.
-A photo answered again after a failure stays on screen, since it may hold another answer.
+A photo dismissed or corrected again after a failure stays on screen, since it may hold another answer.
+A turn accepted again for a photo with no stored answer goes on.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
 A press meant for the save may still be on its way.
 So for a moment after the reply each answer key is refused with the reason.

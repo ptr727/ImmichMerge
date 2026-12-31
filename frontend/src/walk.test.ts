@@ -1,6 +1,35 @@
 import { describe, expect, it } from "vitest";
 import type { Suspect } from "./types";
-import { advance, answered, arrive, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, removeSeen, retryAnswer, search, searchFailed, ranShown, showSeen, stepBack, stepNext, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
+import {
+  advance,
+  answered,
+  arrive,
+  currentSeen,
+  emptyWalk,
+  failAnswer,
+  fromTurned,
+  listedIndex,
+  noteAgain,
+  noteDismissed,
+  noteRound,
+  patchSeen,
+  refreshSeen,
+  removeSeen,
+  retryAnswer,
+  search,
+  searchFailed,
+  ranShown,
+  showSeen,
+  stepBack,
+  stepNext,
+  toTurned,
+  visitListed,
+  walkProgress,
+  type Failure,
+  type Found,
+  type Pages,
+  type Walk,
+} from "./walk";
 
 const suspect = (n: number, patch: Partial<Suspect> = {}): Suspect => ({
   asset_id: `a${n}`,
@@ -170,6 +199,144 @@ describe("the walk", () => {
     expect(advance(failed, open, "open").seek).toBeNull();
     const again = retryAnswer(failed, "a1", true);
     expect(advance(again, open, "open").seek).toBe("open");
+  });
+});
+
+// Drives the walk as the view does, over a queue whose pages a read lets go.
+class Visit {
+  walk: Walk = { ...emptyWalk("k"), seek: "open" };
+  ahead: Found | null = null;
+  pages = new Map<number, Suspect[]>();
+  asked = 0;
+
+  constructor(
+    public queue: Suspect[],
+    public held: Set<string>,
+  ) {
+    this.read();
+  }
+
+  open = (item: Suspect) => item.status === "pending" && !this.held.has(item.asset_id);
+  listed = (item: Suspect) => this.open(item) && listedIndex(this.pages, item.asset_id) !== null;
+  shown = () => currentSeen(this.walk)?.suspect.asset_id ?? null;
+  waiting = () => this.queue.filter(this.open).map((item) => item.asset_id);
+  load = (page: number) => this.pages.set(page, this.queue.slice(page * 100, (page + 1) * 100));
+
+  read(kept: number[] = [0]) {
+    this.pages.clear();
+    kept.forEach(this.load);
+    this.settle();
+  }
+
+  settle() {
+    for (let step = 0; step < 100; step += 1) {
+      this.walk = refreshSeen(this.walk, this.pages);
+      const { walk } = this;
+      const seeking = walk.seek !== null && !walk.ended;
+      const found = search(walk, this.pages, this.queue.length, this.open, "open");
+      this.ahead = seeking ? null : found;
+      if (found.kind === "load") {
+        this.asked += 1;
+        this.load(Math.floor(found.index / 100));
+        continue;
+      }
+      this.walk = noteRound(walk, found);
+      if (seeking) this.walk = found.kind === "found" ? arrive(this.walk, found.seen) : searchFailed(this.walk, this.pages);
+      if (this.walk === walk) return;
+    }
+    throw new Error("the walk does not settle");
+  }
+
+  right() {
+    if (this.ahead?.kind !== "found") return;
+    this.walk = stepNext(this.walk, this.listed, "open");
+    this.settle();
+  }
+
+  dismiss() {
+    const id = this.shown();
+    if (id === null) return;
+    this.queue = this.queue.filter((item) => item.asset_id !== id);
+    this.walk = advance(patchSeen(this.walk, id, { status: "dismissed" }), this.listed, "open");
+  }
+
+  accept() {
+    const id = this.shown();
+    if (id === null) return;
+    this.held.add(id);
+    this.walk = advance(this.walk, this.listed, "open");
+  }
+}
+
+describe("a visit to the waiting photos", () => {
+  const many = (from: number, count: number) => Array.from({ length: count }, (_, at) => suspect(from + at));
+  const heldBut = (queue: Suspect[], ...open: string[]) => new Set(queue.map((item) => item.asset_id).filter((id) => !open.includes(id)));
+
+  it("comes back to a photo that moved to a page not loaded", () => {
+    const queue = many(1, 250);
+    const visit = new Visit(queue, heldBut(queue, "a2", "a3", "a201"));
+    for (let press = 0; press < 4; press += 1) visit.right();
+    // An answer elsewhere moves the last photo of the third page to the second.
+    visit.queue = visit.queue.filter((item) => item.asset_id !== "a150");
+    visit.read([0, 2]);
+    const shown = [visit.shown()];
+    for (let press = 0; press < 6; press += 1) {
+      visit.right();
+      shown.push(visit.shown());
+    }
+    expect(shown).toEqual(["a3", "a2", "a201", "a3", "a2", "a201", "a3"]);
+  });
+
+  it("asks for no page again while the list stays as it is", () => {
+    const queue = many(1, 350);
+    const visit = new Visit(queue, heldBut(queue, "a2", "a120", "a340"));
+    for (let press = 0; press < 3; press += 1) visit.right();
+    const { asked } = visit;
+    for (let press = 0; press < 9; press += 1) visit.right();
+    expect([asked, visit.asked]).toEqual([3, 3]);
+  });
+
+  it("shows every waiting photo before long, and ends only where no other waits, whatever changes", () => {
+    let state = 20261231;
+    const random = (below: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return Math.floor((state / 2 ** 32) * below);
+    };
+    let ends = 0;
+    for (let run = 0; run < 20; run += 1) {
+      const queue = many(1, 100 + random(250));
+      const visit = new Visit(queue, heldBut(queue, ...Array.from({ length: 1 + random(6) }, () => queue[random(queue.length)].asset_id)));
+      const check = () => {
+        if (visit.ahead?.kind !== "none") return;
+        ends += 1;
+        expect(visit.waiting().filter((id) => id !== visit.shown())).toEqual([]);
+      };
+      check();
+      for (let step = 0; step < 40; step += 1) {
+        const act = random(10);
+        if (act < 5) {
+          visit.right();
+          check();
+          continue;
+        }
+        if (act === 5) visit.dismiss();
+        else if (act === 6) visit.accept();
+        else if (act === 7) visit.held.delete([...visit.held][random(visit.held.size)]);
+        else if (act === 8) visit.queue = visit.queue.toSpliced(random(visit.queue.length + 1), 0, suspect(1000 * (run + 1) + step));
+        else visit.queue = visit.queue.toSpliced(random(visit.queue.length), 1);
+        visit.read([0, random(Math.ceil(visit.queue.length / 100))]);
+        check();
+      }
+      const waiting = visit.waiting();
+      const shown = new Set([visit.shown()]);
+      for (let press = 0; press <= 2 * waiting.length; press += 1) {
+        visit.right();
+        shown.add(visit.shown());
+        check();
+      }
+      expect(waiting.filter((id) => !shown.has(id))).toEqual([]);
+    }
+    expect(ends).toBeGreaterThan(0);
   });
 });
 

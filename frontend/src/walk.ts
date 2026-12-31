@@ -78,8 +78,8 @@ export interface Walk {
   queued: ReadonlySet<string>;
   // The accepted turn a new pick dropped, by asset.
   dropped: ReadonlyMap<string, Turn>;
-  // How many photos were listed when a search of every page last found none unseen.
-  allSeen: number | null;
+  // The seen photos that waited when a search of every page last found none unseen, less those shown since.
+  round: ReadonlySet<string>;
   // The card the grid was given when the layout changed, so going back with the focus unmoved keeps the photo.
   parked: string | null;
 }
@@ -98,7 +98,7 @@ export const emptyWalk = (key: string): Walk => ({
   sending: new Set(),
   queued: new Set(),
   dropped: new Map(),
-  allSeen: null,
+  round: new Set(),
   parked: null,
 });
 
@@ -123,14 +123,21 @@ function seenAt(pages: Pages, suspect: Suspect, index: number): Seen {
   return { suspect, index, after };
 }
 
-// `full` says that every page was searched, and no unseen photo waits.
-export type Found = { kind: "found"; seen: Seen; full?: boolean } | { kind: "load"; index: number } | { kind: "none"; full?: boolean };
+// `round` is what the search leaves for the walk to go round, which `noteRound` keeps.
+export type Found = { kind: "found"; seen: Seen; round?: ReadonlySet<string> } | { kind: "load"; index: number } | { kind: "none"; round?: ReadonlySet<string> };
 
-// The waiting photo shown longest ago, found by reading the page it was last on, and null where that finds none.
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
+
+export function noteRound(walk: Walk, found: Found | null): Walk {
+  if (found === null || found.kind === "load" || found.round === undefined || sameSet(walk.round, found.round)) return walk;
+  return { ...walk, round: found.round };
+}
+
+// The photo of the round shown longest ago, found by reading the page it was last on, and null where that finds none.
 // One that has moved to another page is left to the search of every page.
-function longestWaiting(walk: Walk, pages: Pages, total: number, open: (suspect: Suspect) => boolean): Found | null {
+function nextOfRound(walk: Walk, pages: Pages, total: number, open: (suspect: Suspect) => boolean): Found | null {
   for (const [place, { suspect, index }] of walk.trail.entries()) {
-    if (place === walk.at || !open(suspect)) continue;
+    if (place === walk.at || !walk.round.has(suspect.asset_id) || !open(suspect)) continue;
     const listed = listedIndex(pages, suspect.asset_id);
     const now = listed === null ? null : suspectAt(pages, listed);
     if (listed !== null && now !== null && open(now)) return { kind: "found", seen: seenAt(pages, now, listed) };
@@ -144,8 +151,8 @@ function longestWaiting(walk: Walk, pages: Pages, total: number, open: (suspect:
 // So only a listing of nothing else to go to finds none, once every page of it is loaded.
 export function search(walk: Walk, pages: Pages, total: number, open: (suspect: Suspect) => boolean, mode: SeekMode): Found {
   if (total === 0) return { kind: "none" };
-  // Reading every page after each answer is slow in a long list, so it waits for more photos or for the end.
-  const known = mode === "open" && walk.allSeen !== null && total <= walk.allSeen ? longestWaiting(walk, pages, total, open) : null;
+  // Reading every page after each answer is slow in a long list, so it waits until the round is over.
+  const known = mode === "open" ? nextOfRound(walk, pages, total, open) : null;
   if (known !== null) return known;
   const anchor = walk.trail[walk.at];
   const seen = new Set(walk.trail.map((entry) => entry.suspect.asset_id));
@@ -166,14 +173,15 @@ export function search(walk: Walk, pages: Pages, total: number, open: (suspect: 
       return { kind: "load", index };
     }
     if (mode === "open" && !open(suspect)) continue;
-    if (!seen.has(suspect.asset_id)) return { kind: "found", seen: seenAt(pages, suspect, index) };
+    if (!seen.has(suspect.asset_id)) return { kind: "found", seen: seenAt(pages, suspect, index), round: new Set() };
     waiting.set(suspect.asset_id, index);
   }
   // The photo on screen is no other one, but one the view has left can come up again.
   if (mode === "any" || walk.seek === null) waiting.delete(anchor?.suspect.asset_id ?? "");
   const id = mode === "any" ? waiting.keys().next().value : walk.trail.find((entry) => waiting.has(entry.suspect.asset_id))?.suspect.asset_id;
   const index = id === undefined ? undefined : waiting.get(id);
-  return index === undefined ? { kind: "none", full: true } : { kind: "found", seen: seenAt(pages, suspectAt(pages, index)!, index), full: true };
+  const round = mode === "open" ? new Set(waiting.keys()) : undefined;
+  return index === undefined ? { kind: "none", round } : { kind: "found", seen: seenAt(pages, suspectAt(pages, index)!, index), round };
 }
 
 const placeIn = (walk: Walk, assetId: string): number => walk.trail.findIndex((entry) => entry.suspect.asset_id === assetId);
@@ -190,7 +198,7 @@ function left(walk: Walk): Walk {
 
 export function visit(walk: Walk, seen: Seen): Walk {
   const trail = [...walk.trail.filter((entry) => entry.suspect.asset_id !== seen.suspect.asset_id), seen];
-  return left({ ...walk, trail, at: trail.length - 1, seek: null, ended: false, from: null });
+  return left({ ...walk, trail, at: trail.length - 1, seek: null, ended: false, from: null, round: withoutIds(walk.round, [seen.suspect.asset_id]) });
 }
 
 export const visitListed = (walk: Walk, pages: Pages, suspect: Suspect, index: number): Walk => visit(walk, seenAt(pages, suspect, index));

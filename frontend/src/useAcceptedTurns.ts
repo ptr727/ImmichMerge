@@ -36,8 +36,6 @@ export interface DroppedTurn {
   turn: Turn;
   // The edits the turn was accepted against.
   fingerprint: string;
-  // Tells one drop from a later one of the same photo.
-  drop: number;
 }
 
 const NO_DROPS: ReadonlyMap<string, DroppedTurn> = new Map();
@@ -58,7 +56,6 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   const [retrying, setRetrying] = useState(NOT_RETRYING);
   const [readError, setReadError] = useState<string | null>(null);
   const [dropped, setDropped] = useState(NO_DROPS);
-  const drops = useRef(0);
   const reviewRef = useRef(review);
   // The accepted turns as the server last answered them, which a failed write puts back.
   const stored = useRef(new Map<string, AcceptedEntry>());
@@ -89,9 +86,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   const noteDrops = useCallback((before: Review, after: Review, skip: (assetId: string) => boolean) => {
     const lost = [...before].filter(([id, entry]) => entry.accepted && after.get(id)?.accepted !== true && !skip(id));
     if (lost.length === 0) return;
-    drops.current += 1;
-    const drop = drops.current;
-    setDropped((previous) => new Map([...previous, ...lost.map(([id, entry]): [string, DroppedTurn] => [id, { turn: entry.turn as Turn, fingerprint: entry.suspect.edits_fingerprint, drop }])]));
+    setDropped((previous) => new Map([...previous, ...lost.map(([id, entry]): [string, DroppedTurn] => [id, { turn: entry.turn as Turn, fingerprint: entry.suspect.edits_fingerprint }])]));
   }, []);
 
   const adopt = useCallback(

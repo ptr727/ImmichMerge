@@ -515,8 +515,9 @@ One at a time shows one photo large, in its four turns, with its answers under i
 - Picture 1 is the photo as it is, and is marked **Current**.
 - Enter accepts the pick, D says **1 is already upright**, and X says **Can't tell**.
 - With a turn picked or accepted, D records nothing, and says how to answer.
-- Each of those answers goes on, but for one you give again after it could not be saved. That one stays until you press Right.
+- Each of those answers goes on.
 - Under **Pending**, going on shows the photos you have not seen first. Then it shows the ones that still wait, in the order you saw them.
+- A photo added while you go over those comes up after them.
 - Under another status it goes to the next listed photo.
 An answer waits for the photo to load, and one that fails to load is passed with Right.
 - F shows one turn alone at full size, and 1 to 4 then change it in place.
@@ -539,7 +540,9 @@ With the focus in **Find photos** or in a menu, no key answers the photo.
 Right then stays on a photo with a pick you have not accepted, and says to click the picked picture first.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
-A later try that saves it stays on screen instead of going on. Right then goes to a photo that still waits, if there is one.
+When you answer that photo again, accepting a turn goes on as usual.
+Any other answer stays on screen until you press Right, and so does a turn that corrects a stored answer.
+Right then goes to a photo that still waits, if there is one.
 Where the photo was dismissed already with another answer, the page says which, and you can correct it from there.
 Where a correction fails, the page names the photo and reads the list again.
 It then says that the new answer was not saved and the old one stands.

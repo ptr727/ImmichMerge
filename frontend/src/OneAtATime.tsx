@@ -47,6 +47,7 @@ import {
   fromTurned,
   listedIndex,
   noteDropped,
+  noteRound,
   ranShown,
   refreshSeen,
   search,
@@ -250,18 +251,14 @@ export default function OneAtATime(props: OneAtATimeProps) {
   // A read that failed after a run leaves the pages as they were before it.
   const ready = total !== null && goodVersion >= hold;
   const found = walk.seek !== null && !walk.ended && ready ? search(walk, pages, total, open, walk.seek) : null;
-  useEffect(() => {
-    if (found?.kind === "found") setWalk((previous) => arrive(previous, found.seen));
-    else if (found?.kind === "none") setWalk((previous) => searchFailed(previous, pages));
-  });
-
   const atEnd = walk.ended || (current !== null && walk.at === walk.trail.length - 1);
   const ahead = atEnd && ready ? search(walk, pages, total, open, mode) : null;
   const searched = found ?? ahead;
-  const full = searched !== null && searched.kind !== "load" && searched.full === true;
   useEffect(() => {
-    if (full) setWalk((previous) => ({ ...previous, allSeen: total }));
-  }, [full, total, setWalk]);
+    if (noteRound(walk, searched) !== walk) setWalk((previous) => noteRound(previous, searched));
+    if (found?.kind === "found") setWalk((previous) => arrive(previous, found.seen));
+    else if (found?.kind === "none") setWalk((previous) => searchFailed(previous, pages));
+  });
   const aheadIndex = ahead?.kind === "load" ? ahead.index : null;
   const wantedIndex = found?.kind === "load" ? found.index : aheadIndex;
   const listed = id === null ? null : listedIndex(pages, id);
@@ -864,7 +861,6 @@ export default function OneAtATime(props: OneAtATimeProps) {
         </div>
         {/* One line on a phone, so the accepted turns cost the photo no height. */}
         <div className="flex items-center justify-between gap-2 sm:contents">
-          {/* On a phone the filters stand under the count, within the height of the buttons beside it. */}
           <div className="ml-auto flex min-w-0 flex-col items-end justify-center max-sm:h-8 max-sm:flex-1 max-sm:text-xs max-sm:leading-3.5 max-sm:[&_progress]:hidden sm:col-start-2 sm:ml-0 sm:whitespace-nowrap sm:[&_progress]:min-w-0 sm:[&>div]:max-w-full sm:[&>div]:flex-nowrap">
             {progress !== null ? (
               <Progress noun="Photos" done={progress.answered} left={progress.left} />
@@ -875,7 +871,6 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )
             )}
-            {narrow && chips}
           </div>
           {/* Beside the buttons on a wider screen, and reserved while empty, so nothing moves when the first turn is accepted. */}
           <div className={`flex items-center justify-end gap-2 max-sm:order-first max-sm:shrink-0 sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible max-sm:w-0 max-sm:overflow-hidden max-sm:whitespace-nowrap" : ""}`} data-testid="accepted-bar">
@@ -911,6 +906,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
             </button>
           </div>
         </div>
+        {/* A line of its own on a phone, since more accepted turns leave less room beside their buttons. */}
+        {narrow && <div className="flex h-6 justify-end empty:hidden [&_button]:leading-6">{chips}</div>}
       </div>
     </div>
   );

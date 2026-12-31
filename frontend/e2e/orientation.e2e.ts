@@ -948,7 +948,7 @@ test.describe("Orientation tab", () => {
     }
   });
 
-  test("names the filters that are on without moving a picture or an answer button, one at a time", async ({ page }) => {
+  test("names the filters that are on, and moves no picture or answer button for them but on a phone, one at a time", async ({ page }) => {
     await openOrientation(page, SMALL);
     await chooseLayout(page, "One at a time");
     for (const size of [
@@ -970,7 +970,8 @@ test.describe("Orientation tab", () => {
       await page.goto(`${SMALL}/#/orientation?faces=at-most-one`);
       await expect(page.getByRole("button", { name: "Clear the filter: At most one face" })).toBeVisible();
       await expect(page.getByTestId("turn-tile")).toHaveCount(4);
-      expect(await places()).toEqual(before);
+      // A phone has no room for the names beside the buttons, so they take a line of their own.
+      if (size.width >= 640) expect(await places()).toEqual(before);
       await page.reload();
       await page.getByRole("button", { name: "Clear the filter: At most one face" }).click();
       await expect(page.getByTestId("filter-chips")).toHaveCount(0);
@@ -996,32 +997,40 @@ test.describe("Orientation tab", () => {
     const bar = page.getByTestId("answer-bar");
     await openOrientation(page, SMALL);
     await chooseLayout(page, "One at a time");
-    for (const size of [
-      { width: 1280, height: 720 },
-      { width: 1920, height: 1080 },
-      { width: 1024, height: 768 },
-      { width: 768, height: 1024 },
-      { width: 640, height: 900 },
-      { width: 390, height: 844 },
+    const filter = page.getByRole("button", { name: "Clear the filter: At most one face" });
+    for (const { filters, ...size } of [
+      { width: 1280, height: 720, filters: "" },
+      { width: 1920, height: 1080, filters: "" },
+      { width: 1024, height: 768, filters: "" },
+      { width: 768, height: 1024, filters: "" },
+      { width: 640, height: 900, filters: "" },
+      { width: 390, height: 844, filters: "" },
+      { width: 390, height: 844, filters: "?faces=at-most-one" },
+      { width: 360, height: 800, filters: "?faces=at-most-one" },
     ]) {
       accepted = 0;
       await page.setViewportSize(size);
+      await page.goto(`${SMALL}/#/orientation${filters}`);
       await page.reload();
       await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
       await expect(page.getByTestId("turn-tile")).toHaveCount(4);
       await expect(bar.getByRole("link", { name: "Open in Immich" })).toBeVisible();
       const before = await places();
       for (const count of [10, 1000, 100_000]) {
+        const at = `${count} turns at ${size.width} ${filters}`;
         accepted = count;
         await page.getByRole("button", { name: "Refresh" }).click();
         const apply = bar.getByRole("button", { name: `Apply ${count} accepted` });
         await expect(apply).toBeInViewport({ ratio: 1 });
         await expect(bar.getByRole("button", { name: "Clear", exact: true })).toBeInViewport({ ratio: 1 });
-        expect(await places(), `${count} turns at ${size.width}`).toEqual(before);
+        if (filters !== "") await expect(filter, at).toBeInViewport({ ratio: 1 });
+        expect(await places(), at).toEqual(before);
         // The count may be out of sight, but a screen reader still gets it.
-        expect(await bar.ariaSnapshot(), `${count} turns at ${size.width}`).toContain(`${count.toLocaleString("en-US")} turns accepted`);
+        expect(await bar.ariaSnapshot(), at).toContain(`${count.toLocaleString("en-US")} turns accepted`);
       }
     }
+    await filter.click();
+    await expect(page.getByTestId("filter-chips")).toHaveCount(0);
   });
 
   test("the source actions queue what the scan and the smart search find", async ({ page }) => {

@@ -3749,14 +3749,38 @@ describe("the photos that still wait, one at a time", () => {
     await waitFor(() => expect(ended()).toBe(END));
   });
 
-  it("goes to an added photo first once the list has grown", async () => {
-    const server = await passedInLongList();
-    await read(server, [...server.queue, suspect(999)]);
-    await waitFor(() => expect(offsets(server)).toContain("400"));
-    key("d");
-    await waitFor(() => expect(shown()).toBe(id(999)));
-    key("d");
-    await waitFor(() => expect(shown()).toBe(id(150)));
+  it("goes to added photos once those that waited before them have come up, however short the list has become", async () => {
+    const server = await start(many(6));
+    for (const n of [2, 3, 4, 5, 6, 1]) {
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+    }
+    for (const n of [2, 3, 4]) {
+      key("d");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      await settle();
+    }
+    await read(server, some(4, 5, 6, 101, 102));
+    for (const n of [5, 101, 102, 6, 4, 5, 101]) {
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      await settle();
+    }
+  });
+
+  it("goes to a photo whose turn a read dropped once those that waited before it have come up", async () => {
+    const server = await start(many(4));
+    for (const n of [2, 3, 4, 1]) {
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+    }
+    await acceptAndDrop(server, many(4));
+    expect(shown()).toBe(id(2));
+    for (const n of [3, 4, 1, 2]) {
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(n)));
+      await settle();
+    }
   });
 
   it("offers a photo whose turn is dropped while another page is read", async () => {
