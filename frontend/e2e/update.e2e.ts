@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { OUT, SMALL } from "./env";
+import { APP } from "./helpers";
 
 const SENTENCE = "ImmichMerge was updated. Reload this page to use the new version.";
 const SIZES = [
@@ -29,7 +30,7 @@ async function serve(page: Page): Promise<Server> {
   const server: Server = { version: BUILT };
   await page.clock.install();
   await buildAs(page, BUILT);
-  await page.route("**/api/session", (route) => route.fulfill({ json: { required: true, signed_in: true, name: NAME } }));
+  await page.route("**/api/session", (route) => route.fulfill({ headers: APP, json: { required: true, signed_in: true, name: NAME } }));
   await page.route("**/api/status", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { tool: { version: string }; settings: { theme: string } };

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { fetchAnswering, quietPipeline } from "./testStubs";
+import { FROM_APP, fetchAnswering, quietPipeline } from "./testStubs";
 import type { CheckState, Pipeline, PipelineCheck, Status, StepId } from "./types";
 
 const status = {
@@ -31,7 +31,7 @@ function serve(value: Status, pipeline: Pipeline | string | null) {
       if (pipeline === null) return new Promise(() => {});
       const failed = typeof pipeline === "string";
       const body = failed ? { detail: pipeline } : pipeline;
-      return Promise.resolve({ ok: !failed, status: failed ? 500 : 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+      return Promise.resolve({ headers: FROM_APP, ok: !failed, status: failed ? 500 : 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     }),
   );
 }
