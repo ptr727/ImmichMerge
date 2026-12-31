@@ -4,6 +4,7 @@ import {
   PASS_MAX,
   answered,
   canPass,
+  carded,
   currentPair as shownOf,
   dropped,
   filled,
@@ -17,15 +18,17 @@ import {
   searchCompared,
   searchPhase,
   skippedNote,
+  standing,
   stepBack,
   stepForward,
   toggleZoom,
+  type Sent,
 } from "./duplicates";
 import type { DuplicatePair, DuplicateResult, DuplicatesDocument } from "./types";
 import { FIT, clampToFrame, clampView, panBy, placement, zoomAt } from "./zoom";
 
 const pair = (n: number): DuplicatePair => ({ first: `a${n}`, second: `b${n}`, first_size: [400, 300], second_size: [400, 300] });
-const result = (n: number, answer: DuplicateResult["answer"]): DuplicateResult => ({ first: `a${n}`, second: `b${n}`, answer, category: null, verdicts: null });
+const result = (n: number, answer: DuplicateResult["answer"]): DuplicateResult => ({ first: `a${n}`, second: `b${n}`, answer, category: null, verdicts: null, superseded_by: null });
 const doc = (patch: Partial<DuplicatesDocument> = {}): DuplicatesDocument => ({
   run: null,
   state: "idle",
@@ -196,5 +199,43 @@ describe("a save that lands after the page moved", () => {
     expect(full.batch).toHaveLength(20);
     expect(full.batch.slice(0, 3).map((item) => item.first)).toEqual(["a2", "a3", "a9"]);
     expect(filled(full, many)).toBe(full);
+  });
+
+  it("gives a pair from outside a full grid the place of its first answered card that is settled", () => {
+    const many = Array.from({ length: 20 }, (_, index) => pair(index + 1));
+    const keys = (memory: { batch: DuplicatePair[] }) => memory.batch.map((item) => item.first);
+    const full = [3, 5, 6].reduce((memory, n) => answered(memory, result(n, "same"), pair(n), false), filled(EMPTY_MEMORY, many));
+    const joined = carded(full, pair(30), new Set(["a3:b3"]));
+    expect(keys(joined)).toEqual(keys(full).with(4, "a30"));
+    expect(carded(joined, pair(30), new Set())).toBe(joined);
+    expect(keys(carded({ ...full, batch: many.slice(0, 19) }, pair(30), new Set()))).toEqual([...keys({ batch: many.slice(0, 19) }), "a30"]);
+  });
+
+  it("puts it on top where no card is answered, in place of an earlier one there", () => {
+    const many = Array.from({ length: 20 }, (_, index) => pair(index + 1));
+    const over = carded(carded(filled(EMPTY_MEMORY, many), pair(30), new Set()), pair(31), new Set());
+    expect(over.batch).toEqual([...many, pair(31)]);
+  });
+});
+
+describe("what a pair's requests say of its stored answer", () => {
+  const sent = (...all: [Sent["choice"], Sent["outcome"]][]) => standing(all.map(([choice, outcome], index) => ({ press: index + 1, choice, outcome })));
+
+  it.each(["open", "lost"] as const)("does not know the stored answer while a later one is %s", (outcome) => {
+    expect(sent(["same", "stored"], ["skip", outcome], ["different", "unstored"])).toEqual({ unknown: ["skip"], revised: false, doubtful: false });
+    expect(sent(["skip", outcome], ["same", "stored"]).unknown).toEqual([]);
+    expect(standing()).toEqual({ unknown: [], revised: false, doubtful: false });
+  });
+
+  it("tells a changed answer from one that may have been changed", () => {
+    expect(sent(["same", "stored"], ["skip", "stored"]).revised).toBe(true);
+    expect(sent(["skip", "stored"], ["same", "stored"])).toEqual({ unknown: [], revised: false, doubtful: false });
+    expect(sent(["same", "unstored"], ["skip", "stored"]).doubtful).toBe(false);
+    expect(sent(["same", "lost"], ["different", "stored"])).toEqual({ unknown: [], revised: false, doubtful: true });
+    expect(sent(["same", "lost"], ["same", "stored"]).doubtful).toBe(false);
+    expect(sent(["skip", "lost"], ["same", "stored"]).doubtful).toBe(false);
+    // Neither lost one changes the stored answer by itself.
+    expect(sent(["same", "lost"], ["skip", "lost"], ["same", "stored"]).doubtful).toBe(true);
+    expect(sent(["same", "stored"], ["different", "stored"], ["skip", "lost"], ["different", "stored"])).toEqual({ unknown: [], revised: true, doubtful: false });
   });
 });

@@ -698,7 +698,6 @@ export interface RotationScanState {
   kept: number;
   unscored: number;
   error: string | null;
-  note: string | null;
   started_at: string | null;
   ended_at: string | null;
   started_by: "schedule" | "person" | null;
@@ -825,6 +824,8 @@ export interface DuplicateResult {
   answer: DuplicateChoice;
   category: string | null;
   verdicts: Record<string, EngineVerdict> | null;
+  // The newer press of the page whose answer this is, where the answer sent was too old to store.
+  superseded_by: number | null;
 }
 
 export type StepId = "setup" | "jobs" | "analyze" | "orientation" | "duplicates" | "people";
