@@ -631,7 +631,7 @@ def test_the_rotation_scans_document_says_whether_the_schedule_started_it(tmp_pa
     assert_timed(answer)
 
 
-def test_the_apps_scan_now_runs_the_rotation_scan_and_no_clip_scan(tmp_path: Path) -> None:
+def test_the_apps_scan_now_runs_the_rotation_scan_after_the_others(tmp_path: Path) -> None:
     model = HeldModel()
     model.release.set()
     client = make_rotation_client(tmp_path, make_rotation_stub(), model)
@@ -639,7 +639,6 @@ def test_the_apps_scan_now_runs_the_rotation_scan_and_no_clip_scan(tmp_path: Pat
     steps = finished(client)["last"]["steps"]
     assert list(steps) == ["duplicates", "search", "rotation"]
     assert (steps["rotation"]["state"], steps["rotation"]["added"]) == ("finished", 3)
-    assert client.get("/api/orientation/clip").json()["state"] == "idle"
 
 
 def test_the_apps_shutdown_ends_a_scheduled_rotation_scan_in_time(tmp_path: Path) -> None:

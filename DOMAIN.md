@@ -184,8 +184,8 @@ Wrong proposals also had low confidence, with a median of 0.457 against 0.999 fo
 
 An external script and a second model inside the image were both considered.
 The script would need manual work after every import, and the model would add a large runtime.
-Immich's own machine-learning service does the encoding instead.
-Its vectors can still differ from the stored ones, so each scan first checks that they match.
+Immich's own machine-learning service did the encoding instead.
+Its vectors could still differ from the stored ones, so each scan first checked that they matched.
 
 ### A Classifier Trained on Public Photos
 
@@ -266,7 +266,7 @@ The RightWayUp and TinyLens Base scores are from 8-bit files, and the rest are f
 The bold row is the setup recommended below.
 
 - **None of these rows was the tool as it ran then.**
-  No classifier trained on public photos ships, and the CLIP scan trains on the user's own library.
+  No classifier trained on public photos ships, and the CLIP scan trained on the user's own library.
   For local training, this comparison had only the figures under [The Detector][the-detector], such as 98.5% for the right turn from all four turns.
   Those cover one library, one CLIP model, and photos turned on purpose, so they are not comparable with this table.
   [The later trial][replacement-test] measured local training on one library's own sideways photos.
@@ -452,7 +452,7 @@ The answers were also not blind, since a person sees the proposal while answerin
   The cause was not proven.
   So a photo near the threshold can be proposed on one machine and not on another.
 
-The architecture document's [CLIP Detector][architecture-clip] and [Shipped Classifiers][architecture-shipped] hold the full method and results.
+The architecture document as of commit `9aeedfc` holds the full method and results, under [CLIP Detector][architecture-clip] and [Shipped Classifiers][architecture-shipped].
 
 ## Finding Duplicate Photos
 
@@ -660,11 +660,11 @@ Keep a result that a later one replaces, and say what replaced it.
 
 [architecture]: ./ARCHITECTURE.md
 [architecture-candidate]: ./ARCHITECTURE.md#candidate-engine
-[architecture-clip]: ./ARCHITECTURE.md#clip-detector
+[architecture-clip]: https://github.com/ptr727/ImmichMerge/blob/9aeedfc7075e50de7691fbbbd711c88a07e9db75/ARCHITECTURE.md#clip-detector
 [architecture-groups]: ./ARCHITECTURE.md#groups-of-unnamed-people
 [architecture-outliers]: ./ARCHITECTURE.md#outlier-faces
 [architecture-rotation-model]: ./ARCHITECTURE.md#rotation-model
-[architecture-shipped]: ./ARCHITECTURE.md#shipped-classifiers
+[architecture-shipped]: https://github.com/ptr727/ImmichMerge/blob/9aeedfc7075e50de7691fbbbd711c88a07e9db75/ARCHITECTURE.md#shipped-classifiers
 [architecture-survey]: ./ARCHITECTURE.md#existing-tools-surveyed
 [operations-tools]: ./OPERATIONS.md#tool-usage
 [replacement-test]: #the-test-that-decided-to-replace-local-training

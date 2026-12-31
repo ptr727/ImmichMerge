@@ -28,6 +28,8 @@ Find and merge similar people in Immich using face-embedding distance.
   - Adds a photo analysis to the Duplicates page that stores small measurements of every photo in the background. Nothing uses them yet, and finding duplicates will.
   - Adds a rotation scan to the Orientation tab. A model in the image judges each photo without the admin key, smart search, or machine learning. `scripts/rotation_score.py` scores it against your answers.
   - Runs the rotation scan in the automatic scans in place of the CLIP scan, to the end of the library, and lists its proposals first.
+  - Removes the CLIP scan, bulk accept, the compared filter, and `IMMICHMERGE_ML_URL`.
+    The update removes the CLIP scan's cards that still wait for an answer, and keeps every answer you gave.
   - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
   - Keeps the Orientation tab's accepted turns on the server, so a reload no longer drops them and another browser shows them.
   - Fixes the Orientation tab's automatic scans. Before, Immich refused their smart search on every run after the first one that finished it, and the CLIP scan that followed did not run.

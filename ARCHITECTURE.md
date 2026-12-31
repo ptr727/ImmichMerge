@@ -310,12 +310,12 @@ One container, one process.
 | `state` | exists | SQLite `state.db`: its schema-versioned migrations and every read and write of its rows. A user's rows are reached through a `UserState`, which names their owner |
 | `export` | exists | The export of one user's answers as one JSON document (Export) |
 | `replay` | exists | The plan of requests that brings this library towards another library's export (Replay) |
-| `key_owner` | exists | `KeyOwner`, the Immich user of the configured API key, looked up once per process and remembered in `state.db`. The face store, the Orientation tab's reads, the CLIP scan's reads, and the app's `UserState` share one |
+| `key_owner` | exists | `KeyOwner`, the Immich user of the configured API key, looked up once per process and remembered in `state.db`. The face store, the Orientation tab's reads, and the app's `UserState` share one |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
-| `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
-| `immich_client` | exists | REST client: server version, current user, signing a user in and out, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
+| `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The stored embedding reads of `smart_search` live there as well (section 15). The schema check and `postgres_source` both read through the read-only session it opens. |
+| `immich_client` | exists | REST client: server version, current user, signing a user in and out, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It installs the sign-in gate where sign-in is on. It serves the built frontend after them. It builds what belongs to the server and the one `UserContext`. The server's part is the environment, the tool settings, the `RunManager`, the face crop cache, and the admin key's reads |
-| `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the CLIP scan, the duplicate search, the photo analysis, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, the active run, the key grant, and the session routes do not. `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
+| `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the rotation scan, the duplicate search, the photo analysis, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, the active run, the key grant, and the session routes do not. `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
 | `sign_in` | exists | The optional sign-in (Security below): the sessions and accepted API keys held in memory, the `/api/session` routes, and the middleware. That refuses every other `/api` and `/img` request without a credential |
 | `key_grant` | exists | Adds missing permissions to the configured API key through a sign-in of the account that owns it (Security below) |
 | `immich_api` | exists | `ImmichApi`, the client surface the app uses, and one read with a client that is closed after it |
@@ -339,13 +339,11 @@ One container, one process.
 | `analysis_api` | exists | The `/api/analysis` router, which `api` includes (section 15) |
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
-| `clip_detector` | exists | The CLIP detector's numpy core (section 14): the classifier and its training, the angle choice, and the image turning |
 | `rotation_model` | exists | The ready-made rotation model: its input, its answer, and the confidence a turn is proposed above (section 14, Rotation Model) |
 | `rotation_scan` | exists | The rotation model's scan (section 14, Rotation Model): its order, and what it stores |
-| `background_scan` | exists | The lifecycle the CLIP scan, the rotation scan, and the photo analysis share. It holds one background thread at a time, its stop flag, its run mark, and its state document. It also says how a failure ends the scan, and when each run started and ended. It also holds a scan's Immich image call, the limit of skips in a row, and the stop wait. The duplicate search uses these too |
-| `clip_scan` | exists | The CLIP scan (section 14): the model and reference checks, training, and the two stages |
+| `background_scan` | exists | The lifecycle the rotation scan and the photo analysis share. It holds one background thread at a time, its stop flag, its run mark, and its state document. It also says how a failure ends the scan, and when each run started and ended. It also holds a scan's Immich image call, the limit of skips in a row, and the stop wait. The duplicate search uses these too |
 | `orientation_schedule` | exists | The scheduled suspect scans: the background thread, the busy check, each tick's steps, and the search watermark (section 14) |
-| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, schedule, CLIP, and rotation scan routes (section 14) |
+| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, schedule, and rotation scan routes (section 14) |
 
 The synthetic corpus generator and its photo renderer are test code, in `tests/synthetic.py` and `tests/synthetic_images.py`.
 They sit outside the package, so the image never holds them.
@@ -374,7 +372,6 @@ The container health check probes the port `load_environment` returns.
 | `IMMICHMERGE_ROTATION_MODEL` | Path of the rotation model file, which the image sets (section 14, Rotation Model) | unset |
 | `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
 | `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). An empty or unset value means 6. Any value that is not a whole number from 0 to 168 stops startup with an error naming the variable | `6` |
-| `IMMICHMERGE_ML_URL` | Immich machine-learning service URL for the CLIP detector, replacing the `machineLearning.urls` list it otherwise reads (section 14, CLIP Detector) | unset |
 
 A secret read from `NAME_FILE` wins over `NAME`.
 The `Environment` representation reports only whether each secret is set.
@@ -416,7 +413,7 @@ Migration 12 takes the merges, undos, and dismissals made before it into `decisi
 Migration 13 takes the duplicate answers made before it into `decisions`.
 Migration 14 adds the `confirmations` table (Outlier Faces below).
 Migration 15 gives every user's row an owner, `owner_id`, the Immich user's id (Owners below).
-It adds the column to `merge_journal`, `asset_edit_changes`, `immich_job_requests`, `decisions`, and `clip_classifiers`.
+It adds the column to `merge_journal`, `asset_edit_changes`, `immich_job_requests`, `decisions`, and a table migration 20 drops.
 It rebuilds `dismissals`, `confirmations`, and the tables of sections 14 and 15 whose key two users could share, with `owner_id` first in that key.
 It adds the `key_owners` table and an index on `decisions` by owner.
 Every row made before it keeps its values and takes an empty owner.
@@ -425,6 +422,7 @@ Migration 17 adds `rotation_marks`, the rotation scan's mark (section 14, Rotati
 Migration 18 adds `run_id` to `dismissals`, which names the face move that stored the pair and is null for one the user stored.
 It fills in nothing for moves made before it.
 Migration 19 adds `photo_features`, what the photo analysis found in each photo (section 15, Analysis).
+Migration 20 removes what the CLIP scan stored (section 14, State and Routes).
 
 | Table | Columns |
 | --- | --- |
@@ -439,7 +437,6 @@ Migration 19 adds `photo_features`, what the photo analysis found in each photo 
 
 A row of `state.db` belongs either to one Immich user or to the server.
 `immich_config_changes` and `settings_audit` are the server's.
-`clip_checks` belongs to its classifier's owner.
 Every other table but `key_owners` and `schema_version` holds users' rows, and every statement on one names `owner_id`.
 A row id of another owner reads as an id that does not exist.
 Cursors, counts, newest values, and watermarks are per owner.
@@ -463,7 +460,7 @@ That lookup needs the database URL, the Immich URL, and a key that holds `user.r
 With no key configured the owner is empty.
 The key and its hash are never logged or answered.
 
-A run, a CLIP scan, a duplicate search, a photo analysis, and a scheduled tick each keep the owner they started with.
+A run, a rotation scan, a duplicate search, a photo analysis, and a scheduled tick each keep the owner they started with.
 Work that started with an empty owner follows its rows to the user when they are claimed.
 
 #### Stored Pairs
@@ -507,7 +504,7 @@ It is `duplicate` for an answer on a pair of photos.
 | `decided_at` | When it was decided, which for a row a migration took in is older than its order |
 | `kind`, `action` | What was decided. Python types limit them rather than a CHECK, since SQLite cannot change one |
 | `client` | `page`, `script`, `replay`, or `journal` for a row a migration took in, and null for an outcome |
-| `bulk` | Whether the request named more than one photo, person, or face. Always for a bulk accept and what it drops, and for a clear of all dismissals. Null for an outcome |
+| `bulk` | Whether the request named more than one photo, person, or face. Always for a clear of all dismissals, and for what an earlier version's bulk accept took and dropped. Null for an outcome |
 | `mode`, `run_id` | For an outcome, a merge, a face move, or an undo of either, `live` or `dry_run` and the run's `merge_journal` row |
 | `app_version` | The tool's version, null for a row taken in |
 | `detail_json` | The fields below |
@@ -516,8 +513,8 @@ The actions of kind `turn`:
 
 | Action | When | `detail` |
 | --- | --- | --- |
-| `accept` | A turn accepted, one by one or in bulk. A held turn accepted again adds one only where it is not the photo's last answer | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed`, `opinions` |
-| `take_back` | A turn removed, or a current one that a bulk accept drops and its request no longer names | `asset_id`, `turn` |
+| `accept` | A turn accepted. A held turn accepted again adds one only where it is not the photo's last answer | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed`, `opinions` |
+| `take_back` | A turn removed | `asset_id`, `turn` |
 | `dismiss` | A suspect dismissed | The photo, `answer`, `edits`, `edits_fingerprint`, `proposed`, `opinions` |
 | `restore` | A dismissed suspect returned to pending | `asset_id` |
 | `flag` | A workbench flag, unless the same flag still stands | The photo, `edits`, `edits_fingerprint`, `proposed`, `opinions` |
@@ -533,8 +530,8 @@ It is null for another value and for a photo with no size.
 
 `proposed` is `{source, turn, confidence, edits_fingerprint, detector}`, read from the suspect's row before the decision changes it.
 It is null where the row has neither a proposed turn nor a detector.
-`detector` is stored with the row, since retraining deletes a classifier.
-For the CLIP detector it holds the classifier's id, model, Immich version, held-out accuracy, and stage 1 threshold.
+`detector` is stored with the row.
+A record from the CLIP scan, which the tool no longer has, holds its classifier's id, model, Immich version, held-out accuracy, and stage 1 threshold.
 For the duplicate scan it holds the name, and for a smart search the name and the prompt.
 A prompt that is not one of the two built-in ones is stored as `custom`, since it can hold a person's name.
 A row from before the migration has a detector only for a CLIP turn.
@@ -547,7 +544,6 @@ A record made before the field existed lacks the key.
 
 A record is written in the same transaction as its decision, so neither exists without the other.
 A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
-That includes a turn that is out of date when a bulk accept drops it, and one the request still names.
 A photo the database read does not find is recorded with a null identity, `edits`, and fingerprint.
 The photo is read from Immich's database just before that transaction, and a failed read refuses the decision with 502.
 A write to Immich cannot share the transaction.
@@ -674,7 +670,7 @@ It holds the names of people beside where their faces are, so it is private.
 | `dismissed_turns` | `{asset_id, answer, proposed_turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
 | `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
 | `duplicates` | `{first, second, answer}` for every answered pair |
-| `opinions` | `{asset_id, turn, confidence, edits_fingerprint, detector}` for each opinion of the CLIP detector and the rotation model. Only for a photo with a `turn` record or a queue row, whether or not `photos` lists it (Opinions, section 14) |
+| `opinions` | `{asset_id, turn, confidence, edits_fingerprint, detector}` for each opinion of the rotation model. Only for a photo with a `turn` record or a queue row, whether or not `photos` lists it (Opinions, section 14) |
 | `decisions` | Every row that `GET /api/decisions` answers, over all its pages |
 
 `opinions` is here since an opinion can be stored after the answer on its photo, where the decision record cannot hold it.
@@ -747,7 +743,7 @@ It answers 503 until the face store is ready, and 502 where a read of Immich's d
 `scripts/rotation_score.py` reads one export and prints how the rotation model did against the answers in it.
 It needs no running tool, and it prints totals only, with no id, name, or path of a photo.
 The totals hold counts of one library, so they are for the person who runs it, and only their rates belong in a public place.
-A CLIP opinion in the file is ignored.
+An opinion of any other detector in the file is ignored.
 These are its rules.
 
 - **Truth.** It is the clockwise turn that makes the unedited picture upright, 0 included.
@@ -774,16 +770,6 @@ These are its rules.
   `CUTOFFS` in the script names its confidence cutoffs, the first being the app's threshold, and a row takes its cutoff and above.
 - **What is missed.** An answer exists mostly where something was proposed.
   So a sideways photo that nothing proposed is not counted as missed, and the script says so.
-- **Cards to answer.** The suspect list's `compared` filter picks pending cards that both the model and CLIP have an opinion of.
-  The script does not need it.
-  The model's opinion is of the unedited picture, under the mark's revision, at or below its position.
-  CLIP's opinion is of the unedited picture too.
-  A card that shows any status but pending is left out, so the filter does not report what was answered.
-  A card with an accepted turn that is not applied yet shows pending, so it stays listed.
-  A pending card whose photo has edits now is left out, since a new answer would have no truth.
-  The filter reads only the current opinions and no answer.
-  So it omits an accepted card whose only unedited CLIP opinion is the one in its answer's record.
-  It also omits a card accepted while unedited and edited by hand afterwards.
 
 The file holds no opinion for a photo with neither a `turn` record nor a queue row.
 So the photos above the threshold that no other reason explains are counted as having no answer.
@@ -1087,12 +1073,8 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    - `POST /assets/jobs` with `refresh-faces` only,
    - `POST /search/smart`.
 
-   The CLIP detector also calls Immich's machine-learning service, `GET /ping` and `POST /predict`, which is internal rather than API (section 14, CLIP Detector).
-   Those calls live in `immich_client` too.
-
    People, faces, and the Orientation tab's assets are listed from the database, not from paginated list endpoints.
 5. **Only non-deprecated endpoints are used**, always with a JSON content type.
-   The machine-learning service's `/predict` takes a multipart form, so it is the one exception to the content type.
    A `null` or empty person name both mean unnamed.
 6. **The status check verifies the schema, and every write to Immich checks the server version.**
    A missing table or column is reported by `/api/status`, naming it.
@@ -1140,7 +1122,7 @@ The schema check opens its session through the same read-only helper as the face
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`, and for the decision record and the replay plan `checksum` and `"checksumAlgorithm"`. The photo analysis also reads `"updatedAt"`
 - `asset_edit("assetId", action, parameters, sequence)`
 - `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in and for the decision record
-- `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector and the duplicate search, reported apart from the tables the workbench needs.
+- `smart_search("assetId", embedding)`, for the duplicate search, reported apart from the tables the workbench needs.
   It is `halfvec` at 4.0 and `vector` before it, both read as `real[]`.
 
 Every table above except `smart_search` and `asset_exif` was compared column by column at `v4.0.0-rc.0`.
@@ -1928,7 +1910,7 @@ An apply takes only turns that are stored as accepted (section 14), so a script 
   GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, smart_search TO peoplemerge_ro;
   ```
 
-  `smart_search` is read only by the Orientation tab's CLIP detector and the duplicate search.
+  `smart_search` is read only by the duplicate search.
   A role without it still passes the schema check.
   A change to these tables follows "Change the Read-Only Role's Grants" in `OPERATIONS.md`.
 
@@ -1988,7 +1970,7 @@ An apply takes only turns that are stored as accepted (section 14), so a script 
   `job.create` sends the face detection request, and a key without it gets the link to Immich instead.
 - **Admin key permissions:**
   The key must belong to an admin, since every admin config route and `GET /queues` require one.
-  `adminConfig.read` shows live settings, and lets the Orientation tab's CLIP detector read its model and service URLs.
+  `adminConfig.read` shows live settings.
   `adminConfig.update` plus the in-app toggle enables settings writes on an Immich version in the tested range.
   `queue.read` shows queue status.
 - **The container runs non-root with a read-only root filesystem** and writable volumes only for `/config` and `/cache`.
@@ -2209,7 +2191,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
 ### Scan Rows
 
 Each thing that runs in the background has one row, which `ScanRow` in `ScanControls.tsx` draws.
-That covers the CLIP scan, the rotation scan, the automatic scans, the photo analysis, and the duplicate search.
+That covers the rotation scan, the automatic scans, the photo analysis, and the duplicate search.
 The Groups page and the workbench do not use the row yet.
 
 On the Orientation tab the rows stand in the **Find photos** panel, and stay mounted while it is closed.
@@ -2239,7 +2221,6 @@ A progress bar shows while the run has a total.
   It starts over for another run, phase, or total, and after a gap of over 30 seconds between polls.
   It also starts over after a computer sleeps, which only the wall clock counts.
   It goes away once a run makes no progress for 30 seconds, while a stop finishes, and while polls fail.
-  A run with further steps to come says it is for this step.
   The duplicate search can also end at a limit of what it adds.
   The row takes the sooner end, and counts the limit only once it moved by 5 in the window.
 - **How the last run ended** shows as finished, stopped, or failed, and how long ago.
@@ -2498,7 +2479,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
 - **The grouping job.**
   A distance cap control defaults to 0.30 and stops at 0.5, and no method is offered, so the backend's default ships.
   The Group button starts the job, and the Stop button is on only while it runs.
-  The state and the `done` of `total` progress come from `/api/groups/status`, shown as the CLIP scan shows its job.
+  The state and the `done` of `total` progress come from `/api/groups/status`, shown as the rotation scan shows its job.
   Leaving the page stops the polling and never the job, and coming back shows the job's current status and result.
   The page never starts a job on its own.
 - **The list.**
@@ -3104,7 +3085,6 @@ An undo reads the journal and Immich as it is now, which leaves these cases.
   All are designed, not left to defaults.
 - **Unknown duration:** an operation of unknown duration shows the `Busy` spinner with a label and a Cancel button.
   It never shows an indeterminate progress bar or any infinite animation without a Cancel.
-  The one exception is a short write that cannot be cancelled, such as storing a bulk accept, whose label says so.
   Under `prefers-reduced-motion` the spinner is a still icon and the label carries the state.
   A progress bar appears only where the progress is real, such as the merge.
 - **No layout shift:** every image sits in a fixed-ratio box.
@@ -3144,7 +3124,7 @@ Its output is generated at test time rather than committed.
   `--merge-fail-positions` fails the people at the given 1-based positions of the candidate list of the first anchor in `/api/people`.
   That lets progress and partial-failure states be captured.
   It also seeds pairs of photos with chosen CLIP embeddings for the Duplicates page, one of them a crop on which the engines disagree.
-  It passes those embeddings as `duplicate_reads`, so the CLIP scan stays unconfigured there.
+  It passes those embeddings as `duplicate_reads`.
 - **Covers:** engine exactness against brute force, exemplar-path recall, and chunking and verification.
   It also covers partial failure, stale-response races, the settings write flow, and every browser test in section 9.
   Every answer a test gets from a supported route is checked against its model (section 5, Scripts).
@@ -3164,7 +3144,7 @@ It is torn down after the run.
   Repeat with minimum recognized faces at 1 and at 3.
   The run then covers both single-face people and loose faces, including the real loose-face assignment call.
 - **Covers:** the schema check and SQL against a real Immich schema, and ranking quality against the labels.
-  It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read (section 14, CLIP Detector).
+  It also covers the `smart_search` reads of the duplicate search (section 15).
   It also covers a smart search with the creation-time filter the schedule sends (section 14, Suspects).
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
   It also covers a merge of people and loose faces followed by its undo.
@@ -3205,7 +3185,7 @@ It is torn down after the run.
 - The driver waits for the server, the schema, and the machine-learning service's ping, and creates the admin.
   A face or smart search job that ran before the service answered can end recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
-  It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
+  It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset.
   It then uploads the corpus.
   The manifest gives three portraits an `exif_orientation` of 3, 6, and 8.
   The driver uploads those with their pixels turned and the EXIF orientation that turns them back.
@@ -3365,8 +3345,8 @@ Per-user support is planned, and the others are built.
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
 | P15 | The face phase: the detection request, its confirmation, and the link fallback. It reads the readiness P12 records | The request is gated and journaled against the stub, and refuses an asset that is not a ready fix |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
-| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also a read-only spike script, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library informs the floors and the threshold |
-| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version, and the stub tests run training, both stages, and the writes (section 14, CLIP Detector) |
+| P17 | CLIP spike, for the CLIP scan that was removed under #227 | Recorded in [DOMAIN.md](./DOMAIN.md) |
+| P18 | CLIP build, removed under #227 | None now |
 
 ## 12. Verify Before Relying On
 
@@ -3509,13 +3489,6 @@ No `v4.0.0` tag existed yet.
 
 ### Still to Verify
 
-- **The CLIP detector's accuracy** on a real library at the default models.
-  The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
-  Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
-  Also whether a hardware-accelerated build of the service stays above the model check's 0.98 floor against rows another build wrote.
-  Also whether rows of wide-color photos that `v4.0.0` or earlier wrote stay above that floor on `v4.0.1`, which reads their color profile.
-  Where most fall below it, a scan ends as a model mismatch until smart search runs again.
-  Also stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos, since the spike stood in for them with turned copies.
 - **Box scaling onto real images** in Tier 2, on `fullsize`, and on `preview` for edited assets.
   Tier 2 covers the crop from `preview` on photos with an EXIF orientation (section 8).
 - **`fullsize` availability** for formats a browser cannot display from `original`.
@@ -3572,8 +3545,6 @@ The README explains the settings below, what each does to the data, and the reas
   Document that a face a 3.x detection stored after a half-turn edit can be cropped wrong after a fix.
   Document the same for a face on a square or unsized photo.
   Document the key permissions it adds, and that the tool starts a face detection job only for assets it fixed.
-- **The CLIP detector:** that it needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
-  Document `IMMICHMERGE_ML_URL`, an upgrade note giving the grant for a role created before the detector, and the known limits.
 - **Scripts:** one full pass over the HTTP API with `curl`, each command run against the stub server before it is committed.
   Document `openapi.json` and its version, how to turn `dry_run` and the scheduled scan off, and what the API asks for with sign-in off and on.
 - **Screenshots** from the synthetic corpus only.
@@ -3644,11 +3615,9 @@ Such a change may land after the source read the asset's edits, so a proposal ne
 A source adding an asset already `pending` fills in a proposed turn and its confidence only where the row has none.
 With them it sets its own source on the row, so a row's confidence always comes from the row's source.
 So the grid's sort within a source compares confidences of one scale.
-With a turn from the CLIP scan or the rotation scan the row also stores the fingerprint of the edits it was computed against.
-Bulk accept checks it (Review below).
+With a turn from the rotation scan the row also stores the fingerprint of the edits it was computed against.
+The listing says whether it is still the live one (`proposal_current`).
 The scan reads those edits before it fetches the picture it judges, so an edit made after that read leaves the fingerprint behind.
-Immich redraws an edited preview a moment after the edit, so a picture fetched in that moment can still be the older one.
-The fingerprint cannot show that, and the confirmation's contact sheet is what does.
 A row that takes no proposal keeps its source.
 The duplicate scan sets the pair link on each row it may change.
 An asset's pair partner is read from either row's link, so a link written on one side holds for both.
@@ -3705,7 +3674,6 @@ A schedule also runs the duplicate scan, the two smart search presets, and the r
   Neither fails the tick, since the watermark covers only the search step's window.
   So a persistent failure never stalls the watermark.
   The watermark is stored once the tick ends, so a restart during a long scan leaves the searches their window again.
-  The CLIP scan is no step of the schedule, and is started by hand.
 - **Watermark.**
   A search step limits itself to assets newer than a watermark, by passing the smart search filter `{"createdAt": {"gte": <watermark>}}`.
   The watermark is the newest `asset."createdAt"` among the key owner's admitted images.
@@ -3752,7 +3720,9 @@ A schedule also runs the duplicate scan, the two smart search presets, and the r
   The suspects route still accepts `source=import`, and counts and sorts those rows as before.
   The tab shows its Imported filter only while their count is above 0 or the import is the selected source.
   No migration deletes them.
-  The CLIP detector (below) is built in rather than imported.
+- **CLIP proposals.**
+  Rows with the source `clip` were raised by the CLIP scan, which #227 removed, and nothing adds new ones.
+  The update removes those that still wait for an answer (State and Routes), and every other one stays.
 - **Flagged from the workbench.**
   The inspector and the lightbox offer "Photo is sideways" on the source photo.
   The asset joins the queue with no proposed turn, and the user picks one on the tab.
@@ -3762,471 +3732,11 @@ A schedule also runs the duplicate scan, the two smart search presets, and the r
   The grid filters suspects by how many faces their asset holds in `asset_face`: none, at most one, or any.
   A sideways photo often has no detected faces.
 
-### CLIP Detector
-
-The CLIP detector is a suspect source built into the tool (#125).
-It finds mis-rotated photos that have no duplicate and match no search prompt, which the other sources miss.
-It scores the CLIP embeddings Immich already stores for smart search, then confirms each candidate through Immich's own machine-learning service.
-No machine-learning runtime goes into the image for it: the tool runs a linear classifier in numpy, and Immich's service does every encoding.
-Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
-The model check below verifies that the current encoder matches most stored embeddings before any scan.
-The design comes first and an accuracy spike comes second (The Spike, below).
-The spike's measurements inform the floors and the threshold below.
-Spike Results says which part of each choice is measured and which is judgment.
-
-**Immich facts it rests on.**
-These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-rc.1`, and are the same at both unless stated.
-
-- **Stored embeddings.**
-  `smart_search("assetId", embedding)` holds one row per asset.
-  The column is `vector(n)` at 3.4.2 and `halfvec(n)` at 4.0, and 4.0 converts an existing table at startup.
-  It is read as `embedding::real[]` like the face embeddings (Compatibility Rules item 2), and the dimension is taken from the data.
-  Nothing records which model produced a row.
-- **The model.**
-  `machineLearning.clip.modelName` defaults to `ViT-B-32__openai` (512 dimensions) at 3.4.2.
-  At 4.0 it defaults to `ViT-B-16-SigLIP2__webli` (768 dimensions) for a new install.
-  A 4.0 migration pins `ViT-B-32__openai` on an existing install that never set a model.
-  Changing the model deletes every row, retyping the column where the dimension changes, and queues no job.
-  A change of the service's model files deletes no row, so stored rows can predate the files the service now runs.
-  Immich's Compose file pins the `v2` model files at 3.4.2, and at 4.0 the service defaults to them.
-- **Which image is encoded.**
-  The smart search job encodes the preview, the edited one where it exists.
-  An edit write queues only the edited-thumbnail job, never smart search.
-  So a stored embedding can predate the asset's latest edit, and only a forced smart search run renews it.
-- **The machine-learning service.**
-  `POST {url}/predict` takes a multipart form.
-  Its `entries` field is the JSON `{"clip": {"visual": {"modelName": "<model>"}}}`, and its `image` field is the image file's bytes.
-  The answer is `{"clip": "<embedding>", "imageHeight", "imageWidth"}`, where the embedding is a string holding a JSON array literal, not a JSON array.
-  The service applies no EXIF orientation, so the tool sends pixels already turned.
-  It resizes and crops each image by the model's own preprocessing settings.
-  So a preview sent as is encodes the same as Immich's own job did, where the service runs the same model files.
-  It checks no credential and enforces no rate or size limit.
-  It runs one worker and unloads an idle model after `MACHINE_LEARNING_MODEL_TTL` (300 seconds by default).
-  So the first request after a pause loads the model, and on a first use downloads it.
-  `GET {url}/ping` answers `pong`.
-- **Where it is.**
-  `machineLearning.urls` lists the service's URLs, `http://immich-machine-learning:3003` by default, and Immich tries the healthy ones first in order.
-  Immich's Compose file publishes no port for the service.
-  So only a container on Immich's Docker network reaches it.
-
-**What it needs.**
-
-- **The admin key with `adminConfig.read`.**
-  A scan reads `machineLearning.enabled`, `machineLearning.clip.enabled`, `machineLearning.clip.modelName`, and `machineLearning.urls` through `GET /admin/config`, which the tool already calls.
-  Without the admin key the source is unavailable, and the tab says why.
-  A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed read answers 502 with Immich's reason.
-  A scan refuses where machine learning or CLIP is off, naming the setting.
-- **The service's URL.**
-  The tool tries the `machineLearning.urls` entries in order, the first that answers `/ping` winning.
-  `IMMICHMERGE_ML_URL`, where set, replaces that list with one URL.
-  It is not named `IMMICH_MACHINE_LEARNING_URL`, because 4.0 maps that name onto its own config and locks the field.
-  An environment file shared with Immich would then lock it by accident.
-  The README tells the user to put the tool's container on Immich's network.
-- **A database grant.**
-  The read-only role gains `SELECT` on `smart_search` (section 5, Database Reads and Security).
-  The schema check reports `smart_search` apart from the tables the workbench needs.
-  So a role created before the detector existed still passes the check.
-  `information_schema.columns` lists nothing both for a table the role cannot read and for one that is absent.
-  So the check reads `to_regclass('smart_search')` for presence, then `has_table_privilege` for the grant, which errors on an absent table.
-  So the Status page says whether the table is missing or not granted, and a scan refused for either answers 503 naming which.
-  The README carries an upgrade note naming the grant, as it does for `asset_edit`.
-
-**The classifier.**
-
-- It is a four-class multinomial logistic regression over L2-normalized embeddings, trained with numpy.
-  A class is the clockwise quarter turn, 0, 90, 180, or 270, that makes the encoded image upright.
-- There is one per CLIP model name and Immich server version, kept in `state.db`.
-  A scan with no classifier for its key trains one first, so the user never starts a training run.
-  With it are kept the ids of 20 reference assets from its training sample, and the service's answers for their unturned PNGs.
-  Each scan re-encodes those 20, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
-  So a change of the service's model files that falls below the floor retires a classifier trained on the old ones.
-  That holds even where the stored embeddings were renewed to match.
-  One measured change does, and two change nothing (Shipped Classifiers, below).
-  A reference follows the one-asset rule below: one that fails on its own is left out of the median.
-  A reference that now carries an edit is left out too, since its preview no longer matches the kept answer.
-  Fewer than 12 answers retire the classifier, so deleted or broken references retire it too.
-  The check stops once 12 are out of reach, which takes at most nine failures.
-  So lost references retire the classifier before ten skips in a row would end the scan.
-  A classifier stored by an earlier version has five references, so the next scan trains a new one.
-  The scan does not add references to it, since the service's answers may already come from other model files.
-  A connection failure or a timeout ends the scan, as anywhere else, and retires nothing.
-  A classifier is replaced only when its successor is stored, so a failed retrain leaves the old one in place.
-- **Training.**
-  It samples up to 2,000 of the owner's assets that the owner-scoped read admits.
-  Each sampled asset has a `smart_search` row, carries no edit, and is not in the queue.
-  A stored row means Immich has drawn the asset's preview.
-  It fetches each one's preview, `GET /assets/{id}/thumbnail` with `size=preview` and `edited=true`.
-  It decodes the preview and sends it unturned and turned 90, 180, and 270 degrees clockwise, all four as lossless PNG.
-  Each copy keeps the preview's color profile, which the service applies from 4.0.1 on (section 12).
-  A profile over 1 MiB, or one for gray or CMYK, is dropped, since the service answers 500 to an RGB PNG that carries it.
-  One format for every class keeps the image format from becoming a feature that predicts the label.
-  Each answer is labeled with the turn that undoes the one applied.
-  The labels assume the sampled photos are upright.
-  The few that are not are label noise, which a linear classifier tolerates.
-  The spike did not measure how much (Spike Results).
-  Training runs after the model check, and only where no classifier is stored for the key or the reference check retired it.
-  It needs at least 100 assets it can sample, and fewer ends the scan saying there are too few to train on.
-  So the held-out fifth and the 20 references always exist.
-  A fifth of the sample is held out by asset, before the four turns are generated.
-  All four turns of an asset therefore stay in one split.
-  The held-out accuracy is stored with the classifier and shown on the tab.
-  A classifier below 40% held-out accuracy is not stored, and the scan ends naming its accuracy.
-  So the next scan trains again on a new sample.
-- **Nothing to score.**
-  The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
-  Where there are none, it ends saying there is nothing to score, before the model check or any training.
-  Where there are fewer than five, it ends saying there are too few to check the model against.
-- **The model check.**
-  Before it trains or scans, the scan re-encodes unturned previews, sent as fetched.
-  It samples up to 20 admitted assets that have a `smart_search` row and no edit.
-  It compares each answer to that asset's stored embedding.
-  A median cosine below 0.98, the model check's floor, or a dimension that differs, ends the scan as a model mismatch.
-  That catches a model or model-file change the config read alone cannot, where the change falls below the floor (Shipped Classifiers, below).
-  The median is used so that one asset with a stale embedding cannot fail the check.
-  A library whose rows mix two model-file revisions passes where most rows match.
-  Its minority rows then do not match the encoder, and the scan cannot tell which rows they are.
-  So a mis-rotated photo among them can be missed.
-  The scan reports the share of the assets that answered whose cosine is below the floor.
-  The tab names Immich's remedy: running smart search again on all assets.
-
-**The scan.**
-
-- **Stage 1, scoring.**
-  It reads the stored embeddings of the owner's admitted assets with no edit, through a binary `COPY` in chunks.
-  The read reuses the face load's binary reader, `postgres_source.BinaryCopyReader` and `float4_array_values`.
-  It scores each chunk with the classifier.
-  It never holds the whole table.
-  An asset whose classifier output gives "upright" a probability below 0.25 is a candidate.
-  An asset carrying any edit is skipped, since its stored embedding may predate the edit.
-  Stage 1 is cheap, so every scan scores every such asset again.
-  A candidate stage 2 already checked with the current classifier is skipped (State and routes, below), so a later scan confirms only new candidates.
-  So is a candidate whose queue row is `dismissed` or shows `fixed`.
-  A candidate with a `pending` row is confirmed, unless the current classifier already checked it.
-  That holds where the row already has a proposed turn too, from any source, so the detector's opinion of the photo is kept (Opinions below).
-  Where the row has none, the scan can fill in its turn.
-  Where it judges that photo upright, the user picks the turn on the tab, as for a flag.
-  A queued photo stage 1 scores as upright, at or above 0.25, takes an upright opinion (Opinions below).
-- **Stage 2, confirming.**
-  For each candidate it fetches the edited preview and encodes it turned 0, 90, 180, and 270 degrees clockwise, as PNG like the training images.
-  The classifier gives, for the image turned by `r`, the probability `P_r(c)` that turn `c` makes it upright.
-  If the photo needs turn `k`, the image turned by `r` needs `(k - r) mod 360`.
-  So each `k` scores the sum over `r` of `log P_r((k - r) mod 360)`, and a softmax over the four scores gives `p(k)`.
-  The best `k` other than 0 is proposed where it beats 0, with confidence `p(k) - p(0)`, from 0 to 1.
-  A candidate whose best `k` is 0 is not queued.
-  The turn is relative to the edited preview, as the queue requires, since stage 2 encoded that image.
-  A scan confirms at most 500 candidates, and the next scan takes the rest.
-  Those with a `pending` queue row come first, since the user may answer them soon, and within each group the most likely first.
-  Requests go one at a time, so Immich's own jobs keep running.
-- **Queuing.**
-  A proposal joins the queue by the source rules above, with source `clip`, its turn, and its confidence.
-  Each confirmed candidate's `clip_checks` row, its opinion, and its proposal where it has one, are written in one `state.db` transaction.
-  So a stop or a restart never leaves a candidate marked checked whose proposal and opinion did not land.
-  A `pending` row that already has a turn keeps its source, turn, and confidence.
-  The check row and the opinion are written all the same, and the scan counts the candidate as `kept`.
-  Otherwise, a proposal the source rules keep out gets neither.
-  That is one for a dismissed or fixed row, or for an asset with a change journaled since the mark.
-  So a later scan considers it again.
-  An asset with such a change gets neither also where the candidate is upright.
-  Stage 1's negatives get no `clip_checks` row.
-  The source list, the grid's source filter, its sort, and the per-source counts gain `clip`, sorted after `duplicates` (State and Routes).
-- **The client.**
-  The machine-learning calls use a client of their own, in `immich_client`, bound to the service's URL and sending no API key.
-  `/predict` is a multipart form, the one exception to the JSON rule (section 5, Compatibility Rules item 5).
-  Its timeout is 120 seconds, sized for a model load, and `/ping` keeps the 10 second read timeout.
-- **Validation.**
-  The model check sends the scan's first `/predict` request.
-  An answer of another dimension during the check ends the scan as a model mismatch, with the remedy above.
-  An answer whose `clip` string does not parse to an array of numbers ends the scan as a failure of the service.
-  That holds during the check and after it.
-  It is not a model mismatch, since running smart search again would not mend it.
-  After the check, an answer of another dimension also ends the scan as a failure of the service.
-  The scan's error names what came back.
-  That is the boundary check on the internal endpoint.
-- **One asset failing.**
-  A preview that answers 4xx or cannot be decoded skips the asset and counts it as `unscored`.
-  So does a `/predict` answer of 4xx for that image.
-  A preview fetch that answers 5xx skips the asset the same way, since one asset's file can fail while Immich is up.
-  Ten skipped assets in a row end the scan, since that is Immich failing rather than one asset.
-  The model check, the reference check, training, and stage 2 each count them from zero.
-  A preview fetch that meets a connection failure or a timeout ends the scan, as a service failure does below.
-  In training a skipped asset is replaced from the sample.
-  In the model check and the reference check it is left out of the median.
-  In stage 2 it gets no `clip_checks` row, so a later scan tries it again.
-  The model check needs at least five answers, and fewer ends the scan saying the model could not be checked.
-  A connection failure, a timeout, or a 5xx from the service ends the scan, since the next asset would meet it too.
-  A scan writes nothing to Immich, so the untested-version gate on writes does not apply to it.
-- **Tier 2** calls `/ping` and `/predict` at each tested version, as it checks the Postgres schema (section 8).
-  Its Compose file publishes the machine-learning port on 127.0.0.1, and its driver leaves CLIP on so `smart_search` holds rows.
-  So the `real[]` read and the model check run against real embeddings.
-  No scan trains there, since the corpus has 50 photos and training needs 100.
-  Tier 2 instead runs a scan's `smart_search` reads, and sends `/predict` a real preview as fetched and turned each way.
-  Training, stage 1, stage 2, and the `clip_checks`, opinion, and queue writes run in the stub tests alone.
-
-**Opinions.**
-
-`turn_opinions` in `state.db` holds what each picture detector last said of a photo, beside the queue, whose row keeps only the first proposal.
-So the detector can be compared with the user's answer, which the decision record stores with it (section 5, Decision Record).
-The CLIP detector is named `clip`, and the rotation model `rotation`.
-
-- An opinion is the turn that makes the photo upright, 0 where the detector says it already is, and a confidence, null for 0.
-- It holds the fingerprint of the edits it was judged against, and it is current only while the photo's edits have that fingerprint.
-  A current one is what a suspect's card shows (Review below) and what a decision records.
-- A newer opinion of the same detector replaces the older.
-- Stage 2 writes one for every candidate it confirms, upright ones included.
-  Its `detector` is what a proposal names (section 5, Decision Record), with `stage` 2.
-- Stage 1 writes an upright one, with `stage` 1, for each photo with a `pending` row that it scored as upright.
-  A scan writes these in one transaction.
-  It is against an empty edit list, since the stored embeddings scored are of photos with no edit.
-  It writes none for a photo that shows fixed or has a change journaled since the mark it takes before reading the embeddings.
-  A photo with no queue row gets none, since that would be a row for nearly every photo, and nobody answers on it.
-  A photo the current classifier already checked gets none either, since stage 2 never judges it again to correct a stale "upright".
-  A stored embedding older than the photo's current look can still give a wrong "upright" to a photo that classifier has not checked.
-  It can replace an earlier classifier's opinion, and the stored `stage` tells it apart.
-- The rotation scan writes one for every photo it judges, upright and below the threshold included (Rotation Model below).
-  A turn below the threshold is listed on no card, so it counts there as no other turn.
-  A decision records the opinion where it was stored by the time of the answer.
-- A retrain deletes the old classifier's checks and leaves its opinions, each naming that classifier, until the photo is judged again.
-- The migration that added the table took in each owner's newest check of each photo, as judged against no edits.
-  Its `detector` lacks the stage 1 threshold.
-
-**State and routes.**
-
-- A new migration adds two tables to `state.db`.
-  `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, `trained_at`, and `owner_id`.
-  `reference_json` holds the 20 reference asset ids and the service's answer for each.
-  `clip_checks` holds `asset_id`, `classifier_id`, `best_turn`, `confidence`, and `checked_at`, one row per asset and classifier.
-  A classifier has an owner, and its checks are read and written through it.
-- `POST /api/orientation/clip` takes the body `{}`, starts the scan in the background, and answers 202.
-  The empty body is the cross-site form guard every other body-less POST route carries (section 5, HTTP API).
-  It answers 409 while a CLIP scan runs.
-  It answers 503 naming what is missing: the admin key, or a missing or ungranted `smart_search`.
-  So it does for machine learning or CLIP turned off, and for an unreachable service.
-  A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed config read answers 502.
-  The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
-- `GET /api/orientation/clip` answers `{run, state, phase, done, total, added, updated, kept, unscored, error, note, started_at, ended_at, started_by, classifier, model_check}`.
-  `run` is a random mark each scan gets as it starts, and `null` before any scan since the process started.
-  Once a stop is accepted, the tab shows "Stopping" only while the running scan carries the mark the stop answered with.
-  So a stop never carries over to a scan that starts before the tab reads that the stopped one ended.
-  `model_check` is `null` before the check runs, and otherwise holds `answers`, `median_cosine`, and `below_floor_share`.
-  `answers` counts the assets whose answer parsed to the stored dimension, and the share is taken over them.
-  Skipped assets count in neither.
-  `median_cosine` and `below_floor_share` are set only where the check reached a verdict on five answers or more.
-  Otherwise both are `null`, and `error` names why.
-  A scan stopped during the check also leaves both `null`, with `error` null, since a stop is not a failure.
-  An answer of another dimension ends the check with `answers` holding the answers counted before it, 0 where it was the first.
-  An answer that does not parse ends it the same way.
-  One to four answers end it with `answers` holding that count.
-  Where that share is above zero, the tab shows it with Immich's remedy, even on a scan that passed.
-  `phase` is `checking` (the model check and the reference check), `training`, `scoring`, or `confirming`.
-  `classifier` carries the model, version, and held-out accuracy of the classifier the scan used.
-  `state` is `idle` before any scan since the process started, then `running`, `finished`, `stopped`, or `failed`.
-  An `idle` document has no phase, zero counts, no error, no note, and no times or starter.
-  Its `classifier` is the most recently trained one in `state.db`, or `null`, so the tab shows the stored accuracy after a restart.
-  `started_at` and `ended_at` are ISO 8601 in UTC, and `started_by` is `person`.
-  A scan that had nothing to do ends `finished`, with `note` naming why.
-  That is nothing to score, or too few assets to check the model or to train.
-  A scan that could not run ends `failed`, with `error` naming why.
-  That covers a model mismatch, a model that could not be checked, accuracy below the floor, and a failure of Immich or the service.
-- `POST /api/orientation/clip/stop` takes the body `{}` or `{run}` and stops the scan after the current request.
-  A `run` names the scan to stop, and the route answers 409 where another one runs.
-  It answers the state document, and 409 where no scan is running.
-- The scan is a background thread with a stop flag and a state document of its own, not a `merge` `Run`.
-  A `Run` is bound to a `merge_journal` row and runs in `RunManager`'s one slot.
-  Training alone can take many minutes, and holding that slot would block every merge, apply, and undo for that long.
-  The scan writes nothing to Immich, so it has nothing to journal, and its progress lives in memory.
-  A restart loses a running scan, and the next one starts again.
-  It skips every candidate `clip_checks` holds for the current classifier.
-- The schedule (above) does not run it.
-
-**Known limits.**
-
-- An asset with no stored embedding is not scored, such as one smart search has not reached or a library with smart search off.
-- An asset carrying an edit is not scored, since its stored embedding may predate the edit.
-- A photo with no clear "up", such as a top-down shot, gets a low confidence or none.
-- A mis-rotated photo stage 1 scores as upright is never confirmed.
-
-**The spike.**
-
-The first pull request measures the detector before the build.
-It adds the classifier and the angle choice as a module, unit-tested on synthetic embeddings.
-It also adds a script that reads the database read-only, fetches previews, and calls `/predict`.
-The script writes nothing to Immich or `state.db`.
-It reports:
-
-- the held-out accuracy of the four-class classifier,
-- the cosine between stored embeddings and re-encoded previews,
-- stage 1's recall and false-positive rate across thresholds, with held-out photos encoded turned standing in for mis-rotated ones,
-- stage 2's angle accuracy on the same photos,
-- and the time per encode.
-
-Those results inform the floors and the threshold above.
-The spike needs a library with machine learning and smart search on, larger than the Tier 2 corpus.
-That corpus has 50 photos, too few to train and measure on.
-
-**Spike results.**
-
-The spike ran on a real library with `immich-app/ViT-SO400M-16-SigLIP2-384__webli`, 1,152 dimensions.
-It sampled 2,000 assets, held out 400, and skipped none.
-
-- **Classifier accuracy.**
-  The four-class classifier scored 70.3% on the 1,600 held-out images, the four turns of each held-out photo, where chance is 25%.
-  The floor is 40%, well above chance and well below what was measured.
-  It refuses a training run that failed.
-  The floor is a judgment, since the spike measured no failed training run.
-  The stage 1 and stage 2 figures below come from the one classifier measured.
-  A classifier between 40% and 70% can put far more upright photos below 0.25, so the load figures hold only for that one.
-  That load is accepted, since the 500 cap bounds each scan and the tab shows the classifier's accuracy.
-- **Model check.**
-  Each of the 2,000 sampled assets' stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
-  The floor is 0.98.
-  The spike did not record whether its rows were `vector` or `halfvec`.
-  `halfvec` keeps about three significant digits a value, which moves a cosine by far less than 0.02.
-  Immich also ships hardware-accelerated builds of the service, whose numerics can differ from the build that wrote the rows.
-  The margin is a judgment about that drift, which the spike did not measure.
-  A build change that drifts past it ends every scan as a model mismatch until smart search runs again.
-  The spike compared no mismatched pair, and Shipped Classifiers below measures one for each common model.
-- **Stage 1.**
-  At a threshold of 0.25, 95.1% of the turned images were candidates, along with 4.0% of the upright ones.
-  Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold measured, 0.05 to 0.95 in steps of 0.05.
-  At 0.20 recall was 92.8% for 3.2% false positives, and at 0.30 it was 96.4% for 5.5%.
-  Recall is a share of 1,200 turned images and the false-positive rate a share of 400 upright photos.
-  So a point of recall is 12 images, and a point of false positives is 4 photos.
-  0.25 is a judgment between recall and load, not a measured optimum.
-  A library holds far more upright photos than mis-rotated ones, so stage 2's work is mostly upright candidates.
-  At 4.0%, a library of 100,000 photos gives about 4,000 candidates, eight scans at the cap of 500.
-  Each candidate is confirmed once per classifier.
-  A new classifier, such as one trained after an Immich upgrade, can take over an hour to train and confirms that backlog again.
-- **Stage 2.**
-  It was measured over all 400 held-out photos, not only stage 1's candidates, which may be harder.
-  It chose the turn that undoes the applied one for 98.5% of them.
-  The share is the same at each of the four turns, since the four turns of one photo give stage 2 the same four images.
-  So the misses are the same six photos at every turn.
-  Some may not have been upright to begin with, so the share mixes classifier error with label noise.
-  It left 98.5% of the upright photos out of the queue.
-  Correct proposals had a median confidence of 0.999 and a 10th percentile of 0.939.
-  Wrong proposals had a median of 0.457 and a maximum of 0.850.
-  So every wrong proposal scored below nine in ten of the correct ones.
-  No confidence floor is set, since every proposal is shown before it is applied.
-- **Timing.**
-  An encode took 0.161 seconds at the median and 0.192 seconds at the 95th percentile.
-  The first took 3.10 seconds, which includes loading the model where it was not already loaded.
-  The run took 6,371 seconds, about 3.2 seconds an asset, of which five encodes took about 0.8.
-  So a scan that trains on 2,000 assets can take over an hour.
-  Stage 2 fetches a preview and makes four encodes, about 3.0 seconds a candidate at the same pace.
-  So confirming 500 candidates takes about 25 minutes.
-  These times were measured with the turned PNGs at Pillow's default compression level, and the scan saves them at level 1.
-  On 4 generated 1440x2160 JPEGs, one decode and four PNGs take 0.99 seconds of CPU a photo at level 1, against 6.69 at the default.
-  Those JPEGs had noise added, which is hard to compress, so a real photo takes less time than this at the default level.
-- **What it did not measure.**
-  It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
-  On public photos both defaults scored above the 40% floor (Shipped Classifiers, below), and neither is measured on a library.
-  `ViT-B-32__openai` is the default on 3.4.2 and on a migrated 4.0 install that never set a model.
-  `ViT-B-16-SigLIP2__webli` is the default on a new 4.0 install.
-  If either scores below the floor, every scan trains and then fails, which can take over an hour on a large library.
-  It compared no stored row against a different model or model-file revision.
-  It did not measure how many sampled photos were not upright to begin with.
-  It measured turned copies of upright photos, not real mis-rotated ones.
-  So stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos are unverified.
-
-#### Shipped Classifiers
-
-**This plan was dropped on 2026-12-23**, and this part is kept as its record.
-The reason is in [DOMAIN.md][domain-ready-made-models], and #227 holds the plan that replaced it.
-
-Training on each user's own library is slow, and it fails on a library that is small or mostly sideways (#227).
-A classifier fits one CLIP model, and nothing ties it to one library's photos.
-So one trained on public photos might serve every library on that model, and could ship with the tool.
-The match bar below tests whether it does.
-No classifier ships, and every scan trains locally.
-This part records the method, the match bar, and what public photos measured.
-
-**Settled on #227.**
-
-- **The match bar.**
-  A shipped classifier is compared with one trained on a real library, on the same held-out photos of that library.
-  It may choose the right turn for at most 2 points fewer photos.
-  It may catch at most 5 points fewer turned photos at the 0.25 threshold.
-  At most 8% of upright photos may be candidates, and the 40% accuracy floor still holds.
-  Where only the threshold fails, one new threshold chosen on public photos gets one test on the library.
-- **The trust check.**
-  A shipped classifier comes with reference pictures and their encodes, and a scan compares the service's answers with them.
-  It checks the model files only, at the model check's 0.98 floor.
-  On a mismatch the scan trains locally, and the tab says why.
-- **The training photos.**
-  They are Open Images photos recorded as CC BY 2.0.
-  The committed list names each photo's ID, author, license, and source link.
-  The README names and links the dataset once a classifier ships.
-
-**Method.**
-
-- A training script selected, encoded, trained, and compared, and `scripts/turn_classifier_photos.jsonl` is its photo list.
-- The list comes from the `images-with-rotation` metadata of the test and validation sets.
-  It holds 5,000 photos recorded upright, sampled with a fixed seed, and all 1,986 recorded as needing a turn.
-- Open Images records the counterclockwise turn that makes a photo upright, so its 90 is 270 here.
-- A photo carrying an EXIF orientation is skipped, since the recorded turn may or may not count it.
-  That left out 11 photos, all of them recorded as needing a turn.
-- Immich's own v3.4.2 service encoded the photos on a CPU, with the `v2` model files.
-- The script kept each revision's encodes apart, and the classifier file named the revision it was trained on.
-- It trained on 4,000 upright photos with the app's own training code and settings, and held out 1,000.
-  No photo recorded as needing a turn was trained on.
-
-**Results on public photos**, at the 0.25 threshold:
-
-| measure | `ViT-B-32__openai` | `ViT-B-16-SigLIP2__webli` | `ViT-SO400M-16-SigLIP2-384__webli` |
-| --- | --- | --- | --- |
-| four-class accuracy | 56.8% | 60.0% | 62.1% |
-| right turn chosen, held-out photos | 90.4% | 91.4% | 91.6% |
-| turned copies made candidates | 83.4% | 86.2% | 86.8% |
-| upright photos made candidates | 13.8% | 10.7% | 10.2% |
-| photos needing a turn, made candidates | 74.7% | 66.0% | 64.1% |
-| photos needing a turn, given the recorded turn | 66.9% | 56.6% | 55.7% |
-
-- **These do not decide the match.**
-  The bar is set on a library, and that test has not run.
-- **Public photos look harder than the one library measured.**
-  There the largest model, trained locally, scored 70.3% accuracy and made 4.0% of upright photos candidates.
-  Two things differ between those runs, the training photos and the test photos, so neither is shown to be the cause.
-- **The photos needing a turn understate the classifier.**
-  Some recorded turns look wrong on inspection, such as a top-down shot recorded as needing 180.
-  How many are wrong was not counted.
-- **More public photos would not help much.**
-  On the two smaller models, 4,000 training photos gained less than 1 point of accuracy over 1,000.
-  They made at most 1.4 points fewer upright photos candidates.
-  On the same two, five times the training iterations changed no measure by more than half a point.
-  Both come from one-off runs of the script's functions, and no command repeats them.
-- **A lower threshold trades recall for load.**
-  Of the thresholds measured, 0.20 is the highest that keeps upright candidates under 8% on public photos for both SigLIP2 models.
-  It makes 80.8% and 81.4% of turned copies candidates.
-  For `ViT-B-32__openai` it is 0.15, which makes 66.5% of them candidates.
-
-**Model-file revisions.**
-The service runs the `main` files unless told otherwise at 3.4.2, and Immich's Compose file there pins `v2`.
-The same 298 photos were encoded with each on a CPU, and the unturned encodes compared:
-
-| model | lowest cosine | median cosine | below 0.98 |
-| --- | --- | --- | --- |
-| `ViT-B-32__openai` | 0.9086 | 0.9748 | 72.8% |
-| `ViT-B-16-SigLIP2__webli` | 1.0000 | 1.0000 | 0.0% |
-| `ViT-SO400M-16-SigLIP2-384__webli` | 1.0000 | 1.0000 | 0.0% |
-
-- **For both SigLIP2 models one classifier serves both revisions.**
-- **For `ViT-B-32__openai` it does not.**
-  The classifier trained on `v2` encodes made a different candidate decision on 11.5% of the `main` images.
-  It chose a different turn for 6.0% of the photos.
-  These counts also come from a one-off run.
-  The median falls below the 0.98 floor, so the model check and the trust check both catch the change.
-  It falls only just below, so the median of a few of these photos drawn at random can land above it.
-  A one-off simulation that drew photos at random put it there 12.9% of the time with five photos, and 1.0% with 20.
-  So a locally trained classifier keeps 20 references.
-  The trust check therefore needs reference pictures chosen for this model whose cosine between the revisions is well below the floor.
-  Immich's issue 33286 reports the same difference.
-- **No GPU build was compared.**
-
-#### Rotation Model
+### Rotation Model
 
 The image holds RightWayUp Fast, a ready-made model that reads a picture and says which quarter turn makes it upright.
-The maintainer decided on 2026-12-27, on #227, to try it as a second detector beside the CLIP one.
-The maintainer decided on 2026-12-30, on #227, that it replaces the CLIP detector, which still runs by hand until it is removed.
+The maintainer decided on 2026-12-27, on #227, to try it as a second detector beside a CLIP one.
+The maintainer decided on 2026-12-30, on #227, that it replaces the CLIP detector, which has since been removed.
 The `rotation_model` module runs it, and the `rotation_scan` module is its one caller in the app.
 
 - **The file.**
@@ -4247,7 +3757,7 @@ The `rotation_model` module runs it, and the `rotation_scan` module is its one c
   OpenCV runs on one thread in the app, which `duplicate_engines` sets for the process.
 - **A failure** raises and gives no turn.
   A file that cannot be loaded, and an answer that is not 360 probabilities, raise `RotationModelError`.
-  Bytes that are not a picture raise `ImageDecodeError`, as in the CLIP detector.
+  Bytes that are not a picture raise `ImageDecodeError`.
 - `scripts/rotation_bench.py` builds this model's input and reads its answer with the module's code.
 
 **The scan.**
@@ -4257,10 +3767,9 @@ It is also started and stopped by hand on the Orientation tab.
 One rotation scan runs at a time.
 A Stop ends it, and the next tick starts it again.
 It runs to the end of the library, however many proposals wait for an answer.
-It may run beside a CLIP scan, and it shares that scan's lifecycle (`background_scan`).
+It shares its lifecycle with the photo analysis (`background_scan`).
 It needs the database URL, the Immich URL, the API key, and the model file.
 It needs neither the admin key, the machine-learning service, nor smart search.
-Bulk accept does not take its turns.
 
 - **What it judges.**
   Every photo of the owner that the tab may queue and that has no opinion of the model's revision.
@@ -4288,14 +3797,6 @@ Bulk accept does not take its turns.
 - **The sample.**
   It is the admitted images whose position is at or below the mark, less those that could not be read.
   A position comes from the id alone, so the sample is random, however early the scan ends.
-  CLIP does not look at all of it.
-  It never looks at a photo with no `smart_search` row, and it confirms at most 500 candidates a scan.
-  It stores an upright opinion only for a queued photo.
-  So a photo the model alone queued can have no CLIP opinion.
-  A missing opinion says nothing either way: it is unknown, neither "upright" nor "not looked at".
-  An earlier CLIP scan may have scored the photo as upright and stored nothing, since it had no queue row yet.
-  It stays unknown until a CLIP scan runs with the photo in the queue.
-  A CLIP scan run after this one and before the answers looks at the queued photos, within those limits.
 - **The mark.**
   `rotation_marks` holds, for each owner and model revision, the highest position up to which the scan judged all it could of the rest.
   A scan that runs to its end moves it to the highest position of all the admitted images, queued ones included.
@@ -4313,6 +3814,20 @@ Bulk accept does not take its turns.
   A skip at or below the mark the scan started with is a retry, and does not count toward the ten.
   So skipped photos the mark has passed do not end a later scan, and the next one goes on past them.
 
+**Opinions.**
+
+`turn_opinions` in `state.db` holds what each picture detector last said of a photo, beside the queue, whose row keeps only the first proposal.
+So the detector can be compared with the user's answer, which the decision record stores with it (section 5, Decision Record).
+The rotation model, named `rotation`, is the one detector that writes it.
+
+- An opinion is the turn that makes the photo upright, 0 where the detector says it already is, and a confidence, null for 0.
+- It holds the fingerprint of the edits it was judged against, and it is current only while the photo's edits have that fingerprint.
+  A current one is what a suspect's card shows (Review below) and what a decision records.
+- A newer opinion of the same detector replaces the older.
+- The rotation scan writes one for every photo it judges, upright and below the threshold included.
+  A turn below the threshold is listed on no card, so it counts there as no other turn.
+  A decision records the opinion where it was stored by the time of the answer.
+
 ### Review
 
 The tab is `#/orientation`, a top-level page beside the workbench.
@@ -4322,12 +3837,9 @@ It opens while no pending suspect waits under any filter, and after that only a 
 So no read moves the cards under the pointer.
 The address `#/orientation?find` opens it, and the Pipeline page links there while no source has queued a photo.
 The review row holds the view, the layout, the status, **Filters**, the card size in the grid, the count, and Refresh.
-**Filters** is a dialog with the source, the face count, the `compared` filter, and "Select visible".
+**Filters** is a dialog with the source, the face count, and "Select visible".
 A choice with no photo is disabled, unless it is the one in force.
 The route counts only the chosen face count, so the dialog reads the other totals while it is open.
-Turning `compared` on sets the status to pending, and choosing another status turns it off.
-Under it the pending progress counts an accepted turn only where the card is listed, or was seen while pages are unread.
-So until every page is read, the count left may be too high, and is never too low.
 The grid's card size is small, medium, or large, kept in local storage, and a change keeps the focused card in view.
 The apply bar lies over the bottom of the grid, whose end is padded by the tallest the bar and its messages have stood.
 So no card moves, and the last card's buttons can be scrolled clear of them.
@@ -4343,7 +3855,6 @@ An answer that was not stored is listed as a message until that photo's answer i
 A read that lists the photo with another status adds that status to the message.
 A retry leaves the message where it is, and it says that it is trying again.
 A restore or an unpair that succeeds ends only its own failure.
-The photos a bulk accept could not store share one message, which names them until each is saved or it is closed.
 Dropped turns share one message, with their count and the first names.
 It goes when closed, or once a read brings the turns back.
 A photo also leaves it when the user picks, accepts, or dismisses on that photo.
@@ -4355,17 +3866,17 @@ A whole listing without it settles it.
 When the bar or a message goes, the focus goes to the focused card where it is in sight, and otherwise to the grid.
 Neither scrolls.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
-The page's address holds those filters and `compared`, as `#/orientation?compared=true&source=rotation`, with a default left out.
-`status=all` stands for every status, and `compared=true` wins over another status.
+The page's address holds those filters, as `#/orientation?source=rotation`, with a default left out.
+`status=all` stands for every status.
 A change replaces the address and adds no history entry, and an address changed while the page is open is followed.
 An address naming no filter, as the header's link does, keeps the filters that are on.
-The source, the face count, and `compared` are named beside the count, each with a press that clears it.
+The source and the face count are named beside the count, each with a press that clears it.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
 Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too.
-The mark reads "CLIP says", or "Model says" for the rotation model.
+The mark reads "Model says".
 The card's accessible description says it.
 An upright opinion marks nothing, nor does any on a card with no proposed turn, since a flag or an unpair cleared that on purpose.
-The mark changes no confidence, sort, filter, or bulk accept.
+The mark changes no confidence, sort, or filter.
 The keys 2 to 4 pick a turn (90, 180, 270), and 1 picks the current picture, which says the photo is already upright.
 A card starts with nothing picked.
 Accept, which is Enter or the card's button, does what the pick calls for.
@@ -4404,7 +3915,7 @@ A dismissed one reads "Kept as is" or "Can't tell", from its newest dismissal re
 It reads "Dismissed" where that record holds no answer.
 The listing answers this as `dismiss_answer`, read in one query for the page.
 The apply route takes only 90, 180, or 270.
-Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
+Turns are accepted one card at a time, and the user sees each preview before its turn is sent.
 A picked turn is held in the browser, in the tab's state, which the app keeps while the user visits another tab.
 A reload of the page drops it.
 An accepted turn is stored in `state.db`, so it survives a reload, and every browser sees it (Accepted Turns below).
@@ -4431,7 +3942,6 @@ The compact form shows the photo before and after the turn and the mode, which i
 It gives the same warnings the full one gives for that asset.
 Enter confirms it and Esc cancels it, and a cancel sends nothing and keeps the turn accepted.
 Confirming starts an apply run of that one item through the same route and run machinery, so every refusal and the journaling are unchanged.
-Bulk accept only queues, and opens no confirmation.
 
 The **Layout** switch shows the suspects as the grid or one at a time, and the browser keeps the choice in its local storage.
 The grid is the default.
@@ -4501,50 +4011,6 @@ A live apply drops the cards it spent from it.
 The bar always counts apart the selected cards that the loaded list does not hold.
 Once the whole listing is read, it says that the filter hides them.
 
-**Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
-Its control reads "Accept all proposed turns at or above...", sits in the review area.
-Its confirm button names the typed threshold, for example "Accept all proposed turns at or above 85%".
-
-- **The CLIP source only.**
-  Sources score confidence on different scales, so one threshold never spans two, and `clip` is the one source whose turns can be taken in bulk.
-  A duplicate's turn depends on its partner, and nothing says which copy is wrong.
-  No imported row has a record of the edits it was proposed against.
-  Each of the rotation model's proposals waits for its own answer, and the other sources propose no turn.
-  The action shows while the source filter is `clip` and the `compared` filter is off.
-  It follows the face count filter too, and always takes `pending` suspects, whatever the status filter.
-- **No default threshold.**
-  The threshold is compared with the confidence as the card shows it, rounded to two decimals.
-  The field starts empty, and the tab keeps what the user typed until a reload.
-  The dialog quotes the confidences stage 2 measured (CLIP Detector above).
-- **What it skips.**
-  It takes no copy in a duplicate pair, which stays a choice for the user to make per card.
-  Either row's link makes a pair, so the suspects route answers `paired` for both copies.
-  It takes no proposal with no confidence.
-  It takes no proposal whose stored edit fingerprint is missing or differs from the live edits, which the route answers as `proposal_current`.
-  It leaves a card the user already picked an option on, the current picture included, accepted or not.
-  The tab names how many it skipped for a pair, for changed edits, and for a pick.
-- **Selection in the browser.**
-  It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
-  It sends the turns to one route, which stores them in one transaction, and closes once that answers.
-  That route passes over a turn another browser accepted meanwhile, and a photo whose suspect or edits moved on.
-  Cancel and Esc end the read with nothing changed, and are off while the turns are being stored, since that cannot be taken back.
-  A failure to store them keeps the dialog open with the reason.
-  The tab shows it too, for a user who left the tab meanwhile.
-  No route applies in bulk.
-  It reports what it took and skipped in the tab's note.
-  Nothing is sent until the user applies the accepted turns, all at once, by selection, or one card at a time.
-  The confirmation's contact sheet then shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
-- **Running it again.**
-  It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
-  The stored turn records that a bulk accept took it, so this holds after a reload and in another browser.
-  A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
-  An un-accepted card is remembered only in the browser, so after a reload a bulk accept can take it again.
-  A card on which the user picked the current picture with 1 holds that pick.
-  So the next bulk accept leaves it, as it leaves a picked turn.
-  Keeping the photo as is dismisses the suspect, which keeps it out for good.
-- **Waiting.**
-  It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
-
 **Accepted turns** are stored one to an asset, in the order they were accepted, which is the order an apply sends them in.
 
 - **The card never waits.**
@@ -4571,7 +4037,7 @@ Its confirm button names the typed threshold, for example "Accept all proposed t
   A read of the database that fails deletes nothing.
   Nor does one that admits none of the stored turns' photos.
   Another API key or a restored database is likelier than every photo leaving at once.
-  Those turns are then neither shown nor applied, and a bulk accept that finds nothing to store leaves them too.
+  Those turns are then neither shown nor applied.
   They show again once a photo of theirs is admitted, and only then is a turn whose photo is still missing deleted.
 - **An accept is checked too.**
   It is refused with 409 where the suspect no longer shows pending or the photo's edits have another fingerprint.
@@ -4781,30 +4247,38 @@ So the browser revalidates the preview under the new angle until Immich has draw
 ### State and Routes
 
 Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and migration 4 adds a fourth.
-Migration 5 adds the CLIP detector's two tables.
+Migration 5 adds the CLIP scan's two tables, which migration 20 drops.
 Migration 6 adds `proposal_fingerprint` to `orientation_suspects`.
-It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since the scan scores only assets with no edits.
+It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since that scan scored only assets with no edits.
 Every other row keeps none.
 Migration 9 adds `accepted_turns`, and migration 10 adds its `acceptances`, which each acceptance of the same turn raises.
 An id is never given twice.
 A read deletes an out-of-date turn only where its `id` and `acceptances` still match, so a later acceptance stays.
 One turn to an asset is a rule of its index rather than its table.
 So a later migration can add a column to the key.
-Migration 15 adds `owner_id` to each of the tables before it but `clip_checks` (section 5, Owners).
+Migration 15 adds `owner_id` to each of the tables before it that holds a user's rows (section 5, Owners).
 It puts the owner into the key of each rebuilt table.
-The ids of `asset_edit_changes`, `immich_job_requests`, and `clip_classifiers` stay their keys.
+The ids of `asset_edit_changes` and `immich_job_requests` stay their keys.
 Migration 16 adds `turn_opinions` (Opinions above).
 Migration 17 adds `rotation_marks` (Rotation Model above).
+Migration 20 removes what the CLIP scan stored, in one transaction.
+A `pending` `clip` row whose photo its owner flagged, with no accepted turn, stays with the source `flag`, without its turn and confidence.
+A later dismissal of the photo takes the flag back, and the pair links stay.
+It deletes each other `clip` row that still waits for an answer.
+That is a `pending` row with a proposed turn and no accepted turn, with no change that may have landed, and in no pair.
+Such a row in a pair keeps its place with the source `duplicates`, and loses its turn and confidence.
+Every other `clip` row stays as it is.
+One with a change that may have landed stays, since its undo needs the row.
+The migration also deletes the `clip` opinions, and drops `clip_checks` and `clip_classifiers`.
+The next rotation scan proposes a photo whose row went, from its stored rotation opinion (Rotation Model above).
 
 | Table | Columns |
 | --- | --- |
 | `orientation_suspects` | `owner_id` and `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint`, `detector_json` |
-| `accepted_turns` | `owner_id`, `id` (the order of acceptance), `asset_id`, `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at`, `acceptances`. An owner holds one row per asset. `acceptances` counts how often its turn was accepted |
+| `accepted_turns` | `owner_id`, `id` (the order of acceptance), `asset_id`, `turn`, `edits_fingerprint`, `bulk` (set by an earlier bulk accept, and cleared by accepting that turn again), `accepted_at`, `acceptances`. An owner holds one row per asset. `acceptances` counts how often its turn was accepted |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of`, `owner_id` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail`, `owner_id` |
 | `orientation_schedule` | `owner_id` (primary key), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
-| `clip_classifiers` | `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, `trained_at`, `owner_id` |
-| `clip_checks` | `asset_id`, `classifier_id`, `best_turn`, `confidence`, `checked_at`, one row per asset and classifier |
 | `turn_opinions` | `owner_id`, `asset_id`, and `detector` (primary key), `turn` (0, 90, 180, or 270), `confidence`, `edits_fingerprint`, `detector_json`, `judged_at` |
 | `rotation_marks` | `owner_id` (primary key), `revision`, `position`, `updated_at` |
 
@@ -4812,17 +4286,15 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 
 | Route | Answer |
 | --- | --- |
-| `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, note, started_at, ended_at, started_by, unavailable}`, with `run`, `state`, and the times as the CLIP scan's. `phase` is `queued`, `library`, or `null`, and `started_by` is `schedule`, `person`, or `null`. A read asks Immich's database nothing. A stop also takes `{run}`, the run to stop. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs, or where another run than the named one does |
-| `GET /api/orientation/suspects?source=&status=&faces=&compared=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `rotation`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in the order `rotation`, `duplicates`, `clip`, `import`, `search`, `flag`, then by confidence descending with none last. The `rotation` source's 180 degree proposals come after its others. `counts` holds each source's and each status's count over the whole queue. `compared=true` keeps only the pending cards the rotation comparison takes (Scoring the Rotation Model), and it is `false` by default. With a `status` other than `pending` it lists none. `counts.compared` is how many of those cards match `source`, `status`, and `faces`, whether or not `compared` is set. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, note, started_at, ended_at, started_by, unavailable}`, `run` is a random mark each scan gets as it starts, and `null` before any scan since the process started. `state` is `idle`, then `running`, `finished`, `stopped`, or `failed`. The times are ISO 8601 in UTC. `phase` is `queued`, `library`, or `null`, and `started_by` is `schedule`, `person`, or `null`. A read asks Immich's database nothing. A stop also takes `{run}`, the run to stop. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs, or where another run than the named one does |
+| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `rotation`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in the order `rotation`, `duplicates`, `import`, `search`, `flag`, `clip`, then by confidence descending with none last. The `rotation` source's 180 degree proposals come after its others. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, rotation}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `rotation` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `rotation` is the rotation scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
 | `POST /api/orientation/schedule/run` | `{}` starts one tick in the background, with the same busy check, and answers the schedule document. It works while the interval is 0, and answers 409 while a tick runs |
 | `POST /api/orientation/flags` | `{asset_id}` adds a workbench flag and answers `{asset_id, added}`. 422 for an id that is not a UUID or an asset the owner-scoped read rejects |
-| `GET /api/orientation/turns` | `{turns}`, the accepted turns in the order they were accepted, each `{turn, bulk, suspect}` with the suspect as the listing answers it. It deletes each turn that is out of date rather than answering it |
-| `POST /api/orientation/turns` | `{asset_id, turn, edits_fingerprint}` accepts a turn and answers `{asset_id, turn}`. It replaces the asset's earlier turn. The same turn again keeps its place, and one a bulk accept took becomes the user's own. 409 where the suspect no longer shows pending or the photo's edits have another fingerprint |
-| `POST /api/orientation/turns/bulk` | `{items}`, each an accept's body, replaces the turns an earlier bulk accept took and answers as `GET /api/orientation/turns` does. `items` may be empty. It passes over an asset the user accepted a turn on, and one an accept would refuse |
+| `GET /api/orientation/turns` | `{turns}`, the accepted turns in the order they were accepted, each `{turn, suspect}` with the suspect as the listing answers it. It deletes each turn that is out of date rather than answering it |
+| `POST /api/orientation/turns` | `{asset_id, turn, edits_fingerprint}` accepts a turn and answers `{asset_id, turn}`. It replaces the asset's earlier turn. The same turn again keeps its place, and one an earlier bulk accept took becomes the user's own. 409 where the suspect no longer shows pending or the photo's edits have another fingerprint |
 | `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
 | `POST /api/orientation/dismiss` | `{asset_ids, answer}` dismisses suspects and deletes their accepted turns. `answer` is `upright` (the default) or `unclear`. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
@@ -4855,7 +4327,6 @@ An apply or undo run that is active when the tab opens gets its progress panel, 
 Any run that starts elsewhere later is only named, in a line under the actions.
 For an apply or undo run, a "Show progress" button on that line opens the panel.
 While a run of any kind is active, every apply and undo is off, and so is "Detect faces again" on the fixed list.
-A bulk accept sends nothing to Immich, so only an apply or undo run turns it off.
 The queue is read again when a named apply or undo run ends, since that run changed it.
 The tab does not name the run or the detection request that its own open confirmation may have started.
 The 409 stays as the backstop for a run that starts between two reads of the watch.
@@ -4949,7 +4420,7 @@ A search takes at most 30 of those from the two sources together, the groups' fi
 The CLIP neighbors give what the groups left of the 30, chosen by the seed.
 For that, sizes are read for every neighbor pair at that cosine before the bands are filled.
 
-Both assets of a pair are ones the CLIP detector's reads admit.
+Both assets of a pair are ones the stored embedding reads admit.
 Each is the key owner's image on the timeline, with a stored vector and no Immich edit.
 A pair already queued or answered, a skipped one included, is not proposed again.
 Each search takes the next seed, so it samples other assets and shuffles the pairs another way.
@@ -5321,7 +4792,7 @@ The items are built from the `/api/status` reads plus the admin config.
 | `job.create` | Orientation | None |
 | `userPreference.read`, `userPreference.update` (People preferences) | None | None |
 | Database reachable and the schema check passing | Analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
-| `smart_search` readable | Orientation, duplicates | Duplicates |
+| `smart_search` readable | Duplicates | Duplicates |
 | Machine learning, CLIP, and face recognition enabled | Orientation | None |
 
 The last row reads the admin config with the admin key, and is unknown without it.
@@ -5346,7 +4817,6 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 
 <!-- Repo -->
 
-[domain-ready-made-models]: ./DOMAIN.md#ready-made-rotation-models
 [domain-replacement-test]: ./DOMAIN.md#the-test-that-decided-to-replace-local-training
 [issue-294]: https://github.com/ptr727/ImmichMerge/issues/294
 [issue-295]: https://github.com/ptr727/ImmichMerge/issues/295

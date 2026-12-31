@@ -12,12 +12,6 @@ from fastapi import Depends, HTTPException, Request
 
 from immich_merge import face_settings
 from immich_merge.background_scan import RUNNING, STOP_JOIN_SECONDS
-from immich_merge.clip_scan import (
-    ClipEnvironment,
-    ClipScan,
-    MachineLearningConnect,
-    connect_machine_learning,
-)
 from immich_merge.config import Environment, SettingsStore
 from immich_merge.duplicates import DuplicateEnvironment, Duplicates
 from immich_merge.export import export_json
@@ -26,7 +20,6 @@ from immich_merge.immich_api import (
     ImmichApi,
     key_info,
     read_and_close,
-    server_version,
     server_version_or_none,
 )
 from immich_merge.immich_client import ImmichError
@@ -71,9 +64,7 @@ class UserContext:
         runs: RunManager,
         workbench: Workbench,
         orientation_reads: SuspectReads | None,
-        clip_reads: EmbeddingReads | None,
         duplicate_reads: EmbeddingReads | None,
-        machine_learning: MachineLearningConnect | None,
         admin_config: Callable[[], dict[str, Any] | None],
         queue_status: Callable[[], list[dict[str, Any]] | None],
         unconfigured_reason: str,
@@ -127,20 +118,6 @@ class UserContext:
                 ),
             )
         )
-        self.clip = ClipScan(
-            state,
-            self._queue,
-            None
-            if self._queue is None or clip_reads is None
-            else ClipEnvironment(
-                clip_reads,
-                admin_config,
-                machine_learning or connect_machine_learning(env.ml_url),
-                self.immich_client,
-                lambda: server_version(env, client_factory),
-            ),
-            unconfigured_reason,
-        )
         self.rotation = RotationScan(
             state,
             self._queue,
@@ -163,12 +140,11 @@ class UserContext:
             rotation=self.rotation,
         )
 
-        embeddings = duplicate_reads or clip_reads
         self.duplicates = Duplicates(
             state,
             None
-            if orientation_reads is None or embeddings is None
-            else DuplicateEnvironment(embeddings, orientation_reads, self.immich_client),
+            if orientation_reads is None or duplicate_reads is None
+            else DuplicateEnvironment(duplicate_reads, orientation_reads, self.immich_client),
             unconfigured_reason,
             photos=self._original_photos,
         )
@@ -178,12 +154,10 @@ class UserContext:
 
     async def __aexit__(self, *_exc: object) -> None:
         deadline = time.monotonic() + STOP_JOIN_SECONDS
-        self.clip.begin_shutdown()
         self.rotation.begin_shutdown()
         self.duplicates.begin_shutdown()
         self.analysis.begin_shutdown()
         await asyncio.to_thread(self.schedule.stop, STOP_JOIN_SECONDS)
-        await asyncio.to_thread(self.clip.join, max(0.0, deadline - time.monotonic()))
         await asyncio.to_thread(self.rotation.join, max(0.0, deadline - time.monotonic()))
         await asyncio.to_thread(self.duplicates.join, max(0.0, deadline - time.monotonic()))
         await asyncio.to_thread(self.analysis.join, max(0.0, deadline - time.monotonic()))

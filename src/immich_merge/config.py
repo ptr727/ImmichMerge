@@ -47,7 +47,6 @@ class Environment:
     static_dir: Path
     allow_untested_version: bool = False
     scan_interval_hours: int = DEFAULT_SCAN_INTERVAL_HOURS
-    ml_url: str | None = None
     sign_in: bool = False
     rotation_model: Path | None = None
 
@@ -104,7 +103,6 @@ def load_environment(env: Mapping[str, str] | None = None) -> Environment:
         static_dir=Path(source.get("IMMICHMERGE_STATIC_DIR", "/app/static")),
         allow_untested_version=source.get("IMMICHMERGE_ALLOW_UNTESTED_VERSION", "").strip().lower() == "true",
         scan_interval_hours=scan_interval_hours,
-        ml_url=clean_url(source.get("IMMICHMERGE_ML_URL")),
         sign_in=source.get("IMMICHMERGE_SIGN_IN", "").strip().lower() == "true",
         rotation_model=Path(rotation_model) if rotation_model else None,
     )

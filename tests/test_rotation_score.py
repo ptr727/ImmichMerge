@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -357,7 +358,7 @@ def test_the_export_of_the_app_is_scored(
         state.record_rotation_look(user, opinion, Proposal(each, "rotation", None, 90, 0.9, UNEDITED), set(), mark)
     state.advance_rotation_mark(user, rotation_model.REVISION, 0.9)
     upright = state.Opinion(dismissed, "clip", 0, None, UNEDITED, {"name": "clip"})
-    state.record_upright_opinions(user, [upright], set(), mark)
+    state.record_rotation_look(user, upright, None, set(), mark)
     seen = {each: state.Seen(edits=[], edits_fingerprint=UNEDITED) for each in photos}
     items = {each: TurnItem(each, 90, UNEDITED) for each in photos}
 
@@ -369,7 +370,14 @@ def test_the_export_of_the_app_is_scored(
 
     state.accept_turn(user, items[accepted], "page", seen)
     state.set_suspect_status(user, [dismissed], "dismissed", set(), {}, mark, "page", seen, "upright")
-    state.replace_bulk_turns(user, [items[applied], items[taken_back]], "page", seen)
+    state.accept_turn(user, items[applied], "page", seen)
+    state.accept_turn(user, items[taken_back], "page", seen)
+    # An earlier version's bulk accept stored these two, and nothing in the app writes such a record now.
+    with closing(state.open_state(user.config_dir)) as conn, conn:
+        conn.execute(
+            "UPDATE decisions SET bulk = 1 WHERE json_extract(detail_json, '$.asset_id') IN (?, ?)",
+            (applied, taken_back),
+        )
     apply(applied)
     state.accept_turn(user, items[undone], "page", seen)
     apply(undone, undo_of=apply(undone))

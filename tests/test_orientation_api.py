@@ -278,10 +278,10 @@ def accept(client: TestClient, asset: str, turn: int = 90) -> dict[str, Any]:
     return {"items": [item]}
 
 
-def turns(client: TestClient) -> list[tuple[str, int, bool]]:
+def turns(client: TestClient) -> list[tuple[str, int]]:
     listed = client.get("/api/orientation/turns")
     assert listed.status_code == 200
-    return [(each["suspect"]["asset_id"], each["turn"], each["bulk"]) for each in listed.json()["turns"]]
+    return [(each["suspect"]["asset_id"], each["turn"]) for each in listed.json()["turns"]]
 
 
 def test_the_turns_routes_store_list_and_remove_what_a_second_browser_then_sees(tmp_path: Path) -> None:
@@ -292,12 +292,12 @@ def test_the_turns_routes_store_list_and_remove_what_a_second_browser_then_sees(
     accept(client, B, 270)
     accept(client, A)
     other = make_client(tmp_path, stub)
-    assert turns(other) == [(B, 270, False), (A, 90, False)]
+    assert turns(other) == [(B, 270), (A, 90)]
     listed = {row["asset_id"]: row for row in client.get("/api/orientation/suspects").json()["suspects"]}
     held = other.get("/api/orientation/turns").json()["turns"]
     assert {each["suspect"]["asset_id"]: each["suspect"] for each in held} == listed
     assert other.post("/api/orientation/turns/remove", json={"asset_ids": [B, C]}).json() == {"removed": 1}
-    assert turns(client) == [(A, 90, False)]
+    assert turns(client) == [(A, 90)]
 
 
 def test_a_dismissed_suspect_lists_the_newest_answer_its_record_holds(tmp_path: Path) -> None:
@@ -366,17 +366,7 @@ def test_a_turn_accepted_again_while_a_read_finds_it_out_of_date_is_kept(
     monkeypatch.setattr(state, "drop_turns", accepted_again_first)
     assert turns(client) == []
     monkeypatch.setattr(state, "drop_turns", drop)
-    assert turns(client) == [(A, 90, False)]
-
-
-def test_the_bulk_route_replaces_its_own_turns_and_answers_every_accepted_one(tmp_path: Path) -> None:
-    client = make_client(tmp_path, make_stub())
-    for asset in (A, B):
-        client.post("/api/orientation/flags", json={"asset_id": asset})
-    both = [{"asset_id": asset, "turn": 180, "edits_fingerprint": edits_fingerprint([])} for asset in (A, B)]
-    taken = client.post("/api/orientation/turns/bulk", json={"items": both})
-    assert [(each["turn"], each["bulk"]) for each in taken.json()["turns"]] == [(180, True), (180, True)]
-    assert client.post("/api/orientation/turns/bulk", json={"items": []}).json() == {"turns": []}
+    assert turns(client) == [(A, 90)]
 
 
 def test_the_apply_route_refuses_a_turn_another_browser_removed_and_a_landed_one_leaves(tmp_path: Path) -> None:
@@ -466,7 +456,6 @@ def test_unpair_clears_the_link_on_both_rows(tmp_path: Path) -> None:
         ("/api/orientation/apply", {"items": [{"asset_id": "nope", "turn": 90, "edits_fingerprint": "f"}]}),
         ("/api/orientation/turns", {"asset_id": A, "turn": 0, "edits_fingerprint": "f"}),
         ("/api/orientation/turns", {"asset_id": "nope", "turn": 90, "edits_fingerprint": "f"}),
-        ("/api/orientation/turns/bulk", {"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": "f"}] * 2}),
         ("/api/orientation/turns/remove", {"asset_ids": []}),
         ("/api/orientation/undo", {"asset_ids": []}),
         ("/api/orientation/unpair", {"asset_ids": ["nope"]}),
@@ -606,7 +595,6 @@ def test_each_deciding_route_records_who_sent_it(tmp_path: Path) -> None:
         ("flags", {"asset_id": A}),
         ("turns", turn),
         ("turns/remove", {"asset_ids": [A]}),
-        ("turns/bulk", {"items": [turn]}),
         ("dismiss", {"asset_ids": [A]}),
         ("restore", {"asset_ids": [A]}),
     ):
@@ -617,11 +605,10 @@ def test_each_deciding_route_records_who_sent_it(tmp_path: Path) -> None:
         ("flag", "page", False),
         ("accept", "page", False),
         ("take_back", "page", False),
-        ("accept", "page", True),
         ("dismiss", "page", False),
         ("restore", "page", False),
     ]
-    assert found[4]["detail"]["answer"] == "upright"
+    assert found[3]["detail"]["answer"] == "upright"
 
 
 @pytest.mark.parametrize(("headers", "client_name"), [({}, "script"), ({"immichmerge-client": "replay"}, "replay")])
@@ -672,7 +659,7 @@ def correct(
     return response.status_code, response.json()
 
 
-def held(client: TestClient, asset: str = A) -> tuple[str, str | None, list[tuple[str, int, bool]]]:
+def held(client: TestClient, asset: str = A) -> tuple[str, str | None, list[tuple[str, int]]]:
     listed = {row["asset_id"]: row for row in client.get("/api/orientation/suspects").json()["suspects"]}
     return listed[asset]["status"], listed[asset]["dismiss_answer"], turns(client)
 
@@ -698,8 +685,8 @@ def test_a_correction_replaces_the_answer_and_records_a_restore_and_the_new_one(
     else:
         action = "dismiss" if isinstance(new, str) else "accept"
         assert made_since(client, newest) == [("restore", None, "page", False), (action, new, "page", False)]
-    want: tuple[str, str | None, list[tuple[str, int, bool]]] = (
-        ("dismissed", new, []) if isinstance(new, str) else ("pending", None, [(A, new, False)])
+    want: tuple[str, str | None, list[tuple[str, int]]] = (
+        ("dismissed", new, []) if isinstance(new, str) else ("pending", None, [(A, new)])
     )
     assert held(client) == want
 

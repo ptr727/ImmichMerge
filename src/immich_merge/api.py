@@ -20,7 +20,6 @@ from immich_merge import api_models as models
 from immich_merge import face_settings, get_version, key_grant, pipeline
 from immich_merge.analysis_api import build_router as build_analysis_router
 from immich_merge.api_models import EmptyBody, answers
-from immich_merge.clip_scan import MachineLearningConnect
 from immich_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
 from immich_merge.duplicates_api import build_router as build_duplicates_router
 from immich_merge.face_settings import Gates, WriteRefused
@@ -126,9 +125,7 @@ class Dependencies:
     """Everything the app needs from outside, replaceable in tests.
 
     `orientation_reads` is the Orientation tab's owner-scoped database reads, None where the database, Immich, or
-    the key is not set. `clip_reads` is the CLIP scan's, under the same rule.
-    `duplicate_reads` is the duplicate search's embeddings, `clip_reads` where it is None.
-    `machine_learning` finds and binds the machine-learning service, which production reads from the admin config.
+    the key is not set. `duplicate_reads` is the duplicate search's embeddings, under the same rule.
     `load_rotation_model` loads the model file the rotation scan judges with.
     `key_owner` owns the rows of `state.db`, and the database reads resolve their owner through it.
     `clock` counts the seconds a sign-in and an accepted key last.
@@ -141,9 +138,7 @@ class Dependencies:
     workbench: Workbench = field(default_factory=Workbench)
     cache_max_bytes: int = CACHE_MAX_BYTES
     orientation_reads: SuspectReads | None = None
-    clip_reads: EmbeddingReads | None = None
     duplicate_reads: EmbeddingReads | None = None
-    machine_learning: MachineLearningConnect | None = None
     load_rotation_model: Callable[[Path], RotationJudge] = RotationModel
     key_owner: KeyOwner = field(default_factory=KeyOwner)
     clock: Callable[[], float] = time.monotonic
@@ -676,9 +671,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         runs=runs,
         workbench=deps.workbench,
         orientation_reads=deps.orientation_reads,
-        clip_reads=deps.clip_reads,
         duplicate_reads=deps.duplicate_reads,
-        machine_learning=deps.machine_learning,
         admin_config=admin_config,
         queue_status=queue_status,
         unconfigured_reason=_unconfigured_reason(deps.env),
@@ -1243,7 +1236,7 @@ def default_app_dependencies(env: Environment, client_factory: ClientFactory = _
         if reads is None
         else Workbench(reads[0]),
         orientation_reads=None if reads is None else reads[1],
-        clip_reads=None if reads is None else reads[2],
+        duplicate_reads=None if reads is None else reads[2],
         key_owner=owner,
     )
 
@@ -1260,7 +1253,7 @@ def _unconfigured_reason(env: Environment) -> str:
 
 
 def _database_reads(env: Environment, owner: KeyOwner) -> tuple[PostgresSource, SuspectReads, EmbeddingReads] | None:
-    """The face store's source, the Orientation tab's reads, and the CLIP scan's, sharing one `KeyOwner`.
+    """The face store's source, the Orientation tab's reads, and the embedding reads, sharing one `KeyOwner`.
 
     It answers None while unconfigured.
     """

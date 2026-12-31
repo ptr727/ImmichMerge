@@ -70,7 +70,7 @@ Source = Literal["duplicates", "clip", "rotation", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
 FaceFilter = Literal["any", "at-most-one", "none"]
 
-SOURCES: tuple[Source, ...] = ("rotation", "duplicates", "clip", "import", "search", "flag")
+SOURCES: tuple[Source, ...] = ("rotation", "duplicates", "import", "search", "flag", "clip")
 STATUSES: tuple[Status, ...] = ("pending", "dismissed", "fixed", "partner fixed")
 TURNS = (90, 180, 270)
 ASSET_IDS_MAX = 100_000
@@ -355,15 +355,6 @@ class PostgresEmbeddingReads:
         except psycopg.Error as error:
             raise database_failure(error) from error
 
-    def count(self) -> int:
-        """Count the assets a scan can score."""
-        return self._guarded(lambda reads: reads.count())
-
-    def edited(self, asset_ids: Sequence[str]) -> set[str]:
-        """Find the named assets that carry an edit."""
-        with PostgresSuspectReads(self._url, self._resolve).open() as session:
-            return set(session.edits(list(asset_ids)))
-
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         """Sample their ids."""
         return self._guarded(lambda reads: reads.sample(size, seed))
@@ -602,19 +593,6 @@ class EditWork:
     detection: list[bool | None] = field(default_factory=lambda: [])
 
 
-@dataclass(frozen=True)
-class _JudgedTurns:
-    """The stored turns as one read judges them.
-
-    `held` answers each current one, `stale` lists those out of date, and `admits` says whether the read admits the
-    photo of any.
-    """
-
-    held: list[dict[str, Any]]
-    stale: list[state.AcceptedTurn]
-    admits: bool
-
-
 class Orientation:
     """The tab's routes' work: the listing, the four sources, dismiss and restore, the runs, and the face phase."""
 
@@ -673,7 +651,6 @@ class Orientation:
         faces: FaceFilter,
         limit: int,
         offset: int,
-        compared: bool = False,
     ) -> dict[str, Any]:
         """`{total, counts, suspects}` for the queue's rows whose asset the owner-scoped read still admits."""
         rows = state.suspects(self._user)
@@ -697,10 +674,6 @@ class Orientation:
             if faces != "any" and chosen:
                 face_counts = session.face_counts([row.asset_id for row in chosen])
                 chosen = [row for row in chosen if _face_filter_admits(face_counts.get(row.asset_id, 0), faces)]
-            comparable = self._compared(session, chosen, shown)
-            counts["compared"] = len(comparable)
-            if compared:
-                chosen = comparable
             chosen.sort(key=_sort_key)
             window = chosen[offset : offset + limit]
             ids = [row.asset_id for row in window]
@@ -727,16 +700,6 @@ class Orientation:
             ],
         }
 
-    def _compared(self, session: SuspectSession, rows: Sequence[Suspect], shown: Mapping[str, Status]) -> list[Suspect]:
-        """The pending rows the rotation comparison takes, less each whose photo has edits now.
-
-        It lists what to answer: an answer given while a photo is edited counts nothing in `scripts/rotation_score.py`.
-        """
-        judged = state.compared_suspects(self._user) if rows else set[str]()
-        rows = [row for row in rows if row.asset_id in judged and shown[row.asset_id] == "pending"]
-        edited = session.edits([row.asset_id for row in rows]) if rows else {}
-        return [row for row in rows if row.asset_id not in edited]
-
     def turns(self) -> dict[str, Any]:
         """The accepted turns in the order they were accepted, each with its suspect as a listing answers it.
 
@@ -746,16 +709,9 @@ class Orientation:
         Where the read admits none of their photos, it answers none and deletes none.
         Another API key or a restored database is likelier than every photo leaving at once.
         """
-        judged = self._judge()
-        if judged.admits and judged.stale:
-            state.drop_turns(self._user, judged.stale)
-        return {"turns": judged.held}
-
-    def _judge(self) -> _JudgedTurns:
-        """Read the stored turns and judge each as current or out of date, deleting none."""
         stored = state.accepted_turns(self._user)
         if not stored:
-            return _JudgedTurns([], [], False)
+            return {"turns": []}
         wanted = {turn.asset_id for turn in stored}
         rows = state.suspects(self._user)
         partners = pair_partners(rows)
@@ -763,7 +719,7 @@ class Orientation:
         with self._reads.open() as session:
             admitted, shown = self._shown(session, list(by_id.values()), partners)
             if not admitted:
-                return _JudgedTurns([], stored, False)
+                return {"turns": []}
             ids = sorted(admitted)
             edits = session.edits(ids)
             face_counts = session.face_counts(ids)
@@ -782,8 +738,10 @@ class Orientation:
                 "undo": None,
                 "dismiss_answer": None,
             }
-            held.append({"turn": turn.turn, "bulk": turn.bulk, "suspect": suspect})
-        return _JudgedTurns(held, stale, True)
+            held.append({"turn": turn.turn, "suspect": suspect})
+        if stale:
+            state.drop_turns(self._user, stale)
+        return {"turns": held}
 
     def accept(self, asset_id: str, turn: int, fingerprint: str, client: Client = "script") -> dict[str, Any]:
         """Store the turn the user accepted, unless its suspect or its edits moved on since the card showed them."""
@@ -818,19 +776,6 @@ class Orientation:
         ):
             raise SuspectError(409, "The photo's answer was not changed, since the photo moved on.")
         return {"asset_id": canonical, "answer": answer}
-
-    def accept_bulk(self, items: Sequence[tuple[str, int, str]], client: Client = "script") -> dict[str, Any]:
-        """Replace the turns an earlier bulk accept took with these, and answer every accepted turn.
-
-        It passes over an asset the user accepted a turn on, and one whose suspect or edits moved on meanwhile.
-        With none to store, it keeps the earlier ones where `turns` would keep them, the read admitting no photo.
-        """
-        turns = _turn_items(items)
-        taken, seen = self._open_items(turns, state.suspects(self._user)) if turns else ([], {})
-        judged = self._judge()
-        if taken or judged.admits:
-            state.replace_bulk_turns(self._user, taken, client, seen, turns, judged.stale)
-        return self.turns()
 
     def _open_items(self, items: Sequence[TurnItem], rows: Sequence[Suspect]) -> tuple[list[TurnItem], dict[str, Seen]]:
         """The items whose suspect shows pending and whose photo has the edits the item names, and their photos."""
@@ -1362,25 +1307,6 @@ class Orientation:
             "error": error,
         }
 
-    def confirmable(self, asset_ids: Sequence[str]) -> tuple[dict[str, str], set[str]]:
-        """The ids the CLIP scan confirms, and the live set of fixed assets among all of them.
-
-        An id with no row or a pending row is confirmed, a row that already has a turn included, unless it is fixed.
-        Those with a row come first, since the user may answer them soon, and each group keeps the order given.
-        Each id comes with the fingerprint of its edits now, which its opinion and proposal are stored with.
-        """
-        rows = {row.asset_id: row for row in state.suspects(self._user)}
-        with self._reads.open() as session:
-            fixed = self._fixed(session, set(asset_ids))
-            found = [
-                asset_id
-                for asset_id in asset_ids
-                if asset_id not in fixed and ((row := rows.get(asset_id)) is None or row.status == "pending")
-            ]
-            found.sort(key=lambda asset_id: asset_id not in rows)
-            edits = session.edits(found) if found else {}
-        return {asset_id: edits_fingerprint(edits.get(asset_id, [])) for asset_id in found}, fixed
-
     def image_ids(self) -> list[str]:
         """Every admitted image, which the rotation scan judges from."""
         with self._reads.open() as session:
@@ -1563,7 +1489,7 @@ def _suspect_json(
         "source": row.source,
         "pair_asset_id": row.pair_asset_id,
         "proposed_turn": row.proposed_turn,
-        # False too for a proposal stored with no fingerprint, so bulk accept skips what it cannot check.
+        # False too for a proposal stored with no fingerprint, which nothing can be checked against.
         "proposal_current": row.proposed_turn is not None and row.proposal_fingerprint == live,
         "confidence": row.confidence,
         "opinions": [

@@ -736,7 +736,7 @@ def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_rea
                 database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True),
                 workbench=Workbench(None, unconfigured_reason=NO_DATABASE_URL),
                 orientation_reads=stub.suspect_reads() if photo_reads else None,
-                clip_reads=reads,
+                duplicate_reads=reads,
             )
         )
     )

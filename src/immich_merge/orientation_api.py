@@ -91,12 +91,6 @@ class ApplyBody(_Body):
     items: Annotated[list[TurnBody], Field(min_length=1, max_length=ASSET_IDS_MAX)]
 
 
-class BulkBody(_Body):
-    """The proposed turns a bulk accept takes, which may be none, since they replace those of an earlier one."""
-
-    items: Annotated[list[TurnBody], Field(max_length=ASSET_IDS_MAX)]
-
-
 def _items(items: Sequence[TurnBody]) -> list[tuple[str, int, str]]:
     return [(item.asset_id, item.turn, item.edits_fingerprint) for item in items]
 
@@ -105,7 +99,7 @@ def build_router() -> APIRouter:
     """The suspect routes over the request's user's queue, which raises an HTTP error while unconfigured.
 
     The schedule routes answer while unconfigured, where a tick records itself as skipped.
-    The CLIP and rotation routes answer 503 while unconfigured, as every route but the schedule's does.
+    The rotation routes answer 503 while unconfigured, as every route but the schedule's does.
     """
     router = APIRouter(prefix="/api/orientation")
 
@@ -125,30 +119,14 @@ def build_router() -> APIRouter:
         source: Source | None = None,
         status: Status | None = None,
         faces: FaceFilter = "any",
-        compared: bool = False,
         limit: int = Query(100, ge=1, le=500),
         offset: int = Query(0, ge=0),
     ) -> dict[str, Any]:
-        return run(user, lambda queue: queue.page(source, status, faces, limit, offset, compared))
+        return run(user, lambda queue: queue.page(source, status, faces, limit, offset))
 
     @router.post("/scan", **answers(models.ScanAnswer, 409, 422, 502, 503))
     def scan(user: CurrentUser, _body: ScanBody) -> dict[str, Any]:
         return run(user, lambda queue: queue.scan_duplicates())
-
-    @router.post("/clip", status_code=202, **answers(models.ClipAnswer, 409, 422, 502, 503))
-    def start_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
-        try:
-            return user.clip.start()
-        except SuspectError as error:
-            raise HTTPException(status_code=error.status, detail=error.detail) from error
-
-    @router.get("/clip", **answers(models.ClipAnswer, 503))
-    def get_clip(user: CurrentUser) -> dict[str, Any]:
-        return run(user, lambda _queue: user.clip.document())
-
-    @router.post("/clip/stop", **answers(models.ClipAnswer, 409, 422, 503))
-    def stop_clip(user: CurrentUser, body: StopBody) -> dict[str, Any]:
-        return run(user, lambda _queue: user.clip.stop(body.run))
 
     @router.post("/rotation", status_code=202, **answers(models.RotationAnswer, 409, 422, 503))
     def start_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
@@ -193,10 +171,6 @@ def build_router() -> APIRouter:
     @router.post("/turns", **answers(models.AcceptedTurn, 409, 422, 502, 503))
     def accept(user: CurrentUser, body: TurnBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.accept(body.asset_id, body.turn, body.edits_fingerprint, client))
-
-    @router.post("/turns/bulk", **answers(models.TurnsAnswer, 422, 502, 503))
-    def accept_bulk(user: CurrentUser, body: BulkBody, client: ClientHeader = "script") -> dict[str, Any]:
-        return run(user, lambda queue: queue.accept_bulk(_items(body.items), client))
 
     @router.post("/turns/remove", **answers(models.RemovedTurns, 422, 503))
     def remove_turns(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, int]:
