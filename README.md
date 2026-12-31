@@ -500,7 +500,8 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
 
 **Filters** narrows the photos by source and by face count, and the status filter stands in the review row.
 The page's address holds the filters and the status, so a reload keeps them, and a link can open them.
-Each filter that is on is named by the count, and a press on its name clears it.
+Each filter that is on is named by the count in the grid, and under the photo one at a time.
+A press on its name clears it.
 A sideways photo often has no detected faces, so the face count filter helps find them.
 Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect. Restore brings it back, or **Remove answer** one at a time.
 
@@ -559,13 +560,13 @@ Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 18
 Key 1 picks the current picture.
 A second mark, "Model says", shows the turn that the rotation model would make where it differs from the proposed one.
 Accept then acts on the pick.
+With a turn picked, Accept queues the turn for apply.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
 With a turn picked or accepted, D records nothing.
 **Can't tell**, or X, is for a photo with no clear way up, such as a floor or the sky.
 The record keeps it as unclear, so it counts neither for nor against a detector.
 X also works on a card with a queued turn, which shows no button for it, and takes the turn out of the queue.
-With a turn picked, it queues the turn for apply.
 Enter is Accept.
 Queued turns are sent only when you apply.
 The apply bar shows at the bottom once a card is selected or a turn is accepted.
@@ -1165,7 +1166,7 @@ Do these steps in order.
 1. Start the rotation scan on the Orientation tab.
 2. Answer the cards under the **Rotation model** source, one by one.
 3. Press the source filter's name to clear it, and answer the remaining pending cards that show a turn.
-   A photo that another source queued first keeps that source, even where the model proposes a turn for it too.
+   A photo that another source queued with a turn keeps that source, even where the model proposes a turn for it too.
 4. [Export your answers][export-answers].
 5. Run the script on that file.
 

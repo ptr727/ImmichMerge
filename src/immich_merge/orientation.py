@@ -759,7 +759,7 @@ class Orientation:
     ) -> dict[str, Any]:
         """Replace a dismissed photo's answer with another, or change nothing and refuse.
 
-        A turn is held against the edits the card showed, as `accept` holds it.
+        Every answer is held against the edits the card showed, as `accept` holds a turn.
         """
         (canonical,) = _check_ids([asset_id])
         mark = state.change_mark(self._user)
@@ -770,7 +770,7 @@ class Orientation:
             admitted = session.admitted([canonical])
             seen = _seen(session, [canonical])
         current = canonical in admitted and canonical in seen and seen[canonical].edits_fingerprint == fingerprint
-        refused = not fixed.isdisjoint({canonical, *partners}) or (not isinstance(answer, str) and not current)
+        refused = not current or not fixed.isdisjoint({canonical, *partners})
         if refused or not state.correct_answer(
             self._user, canonical, answer, fingerprint, partners, mark, client, seen
         ):

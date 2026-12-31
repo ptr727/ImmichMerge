@@ -641,7 +641,7 @@ The [operations document][operations-tools] says how to run each script and what
 | `scripts/rotation_bench.py` | Ready-made rotation models on public photos |
 | `scripts/duplicate_bench.py` | Duplicate detection on labeled pairs |
 
-Commit `1b80226` is the last with `clip_spike.py`, `turn_classifier.py`, and the `clip` command of the rotation bench.
+Commit `bf1070a` is the last with `clip_spike.py`, `turn_classifier.py`, and the `clip` command of the rotation bench.
 
 When an experiment is repeated or a new one is run, add its date, its method, and its limits here.
 Keep a result that a later one replaces, and say what replaced it.

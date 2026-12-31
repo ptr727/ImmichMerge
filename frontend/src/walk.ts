@@ -335,7 +335,7 @@ export function removeSeen(walk: Walk, assetIds: readonly string[], mode: SeekMo
   const anchor = walk.trail[walk.at];
   const trail = walk.trail.filter(kept);
   const before = walk.trail.slice(0, walk.at).filter(kept).length;
-  const errors = new Map([...walk.errors].filter(([id]) => !changed.has(id)));
+  const errors = withoutKeys(walk.errors, changed);
   const rest = { ...walk, trail, errors, at: Math.max(0, before - 1) };
   if (anchor === undefined) return rest;
   if (stays !== null) {

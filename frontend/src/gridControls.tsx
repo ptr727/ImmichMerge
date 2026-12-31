@@ -46,6 +46,15 @@ export function useStoredDensity(key: string): [Density, (density: Density) => v
   return [density, keep];
 }
 
+// Whether at least half of the element shows in the grid, or a taller one fills at least half of the grid.
+// An element with no height counts as shown.
+export function inSight(element: Element, grid: Element): boolean {
+  const box = element.getBoundingClientRect();
+  const frame = grid.getBoundingClientRect();
+  const shown = Math.min(box.bottom, frame.bottom, window.innerHeight) - Math.max(box.top, frame.top, 0);
+  return box.height === 0 || shown >= Math.min(box.height, frame.height) / 2;
+}
+
 export function InspectorToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
     <button

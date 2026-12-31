@@ -711,11 +711,14 @@ def test_a_correction_of_a_pending_photo_is_refused_with_409(tmp_path: Path, tur
     assert (decisions(client)["newest"], held(client)) == (newest, before)
 
 
+@pytest.mark.parametrize("new", [90, "upright", "unclear"])
 @pytest.mark.parametrize(("asset", "fingerprint"), [(A, "other-edits"), (B, None), (C, None)])
-def test_a_refused_correction_keeps_the_old_answer(tmp_path: Path, asset: str, fingerprint: str | None) -> None:
+def test_a_refused_correction_keeps_the_old_answer(
+    tmp_path: Path, asset: str, fingerprint: str | None, new: str | int
+) -> None:
     client = answered_client(tmp_path, make_stub(), "unclear")
     newest = decisions(client)["newest"]
-    assert correct(client, 90, asset, fingerprint)[0] == 409
+    assert correct(client, new, asset, fingerprint)[0] == 409
     assert (decisions(client)["newest"], held(client)) == (newest, ("dismissed", "unclear", []))
 
 
