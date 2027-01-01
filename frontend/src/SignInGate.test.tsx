@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getJson } from "./api";
 import App from "./App";
 import SignInGate from "./SignInGate";
-import { FROM_APP, quietPipeline } from "./testStubs";
+import { FROM_APP, PROXY_REPLIES, quietPipeline } from "./testStubs";
 import type { Session } from "./types";
 
 const signedOut: Session = { required: true, signed_in: false, name: null };
@@ -187,6 +187,54 @@ describe("sign-in", () => {
     await waitFor(() => expect(screen.getByLabelText("Password")).toBeTruthy());
     expect(server.requests).toContain("POST /api/session/end");
     expect(pages()).toBeNull();
+  });
+
+  // A proxy answers the write in place of the app, which took it or never got it.
+  const answeredByProxy = (path: string, reply: () => Response, took: boolean) => {
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url !== path || init?.method !== "POST") return app(url, init);
+      return took ? app(url, init).then(reply) : Promise.resolve(reply());
+    });
+  };
+
+  it.each(PROXY_REPLIES)("shows the form where a sign-out that lost its answer to %s ended the session", async (_name, reply) => {
+    serve(signedIn);
+    show();
+    await screen.findByRole("button", { name: "Sign out" });
+    answeredByProxy("/api/session/end", reply, true);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(screen.getByLabelText("Password")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a sign-out is not known where the session still stands", async (_name, reply, reason) => {
+    serve(signedIn);
+    show();
+    await screen.findByRole("button", { name: "Sign out" });
+    answeredByProxy("/api/session/end", reply, false);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(`Not known whether you were signed out: ${reason}.`));
+    expect(pages()).toBeTruthy();
+  });
+
+  it("says that a sign-out the app refused failed", async () => {
+    serve(signedIn);
+    show();
+    await screen.findByRole("button", { name: "Sign out" });
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === "/api/session/end" ? reply(500, { detail: "The session could not be ended" }) : app(url, init)));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Sign out failed: The session could not be ended"));
+  });
+
+  it.each(PROXY_REPLIES)("lets the user in where a sign-in that lost its answer to %s was made", async (_name, reply) => {
+    serve(signedOut);
+    show();
+    await screen.findByLabelText("Email");
+    answeredByProxy("/api/session", reply, true);
+    await submit(password);
+    await waitFor(() => expect(pages()).toBeTruthy());
   });
 
   it("offers a retry where the session cannot be read", async () => {

@@ -1809,9 +1809,8 @@ A 502 after a change was sent to Immich does not, and neither does a 500.
 A write's answer is lost where a proxy replies, no answer comes, or the body cannot be read.
 Its outcome is then not known.
 The page says that it is not known, and reads the current run or the stored state again where it has a read.
-Where that read shows a stored change was made, the page says nothing.
-Apply on the settings page is the exception, and says what an answered apply says.
-Immich's settings read as written show its lines with what to run afterwards, and this tool's settings show that they were saved.
+Where that read shows a stored change was made, the warning that it is not known goes.
+The page then shows the change as it does for an answered write, with any line an answered write has.
 A start whose answer was lost follows the current run where that is the run asked for.
 Everything the start sent has to match, as far as the run's document holds it.
 A merge matches by its anchor, its people and faces, the name, the hiding, and the mode.
