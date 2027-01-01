@@ -30,9 +30,12 @@ export function useGuide(): { open: boolean; show: () => void; close: () => void
     // Capture, since a dialog keeps its keys from reaching the window.
     window.addEventListener("keydown", touch, true);
     window.addEventListener("pointerdown", touch, true);
+    // A screen reader or voice control can press a button with a click alone.
+    window.addEventListener("click", touch, true);
     return () => {
       window.removeEventListener("keydown", touch, true);
       window.removeEventListener("pointerdown", touch, true);
+      window.removeEventListener("click", touch, true);
     };
   }, []);
 

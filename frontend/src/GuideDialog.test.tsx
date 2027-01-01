@@ -182,6 +182,7 @@ describe("opening by itself", () => {
 
   it.each([
     ["pressed", () => fireEvent.pointerDown(document.body)],
+    ["clicked without a press", () => fireEvent.click(document.body)],
     ["typed", () => fireEvent.keyDown(document.body, { key: "a" })],
   ])("stays closed after the user has %s", async (_name, act_) => {
     serve(UNUSED);
