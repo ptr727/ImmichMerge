@@ -107,9 +107,16 @@ describe("the guide's steps", () => {
     ["a live run that merged nothing", [run("live", 0)], "Not done yet", "Not done yet"],
     ["a live merge and no simulation", [run("live", 1)], null, "Done"],
     ["a live run that only moved faces", [run("live", 0, 2)], null, "Done"],
+    ["one run short of a full history", Array(499).fill(run("live", 0)), "Not done yet", "Not done yet"],
+    ["a full history that shows neither", Array(500).fill(run("live", 0)), null, null],
+    ["a full history that holds a simulation", [...Array(499).fill(run("live", 0)), run("dry_run", 1)], "Done", null],
   ])("marks the merge steps for %s", async (_name, held, second, fifth) => {
-    serve({ "/api/merges": held });
+    const fetch = serve({ "/api/merges": held });
     await openByButton();
+    expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/merges?limit=500");
+    // Step 4 shows the status has answered, so the reads of this load have too.
+    await waitFor(() => expect(mark(4)).not.toBeNull());
+    await settle();
     await waitFor(() => expect([mark(2), mark(5)]).toEqual([second, fifth]));
   });
 
