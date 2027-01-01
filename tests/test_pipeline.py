@@ -18,6 +18,7 @@ from immich_merge import photo_analysis, pipeline
 from immich_merge.api import Dependencies, create_app
 from immich_merge.config import SettingsStore
 from immich_merge.face_store import AssignmentSnapshot, FaceSnapshot, FixtureSource, PersonRecord
+from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.orientation import BUSY_QUEUES, DETECTION_PERMISSION, EDIT_PERMISSIONS, busy_queues
@@ -396,7 +397,13 @@ def test_the_queued_orientation_photos_still_to_review_are_counted(tmp_path: Pat
     client = make_client(tmp_path, stub)
     assert steps(read(client))["orientation"]["work"] == "0 queued photos to review"
     assert client.post("/api/orientation/scan", json={"source": "duplicates"}).json()["added"] == 2
-    assert client.post("/api/orientation/dismiss", json={"asset_ids": [first]}).status_code == 200
+    assert (
+        client.post(
+            "/api/orientation/dismiss",
+            json={"items": [{"asset_id": first, "edits_fingerprint": edits_fingerprint([])}]},
+        ).status_code
+        == 200
+    )
     assert steps(read(client))["orientation"]["work"] == "1 queued photo to review"
     stub.reads_fail = "the database is away"
     assert steps(read(client))["orientation"]["work"] is None

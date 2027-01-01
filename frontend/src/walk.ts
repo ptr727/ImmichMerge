@@ -27,6 +27,8 @@ export interface Failure {
   repicked?: boolean;
   // A turn's save, which the accepted turns keep track of too.
   save: boolean;
+  // The answer was lost, so the text says it is not known to be saved.
+  unknown: boolean;
 }
 
 // What a failure says, with what the photo shows now where that has changed since.

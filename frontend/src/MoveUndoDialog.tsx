@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import { ApiError, messageOf, postJson } from "./api";
+import { ApiError, isLostAnswer, messageOf, postJson } from "./api";
+import { followStart } from "./lostStart";
 import { FaceRunProgress, Headline, RunError, RunName, useRunName, WriteList } from "./faceRunParts";
 import { formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
@@ -23,13 +24,14 @@ function Confirm({ move, owner, onStarted, onCancel }: { move: FaceMoveRun; owne
   const send = () => {
     setSending(true);
     setRefusal(null);
-    const sent = postJson<FaceMoveUndoRun>(`/api/face-moves/${encodeURIComponent(move.run_id)}/undo`, {});
+    const request = postJson<FaceMoveUndoRun>(`/api/face-moves/${encodeURIComponent(move.run_id)}/undo`, {});
+    const sent = followStart(request, "the undo", (run) => run.kind === "face_move_undo" && run.move_id === move.journal_id);
     owner?.send(sent);
     sent.then(onStarted, (error: unknown) => {
       setSending(false);
       const detail = error instanceof ApiError ? error.detail : messageOf(error);
       setRefusal(detail);
-      if (!here.current) owner?.refuse(`The undo did not start: ${detail}`);
+      if (!here.current) owner?.refuse(isLostAnswer(error) ? detail : `The undo did not start: ${detail}`);
     });
   };
   return (

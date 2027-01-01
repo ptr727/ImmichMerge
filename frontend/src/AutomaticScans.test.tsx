@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AutomaticScans, { intervalText, tickHeadline, tickLines } from "./AutomaticScans";
-import { ROTATION_IDLE } from "./testStubs";
+import { FROM_APP, ROTATION_IDLE } from "./testStubs";
 import type { Schedule, Tick } from "./types";
 import { SCAN_IDLE_POLL_MS as SCHEDULE_IDLE_POLL_MS, SCAN_POLL_MS as SCHEDULE_POLL_MS } from "./useScanPoll";
 
@@ -43,16 +43,16 @@ function serve(initial: Schedule): {
     vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         posts.push(url);
-        if (postFailing) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("Internal Server Error") });
+        if (postFailing) return Promise.resolve({ headers: FROM_APP, ok: false, status: 500, text: () => Promise.resolve("Internal Server Error") });
         if (refusal !== null) {
-          return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: refusal })) });
+          return Promise.resolve({ headers: FROM_APP, ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: refusal })) });
         }
         current = { ...current, running: true };
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(current) });
+        return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(current) });
       }
       gets += 1;
-      if (failing) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("{}") });
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(current) });
+      if (failing) return Promise.resolve({ headers: FROM_APP, ok: false, status: 500, text: () => Promise.resolve("{}") });
+      return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(current) });
     }),
   );
   return {
@@ -164,6 +164,25 @@ describe("AutomaticScans", () => {
     fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
     expect(server.posts).toEqual(["/api/orientation/schedule/run"]);
+  });
+
+  it("takes the message of a lost Scan now away where the next read shows that the run ended", async () => {
+    const server = serve(schedule());
+    render(<AutomaticScans onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy());
+    await waitFor(() => expect(server.gets()).toBe(1));
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return app(url, init);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not known whether the scan started"));
+    server.set(schedule({ last: TICK }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows a Scan now failure and a later poll failure together, and clears the first once a scan runs", async () => {

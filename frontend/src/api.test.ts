@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, FACE_CROP_VERSION, detailText, faceUrl, getJson, postJson, putJson, fixedImageUrl, suspectImageUrl, suspectsUrl } from "./api";
+import { ApiError, FACE_CROP_VERSION, ProxyError, afterLead, detailText, faceUrl, getJson, isLostAnswer, notKnown, postJson, putJson, fixedImageUrl, readCurrentRun, suspectImageUrl, suspectsUrl } from "./api";
+import { FROM_APP } from "./testStubs";
 
 describe("detailText", () => {
   it("reads a string detail", () => {
@@ -31,7 +32,7 @@ describe("postJson and putJson", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const answer = (status: number, body: string) =>
-    vi.fn<typeof fetch>(() => Promise.resolve(new Response(body, { status })));
+    vi.fn<typeof fetch>(() => Promise.resolve(new Response(body, { status, headers: FROM_APP })));
 
   it("send the method and the JSON body and return the parsed answer", async () => {
     const fetchMock = answer(200, '{"ok":true}');
@@ -59,16 +60,51 @@ describe("getJson", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("sends a plain GET and throws the server's detail", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('{"detail":"IMMICHMERGE_DATABASE_URL is not set"}') });
+    const fetchMock = vi.fn().mockResolvedValue({ headers: FROM_APP, ok: false,status: 503, text: () => Promise.resolve('{"detail":"IMMICHMERGE_DATABASE_URL is not set"}') });
     vi.stubGlobal("fetch", fetchMock);
     await expect(getJson("/api/orientation/suspects")).rejects.toMatchObject({ status: 503, message: "IMMICHMERGE_DATABASE_URL is not set" });
     expect(fetchMock.mock.calls[0][1]).toEqual({ signal: undefined });
   });
 
   it("rejects a successful answer whose body is not JSON", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html>", { status: 200 }))));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html>", { status: 200, headers: FROM_APP }))));
     await expect(getJson("/api/store")).rejects.toThrow(SyntaxError);
     await expect(postJson("/api/merge", {})).rejects.toThrow(SyntaxError);
+  });
+});
+
+describe("a reply without the app's header", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const proxy = (status: number, body: string) => vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(body, { status }))));
+
+  it.each([
+    [504, "<html>"],
+    [200, '{"ok":true}'],
+    [404, '{"detail":"Not found"}'],
+  ])("is a proxy's at HTTP %i, for a read and a write alike", async (status, body) => {
+    proxy(status, body);
+    for (const request of [getJson("/api/x"), postJson("/api/x", {}), putJson("/api/x", {})]) {
+      const error: unknown = await request.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ProxyError);
+      expect((error as ProxyError).status).toBe(status);
+    }
+  });
+
+  it("is not read as no run being active", async () => {
+    proxy(404, "{}");
+    await expect(readCurrentRun()).rejects.toBeInstanceOf(ProxyError);
+  });
+
+  it("leaves a write's outcome unknown, unlike a refusal of the app and an abort", () => {
+    expect(isLostAnswer(new ProxyError(504))).toBe(true);
+    expect(isLostAnswer(new TypeError("Failed to fetch"))).toBe(true);
+    expect(isLostAnswer(new ApiError(409, "Not now"))).toBe(false);
+    expect(isLostAnswer(new DOMException("aborted", "AbortError"))).toBe(false);
+    expect(notKnown("to be saved", new ProxyError(504))).toBe("Not known to be saved: something between this page and the tool answered HTTP 504.");
+    expect(notKnown("whether the stop arrived", new SyntaxError("bad"))).toBe("Not known whether the stop arrived: its answer could not be read.");
+    expect(afterLead("The retry failed", "Not known whether the refresh started: the server did not answer.", true)).toBe("Not known whether the refresh started: the server did not answer.");
+    expect(afterLead("The retry failed", "Disk full", false)).toBe("The retry failed: Disk full");
   });
 });
 

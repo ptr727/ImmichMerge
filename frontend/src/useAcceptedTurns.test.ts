@@ -123,7 +123,7 @@ describe("useAcceptedTurns", () => {
     accept(at, a, 90);
     expect(shown(at.current)).toHaveLength(1);
     await settle(at);
-    await waitFor(() => expect(at.current.failed.get("a")).toBe("it changed"));
+    await waitFor(() => expect(at.current.failed.get("a")?.text).toBe("it changed"));
     expect(at.current.review.get("a")).toMatchObject({ turn: 90, accepted: false });
     server.refuse = null;
     toggle(at, a);
@@ -199,19 +199,35 @@ describe("useAcceptedTurns", () => {
     server.failReads = "away";
     accept(at, a, 90);
     await settle(at);
-    await waitFor(() => expect(at.current.failed.get("a")).toBe("away"));
+    await waitFor(() => expect(at.current.failed.get("a")?.text).toBe("away"));
     await act(async () => {
       open();
       await reading;
     });
-    expect(at.current.failed.get("a")).toBe("away");
+    expect(at.current.failed.get("a")?.text).toBe("away");
     server.failReads = null;
     server.held = [{ asset_id: "a", turn: 180, edits_fingerprint: a.edits_fingerprint }];
     await read(at);
-    expect(at.current.failed.get("a")).toBe("away");
+    expect(at.current.failed.get("a")?.text).toBe("away");
     server.held = [{ asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }];
     await read(at);
     expect(at.current.failed.size).toBe(0);
+  });
+
+  it("keeps a failure where the read shows the same turn for other edits of the photo", async () => {
+    const real = globalThis.fetch;
+    server.failReads = "away";
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (init?.method === "POST" ? Promise.reject(new Error("lost")) : real(url, init)));
+    const at = browser();
+    accept(at, a, 90);
+    await settle(at);
+    await waitFor(() => expect(at.current.failed.size).toBe(1));
+    queue = [suspect("a", { edits_fingerprint: "moved" }), b, c];
+    server.held = [{ asset_id: "a", turn: 90, edits_fingerprint: "moved" }];
+    server.failReads = null;
+    await read(at);
+    expect(shown(at.current)).toEqual([["a", 90]]);
+    expect(at.current.failed.size).toBe(1);
   });
 
   it("keeps an earlier failure while the card is saved again, and drops it once that is stored", async () => {

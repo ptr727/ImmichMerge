@@ -5,6 +5,8 @@ Find and merge similar people in Immich using face-embedding distance.
 ## Release History
 
 - Version 0.3:
+  - Says a change is not known to be made when its answer is lost, or a proxy answers for the app.
+  - Follows a run that did start although its answer was lost.
   - Keeps the Orientation filters in the page's address over a reload, and names each one that is on.
   - Lets you correct a dismissed photo's answer in One at a time, with a click or a key, and remove one with **Remove answer**.
   - Picks a picture and goes to the next photo on a double click, in One at a time.
@@ -51,6 +53,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Shows Pipeline, Status, and Settings in one centered column, with each value beside its label.
   - Makes no text smaller than 13 px, and fits the header on a phone.
   - Adds a **System** theme that follows the browser's light or dark preference, and an app icon and favicon.
+  - Refuses to dismiss a photo on the Orientation tab that changed since its card showed it, and reads it again. A script's dismissal now names each photo's `edits_fingerprint`, in API version 24.
   - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 - Version 0.2:

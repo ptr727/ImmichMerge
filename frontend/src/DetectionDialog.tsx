@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fixedImageUrl, messageOf, requestFaceDetection } from "./api";
+import { failureText, fixedImageUrl, isLostAnswer, requestFaceDetection } from "./api";
 import { TILE, TileSheet } from "./ContactSheet";
 import { WarnIcon } from "./icons";
 import { DRY_RUN_REASON, formatCount, grants, keyUnknown, listedWarning, plural, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
@@ -62,9 +62,10 @@ interface Props {
   status: Status | null;
   onDone: (rows: JobRequest[], assetIds: string[]) => void;
   onCancel: () => void;
+  onUnknown?: () => void;
 }
 
-export default function DetectionConfirm({ assets, status, onDone, onCancel }: Props) {
+export default function DetectionConfirm({ assets, status, onDone, onCancel, onUnknown }: Props) {
   const [sending, setSending] = useState(false);
   const [upright, setUpright] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -79,7 +80,8 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
       (rows) => onDone(rows, ids),
       (error: unknown) => {
         setSending(false);
-        setRefusal(messageOf(error));
+        setRefusal(failureText(error, "whether face detection started"));
+        if (isLostAnswer(error)) onUnknown?.();
       },
     );
   };

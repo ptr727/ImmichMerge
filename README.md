@@ -471,7 +471,7 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
   Each gets a proposed turn and a confidence, from comparing its thumbnail with the other copy's.
   Where both turns score the same, or a thumbnail cannot be fetched, a copy gets no proposed turn.
   A copy whose pair partner has a fix shows as "Partner fixed" until you undo that fix.
-  Where both copies are wrong, clearing the pair link on the partner's card lets you turn it too.
+  Where both copies are wrong, clearing the pair link on the partner's card lets you turn it too, once restored if you dismissed it.
 - **Smart search.**
   Type a prompt, or pick "a photo rotated sideways" or "an upside-down photo", with up to 1000 results.
   It proposes no turn, so you pick one on each card.
@@ -546,7 +546,9 @@ Any other answer stays on screen until you press Right, and so does a turn that 
 Right then goes to a photo that still waits, if there is one.
 Where the photo was dismissed already with another answer, the page says which, and you can correct it from there.
 Where a correction fails, the page names the photo and reads the list again.
-It then says that the new answer was not saved and the old one stands.
+Where the correction was refused, it then says that the new answer was not saved and the old one stands.
+Where its answer was lost, it says only that it is not known to be saved.
+Where the list shows it stored after all, the page shows it as saved.
 When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
 Under **Pending**, the list ends only when no photo waits for an answer.
 A photo whose accepted turn was dropped waits again, so it comes up as a passed one does.
@@ -581,7 +583,7 @@ The tool drops an accepted turn once its photo is fixed, dismissed, or edited in
 Where you did not do that yourself, the page says which photo lost its turn.
 It does not say so where a run that the page named has turned the photo.
 Where the page shows a run's progress, the results there tell of each photo instead.
-An answer that was not stored stays listed until a later try saves it, or you close its message.
+An answer that was not stored, or is not known to be, stays listed until a later try saves it, or you close its message.
 
 Space toggles the focused card's selection, so a second press deselects it.
 Shift with the arrows or a click selects a range, and a click on a card's body toggles it.
@@ -738,7 +740,7 @@ What the two methods said shows once all the pairs in the grid are answered, so 
 The same holds for a pair you open from a card.
 You can change its answer there, with the same effect on the export.
 **Show more pairs** takes the answered cards away and shows the next ones.
-An answer that could not be saved is named, and its card stays unanswered.
+An answer that could not be saved, or is not known to be saved, is named, and its card stays unanswered.
 A save that gets no reply in 15 seconds is named as not known to be saved, and the next answers go on.
 So is one that a proxy between the page and the tool answers itself, and the HTTP status of its reply is named.
 Press an answer again then, and note that a different one, a skip included, may leave the pair out of the export.

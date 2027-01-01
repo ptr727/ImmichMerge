@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
 import { LayoutSwitch, useStoredLayout, type Layout } from "./answerParts";
-import { getJson, isAbort, messageOf, postJson, readTurns, suspectsUrl } from "./api";
+import { afterLead, failureText, getJson, isAbort, isLostAnswer, messageOf, notKnown, postJson, readTurns, suspectsUrl } from "./api";
 import ApplyBar from "./ApplyBar";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
@@ -414,9 +414,12 @@ export function OrientationSources({ onChanged }: SourcesProps) {
       onChanged();
       return result;
     } catch (error) {
-      const text = isAbort(error) ? `Stopped waiting. ${label} may still finish on the server, and Refresh then shows what it added.` : `${label} failed: ${messageOf(error)}`;
+      const text = isAbort(error)
+        ? `Stopped waiting. ${label} may still finish on the server, and Refresh then shows what it added.`
+        : failureText(error, `whether ${label.toLowerCase()} started`, `${label} failed: ${messageOf(error)}`);
       if (inDialog && !isAbort(error)) setDialogError(text);
       else setNote({ source, text, failed: !isAbort(error) });
+      if (isLostAnswer(error)) onChanged();
       return null;
     } finally {
       setRunning(null);
@@ -601,6 +604,8 @@ interface Props {
   onUndo: (suspect: Suspect) => void;
   // Whether either confirmation is open. The run it starts can be seen before its start is answered.
   confirming: boolean;
+  // How many confirmed starts lost their answer.
+  lostStarts?: number;
 }
 
 // Up to three photos by name, with a count of the rest.
@@ -623,7 +628,7 @@ async function storedSuspect(suspect: Suspect, status: "pending" | "dismissed"):
 
 const NO_PHOTOS: ReadonlySet<string> = new Set();
 
-export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
+export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming, lostStarts = 0 }: Props) {
   const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, otherRuns, setOtherRuns, view, setView, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
   const narrow = useNarrow();
@@ -649,6 +654,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     refreshedAt.current = Date.now();
     setVersion((previous) => previous + 1);
   }, []);
+  const seenLost = useRef(lostStarts);
+  useEffect(() => {
+    if (seenLost.current === lostStarts) return;
+    seenLost.current = lostStarts;
+    refresh();
+  }, [lostStarts, refresh]);
   const refreshForScan = useCallback(
     (kind: ScanRefresh) => {
       if (kind === "running" && Date.now() - refreshedAt.current < RUNNING_REFRESH_MS) return;
@@ -1044,8 +1055,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       url: string,
       action: "Dismiss" | "Restore" | "Correction" | "Unpair",
       onAnswer: (result: T) => void | Promise<void>,
-      extra?: { answer: DismissAnswer },
+      payload: object = { asset_ids: [id] },
       own?: { body: object; failed: (error: unknown) => Promise<void> },
+      readBack?: () => Promise<void>,
     ) => {
       busyRef.current = new Set(busyRef.current).add(id);
       setBusyIds((previous) => new Set(previous).add(id));
@@ -1057,29 +1069,37 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       setRetrying(id, true, asked);
       // The card's own accept may still be on its way, and reaches the server first.
       // A correction counts for the leave prompt from the press on, since leaving would lose it.
-      const sent = own === undefined ? settled().then(() => postJson<T>(url, { asset_ids: [id], ...extra })) : sendTurnWrite([id], () => postJson<T>(url, own.body));
+      const sent = own === undefined ? settled().then(() => postJson<T>(url, payload)) : sendTurnWrite([id], () => postJson<T>(url, own.body));
+      // Reads the queue again once what the request did is known or lost, and keeps the card and its focus for that read.
+      const readAfter = () => {
+        // The read that refresh() below starts, the first one to show the answered status.
+        const until = versionRef.current + 1;
+        // The card is found by its asset, since a read that landed while the request was out can have moved it.
+        const drawn = scrollEl?.querySelector<HTMLElement>(`[data-asset-id="${id}"]`);
+        if (drawn?.contains(document.activeElement)) {
+          // A second request answered before the first one's read lands joins it, and the later read decides both.
+          const cards = new Map(refocusAt.current?.cards ?? []);
+          cards.set(id, Number(drawn.dataset.index));
+          refocusAt.current = { cards, last: id, until };
+        }
+        holds.current.set(id, until);
+        refresh();
+      };
       sent
         .then(
           async (result) => {
             await onAnswer(result);
-            // The read that refresh() below starts, the first one to show the answered status.
-            const until = versionRef.current + 1;
-            // The card is found by its asset, since a read that landed while the request was out can have moved it.
-            const drawn = scrollEl?.querySelector<HTMLElement>(`[data-asset-id="${id}"]`);
-            if (drawn?.contains(document.activeElement)) {
-              // A second request answered before the first one's read lands joins it, and the later read decides both.
-              const cards = new Map(refocusAt.current?.cards ?? []);
-              cards.set(id, Number(drawn.dataset.index));
-              refocusAt.current = { cards, last: id, until };
-            }
-            holds.current.set(id, until);
-            refresh();
+            readAfter();
           },
-          (error: unknown) => {
+          async (error: unknown) => {
             if (own !== undefined) return own.failed(error);
-            const text = `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`;
+            const text = failureText(error, "to be saved", `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`);
             sayFailed(id, text, from, asked);
-            onWalk((previous) => failAnswer(previous, id, { text, from, save: false }), sentUnder);
+            onWalk((previous) => failAnswer(previous, id, { text, from, save: false, unknown: isLostAnswer(error) }), sentUnder);
+            if (!isLostAnswer(error)) return;
+            // The row is read first, so a change it shows made is on the card as an answered one is before the queue is read.
+            await readBack?.();
+            readAfter();
           },
         )
         .finally(() => {
@@ -1089,6 +1109,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         });
     },
     [single, refresh, release, scrollEl, settled, sendTurnWrite, onWalk, sayFailed, setNote, setRetrying],
+  );
+
+  const readRow = useCallback(
+    async (suspect: Suspect, status: "pending" | "dismissed") => {
+      const stored = await storedSuspect(suspect, status);
+      if (stored !== null) match([stored]);
+      return stored;
+    },
+    [match],
   );
 
   // What the server said to a dismiss or a restore of one photo.
@@ -1111,24 +1140,29 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const notTaken = (text: string, change: Partial<Suspect>) => {
         const from = change.status ?? suspect.status;
         sayFailed(id, text, from, asked);
-        onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false }), sentUnder);
+        onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false, unknown: false }), sentUnder);
       };
       if (result.changed.includes(id)) return taken();
       const shown = result.skipped.find((item) => item.asset_id === id)?.status ?? null;
       // A photo dismissed already may hold another answer, so only the same one, read back, counts as stored.
       if (!restoring && shown === "dismissed") {
-        return storedSuspect(suspect, "dismissed").then((stored) => {
+        return readRow(suspect, "dismissed").then((stored) => {
           const held = stored?.dismiss_answer ?? null;
-          if (held === answer) return taken();
+          // The stored answer is this one only where the photo still has the edits the card showed.
+          const moved = stored !== null && stored.edits_fingerprint !== suspect.edits_fingerprint;
+          if (held === answer && !moved) return taken();
           const as = held === "upright" ? " as already upright" : held === "unclear" ? " as Can't tell" : "";
-          notTaken(`Not changed: it was already dismissed${as}. ${nextStep}`, { status: "dismissed", dismiss_answer: held });
+          const why = moved ? "Not saved: the photo changed since its card showed it, and it was already dismissed" : "Not changed: it was already dismissed";
+          notTaken(`${why}${as}. ${nextStep}`, stored ?? { status: "dismissed", dismiss_answer: held });
         });
       }
       const text =
         shown === null
           ? "Not changed: the photo is no longer in the queue."
           : shown === suspect.status
-            ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
+            ? restoring
+              ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
+              : "Not saved: the photo or its pair partner changed. Answer again once it shows as it is now."
             : `Not changed: it shows ${statusLabel(shown).toLowerCase()} now.`;
       // A restore of a photo that shows pending already needs no answer.
       if (restoring && shown === "pending") {
@@ -1137,9 +1171,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         onWalk((previous) => patchSeen(previous, id, { status: shown }), sentUnder);
         return;
       }
+      if (!restoring && shown === suspect.status) {
+        return readRow(suspect, "pending").then((stored) => notTaken(text, stored ?? { status: shown }));
+      }
       notTaken(text, shown === null ? {} : { status: shown });
     },
-    [forget, patch, onWalk, say, sayFailed, saved, nextStep, single],
+    [forget, patch, onWalk, say, sayFailed, saved, nextStep, single, readRow],
   );
 
   // Dismisses a pending card with what the user says of the photo, or restores a dismissed one.
@@ -1154,18 +1191,30 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const id = suspect.asset_id;
       const sentUnder = keyRef.current;
       if (!restoring) onWalk((previous) => noteSending(previous, id, true), sentUnder);
+      // After a lost answer the photo's row says what is stored, and where it shows the change made, that counts as answered.
+      const readBack = async () => {
+        const wanted = restoring ? "pending" : "dismissed";
+        const found = await readRow(suspect, wanted);
+        if (found !== null && (restoring || (found.dismiss_answer === answer && found.edits_fingerprint === suspect.edits_fingerprint))) {
+          return takeStatus(suspect, restoring, answer, { changed: [id], skipped: [] }, sentUnder);
+        }
+        const stored = found ?? (await readRow(suspect, restoring ? "dismissed" : "pending"));
+        if (stored !== null) onWalk((previous) => patchSeen(previous, id, stored), sentUnder);
+      };
       sendForCard<StatusChange>(
         id,
         suspect.status,
         `/api/orientation/${restoring ? "restore" : "dismiss"}`,
         restoring ? "Restore" : "Dismiss",
         (result) => takeStatus(suspect, restoring, answer, result, sentUnder),
-        !restoring && answer === "unclear" ? { answer } : undefined,
+        restoring ? undefined : { items: [{ asset_id: id, edits_fingerprint: suspect.edits_fingerprint }], ...(answer === "unclear" && { answer }) },
+        undefined,
+        readBack,
       );
       // A restore leaves the photo to be answered.
       return !restoring;
     },
-    [refusedWhileBusy, sendForCard, onWalk, say, takeStatus],
+    [refusedWhileBusy, sendForCard, onWalk, say, takeStatus, readRow],
   );
 
   // Replaces the answer of a dismissed photo, with a picture of it or "unclear".
@@ -1187,26 +1236,29 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const failed = async (error: unknown) => {
         const why = messageOf(error);
         const tell = (end: string, change: Partial<Suspect>) => {
-          const text = `Correction failed: ${why}${/[.!?]$/.test(why) ? "" : "."} ${end}`;
+          const text = isLostAnswer(error) ? notKnown("to be saved", error) : `Correction failed: ${why}${/[.!?]$/.test(why) ? "" : "."} ${end}`;
           const from = change.status ?? "dismissed";
           sayFailed(id, text, from, "answer");
-          onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false }), sentUnder);
+          onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false, unknown: isLostAnswer(error) }), sentUnder);
         };
         // The reply can be lost after the server stored the answer, which only a read can tell.
         tell("The new answer may not have been saved.", { dismiss_answer: null });
         refresh();
+        // Another write can leave the same answer for other edits than the card showed, which is not this correction.
+        const same = (row: Suspect) => (row.edits_fingerprint === suspect.edits_fingerprint ? taken() : tell("The photo changed since its card showed it, and it now holds that answer.", row));
         if (typeof answer === "number") {
           // Where the turns cannot be read, nothing tells whether this one is stored.
           const held = await readTurns().catch(() => null);
           if (held === null) return;
-          if (held.turns.some((each) => each.suspect.asset_id === id && each.turn === answer)) return taken();
+          const turned = held.turns.find((each) => each.suspect.asset_id === id && each.turn === answer);
+          if (turned !== undefined) return same(turned.suspect);
         }
-        const dismissed = await storedSuspect(suspect, "dismissed");
+        const dismissed = await readRow(suspect, "dismissed");
         if (dismissed !== null) {
-          if (dismissed.dismiss_answer === answer) return taken();
+          if (dismissed.dismiss_answer === answer) return same(dismissed);
           return tell("The new answer was not saved, and the old one stands.", dismissed);
         }
-        const pending = await storedSuspect(suspect, "pending");
+        const pending = await readRow(suspect, "pending");
         if (pending !== null) tell("The new answer was not saved.", pending);
       };
       onWalk((previous) => noteSending(previous, id, true), sentUnder);
@@ -1216,7 +1268,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       });
       return true;
     },
-    [refusedWhileBusy, sendForCard, onWalk, takeStatus, keepTurn, patch, saved, say, sayFailed, refresh],
+    [refusedWhileBusy, sendForCard, onWalk, takeStatus, keepTurn, patch, saved, say, sayFailed, refresh, readRow],
   );
 
   // Accept does what the card's pick calls for.
@@ -1254,7 +1306,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     for (const id of walk.queued) {
       const why = failed.get(id);
       if (why === undefined || review.get(id)?.accepted === true) continue;
-      onWalk((previous) => noteQueued(failAnswer(previous, id, { text: `Saving the turn failed: ${why}`, from: "pending", save: true }), id, false));
+      const failure = { text: afterLead("Saving the turn failed", why.text, why.unknown), from: "pending" as const, save: true, unknown: why.unknown };
+      onWalk((previous) => noteQueued(failAnswer(previous, id, failure), id, false));
     }
   }, [walk.queued, failed, review, onWalk]);
 
@@ -1273,14 +1326,35 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     (suspect: Suspect) => {
       if (refusedWhileBusy(suspect)) return;
       const id = suspect.asset_id;
-      sendForCard<UnpairResult>(id, suspect.status, "/api/orientation/unpair", "Unpair", (result) => {
-        if (result.changed.includes(id)) onWalk((previous) => patchSeen(previous, id, { status: "pending", paired: false, pair_asset_id: null }));
-        if (result.changed.includes(id)) saved(id, "unpair");
-        if (result.changed.includes(id)) say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
-        else say(suspect, "Not changed: it has no pair link now.");
-      });
+      // Without its link a photo shows pending, or dismissed where it was dismissed before, which only a read tells.
+      const readUnpaired = async () => (await readRow(suspect, "pending")) ?? (await readRow(suspect, "dismissed"));
+      const unpaired = (stored: Suspect | null) => {
+        // Pending is a guess where the row cannot be read, and the server refuses a turn for a photo still dismissed.
+        onWalk((previous) => patchSeen(previous, id, stored ?? { status: "pending", paired: false, pair_asset_id: null }));
+        saved(id, "unpair");
+        if (stored === null) say(suspect, "Unpaired.");
+        else if (stored.status === "dismissed") say(suspect, `Unpaired. It is still dismissed. ${nextStep}`);
+        else say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+      };
+      const readBack = async () => {
+        const stored = await readUnpaired();
+        if (stored !== null && !stored.paired) unpaired(stored);
+      };
+      sendForCard<UnpairResult>(
+        id,
+        suspect.status,
+        "/api/orientation/unpair",
+        "Unpair",
+        async (result) => {
+          if (result.changed.includes(id)) unpaired(await readUnpaired());
+          else say(suspect, "Not changed: it has no pair link now.");
+        },
+        undefined,
+        undefined,
+        readBack,
+      );
     },
-    [refusedWhileBusy, sendForCard, onWalk, say, saved],
+    [refusedWhileBusy, sendForCard, onWalk, say, saved, readRow, nextStep],
   );
 
   const moveTo = useCallback(
@@ -1567,12 +1641,17 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           },
         ]),
   ];
+  const turnFailures = [...failed.values()];
+  const lostTurn = turnFailures.findLast((failure) => failure.unknown);
+  const failedTurns = failed.size === 1 ? `the turn of ${photoLabel({ asset_id: [...failed.keys()][0] ?? "" })}` : `the turns of ${namesOf([...failed.keys()])}`;
   const turnsFailed = failed.size > 0 && (
     <div data-testid="turns-failed" className="flex flex-wrap items-center gap-2 rounded bg-bad-bg px-2 py-1 text-sm text-bad-fg">
       <div role="alert" className="flex min-w-0 flex-wrap gap-x-2">
         <span>
-          {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${namesOf([...failed.keys()])}`} could not be saved, so what shows is the server&apos;s last answer:{" "}
-          {[...failed.values()].pop()}
+          {lostTurn === undefined
+            ? `${failedTurns.charAt(0).toUpperCase()}${failedTurns.slice(1)} could not be saved, so what shows is the server's last answer:`
+            : `What shows for ${failedTurns} is the server's last answer.`}{" "}
+          {(lostTurn ?? turnFailures.at(-1))?.text}
         </span>
       </div>
       {retrying.size > 0 && <span data-testid="retrying">Trying again...</span>}

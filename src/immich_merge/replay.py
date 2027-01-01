@@ -25,6 +25,7 @@ from immich_merge.orientation import (
 )
 from immich_merge.postgres_source import asset_edits_from_rows
 from immich_merge.state import (
+    DismissRecord,
     Photo,
     UserState,
     all_confirmations,
@@ -117,7 +118,7 @@ class _Library:
     """The photos the tab shows fixed, or whose pair partner it shows fixed, which it takes no turn or dismissal of."""
     partners: Mapping[str, set[str]]
     """Each photo's pair partners in the Orientation tab's queue."""
-    dismiss_answers: Mapping[str, str]
+    dismiss_answers: Mapping[str, DismissRecord]
     dismissals: set[tuple[str, str, str]]
     confirmations: set[tuple[str, str]]
 
@@ -474,7 +475,7 @@ def _plan_dismissed_turns(
     entries = {each["asset_id"]: each for each in export["dismissed_turns"]}
     wants = file_wants(export)
     flags: set[str] = set()
-    dismiss: dict[str, set[str]] = defaultdict(set)
+    dismiss: dict[str, dict[str, str]] = defaultdict(dict)
     matched: set[str] = set()
     for file_ids, here_ids in groups:
         matched.update(file_ids)
@@ -505,11 +506,17 @@ def _plan_dismissed_turns(
         fingerprints = {entries[each]["edits_fingerprint"] for each in said}
         for here_id in here_ids:
             status = library.queued.get(here_id)
+            here = edits_fingerprint(library.edits.get(here_id, []))
             reason: Reason | None = None
             if status == "dismissed":
-                if library.dismiss_answers.get(here_id) != answer:
+                stored = library.dismiss_answers.get(here_id)
+                if stored is None or stored.answer != answer:
                     reason = "dismissed_here"
-            elif edits_fingerprint(library.edits.get(here_id, [])) not in fingerprints:
+                elif {here, stored.edits_fingerprint or here} - fingerprints:
+                    # The same answer, said of another picture than the file's, as it was stored here or as it is now.
+                    # A photo dismissed here is never asked to turn, so no turn will bring it there.
+                    reason = "edits_differ"
+            elif here not in fingerprints:
                 if here_id in turned:
                     plan.waiting_answers.update((each,) for each in said)
                 else:
@@ -519,7 +526,7 @@ def _plan_dismissed_turns(
             else:
                 if status is None:
                     flags.add(here_id)
-                dismiss[answer].add(here_id)
+                dismiss[answer][here_id] = here
             if reason is not None:
                 for each in said:
                     plan.unmatched("dismissed_turn", reason, each)
@@ -527,10 +534,10 @@ def _plan_dismissed_turns(
         plan.unmatched("dismissed_turn", "photo_unmatched", asset_id)
     for asset_id in sorted(flags):
         plan.ask("turns", "/api/orientation/flags", {"asset_id": asset_id})
-    for answer, asset_ids in sorted(dismiss.items()):
-        ordered = sorted(asset_ids)
+    for answer, compared in sorted(dismiss.items()):
+        ordered = [{"asset_id": asset_id, "edits_fingerprint": compared[asset_id]} for asset_id in sorted(compared)]
         for start in range(0, len(ordered), ASSET_IDS_MAX):
-            body = {"asset_ids": ordered[start : start + ASSET_IDS_MAX], "answer": answer}
+            body = {"items": ordered[start : start + ASSET_IDS_MAX], "answer": answer}
             plan.ask("turns", "/api/orientation/dismiss", body)
 
 

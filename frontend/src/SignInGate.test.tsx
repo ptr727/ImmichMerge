@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getJson } from "./api";
 import App from "./App";
 import SignInGate from "./SignInGate";
-import { quietPipeline } from "./testStubs";
+import { FROM_APP, PROXY_REPLIES, quietPipeline } from "./testStubs";
 import type { Session } from "./types";
 
 const signedOut: Session = { required: true, signed_in: false, name: null };
@@ -13,7 +13,7 @@ const open: Session = { required: false, signed_in: false, name: null };
 const password = "constructed-password";
 
 const reply = (status: number, body: unknown) =>
-  Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 interface SessionServer {
   session: Session;
@@ -34,7 +34,7 @@ function serve(session: Session): SessionServer {
       const path = url.split("?")[0];
       const post = init?.method === "POST";
       server.requests.push(`${post ? "POST" : "GET"} ${path}`);
-      if (path === "/api/session" && !post && server.proxied) return reply(401, { detail: "Proxy login required" });
+      if (path === "/api/session" && !post && server.proxied) return Promise.resolve(new Response("<html>Sign in</html>", { status: 401 }));
       if (path === "/api/session" && !post) return server.down ? reply(502, { detail: "Bad gateway" }) : reply(200, server.session);
       if (path === "/api/session") {
         const body = JSON.parse(String(init?.body)) as { password: string };
@@ -157,12 +157,93 @@ describe("sign-in", () => {
     expect(screen.queryByLabelText("Password")).toBeNull();
   });
 
+  it("says that a sign-in is not known where a proxy answers the session read too, and keeps the form", async () => {
+    serve(signedOut);
+    show();
+    await screen.findByLabelText("Email");
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { status: 200 }))));
+    await submit(password);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Not known whether you were signed in: something between this page and the tool answered HTTP 200."));
+    expect(pages()).toBeNull();
+  });
+
+  it("does not take a proxy's 401 for a sign-in that ended", async () => {
+    const server = serve(signedIn);
+    show();
+    await waitFor(() => expect(pages()).toBeTruthy());
+    const asked = server.requests.length;
+    const served = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html>Sign in</html>", { status: 401 }))));
+    await act(() => getJson("/api/status").catch(() => undefined));
+    vi.stubGlobal("fetch", served);
+    expect(server.requests.length).toBe(asked);
+    expect(pages()).toBeTruthy();
+  });
+
   it("signs out to the form", async () => {
     const server = serve(signedIn);
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(screen.getByLabelText("Password")).toBeTruthy());
     expect(server.requests).toContain("POST /api/session/end");
+    expect(pages()).toBeNull();
+  });
+
+  // A proxy answers the write in place of the app, which took it or never got it.
+  const answeredByProxy = (path: string, reply: () => Response, took: boolean) => {
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url !== path || init?.method !== "POST") return app(url, init);
+      return took ? app(url, init).then(reply) : Promise.resolve(reply());
+    });
+  };
+
+  it.each(PROXY_REPLIES)("shows the form where a sign-out that lost its answer to %s ended the session", async (_name, reply) => {
+    serve(signedIn);
+    show();
+    await screen.findByRole("button", { name: "Sign out" });
+    answeredByProxy("/api/session/end", reply, true);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(screen.getByLabelText("Password")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a sign-out is not known where the session still stands", async (_name, reply, reason) => {
+    serve(signedIn);
+    show();
+    await screen.findByRole("button", { name: "Sign out" });
+    answeredByProxy("/api/session/end", reply, false);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(`Not known whether you were signed out: ${reason}.`));
+    expect(pages()).toBeTruthy();
+  });
+
+  it("says that a sign-out the app refused failed", async () => {
+    serve(signedIn);
+    show();
+    await screen.findByRole("button", { name: "Sign out" });
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === "/api/session/end" ? reply(500, { detail: "The session could not be ended" }) : app(url, init)));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Sign out failed: The session could not be ended"));
+  });
+
+  it.each(PROXY_REPLIES)("lets the user in where a sign-in that lost its answer to %s was made", async (_name, reply) => {
+    serve(signedOut);
+    show();
+    await screen.findByLabelText("Email");
+    answeredByProxy("/api/session", reply, true);
+    await submit(password);
+    await waitFor(() => expect(pages()).toBeTruthy());
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a sign-in is not known where the session still shows signed out", async (_name, reply, reason) => {
+    serve(signedOut);
+    show();
+    await screen.findByLabelText("Email");
+    answeredByProxy("/api/session", reply, false);
+    await submit(password);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(`Not known whether you were signed in: ${reason}.`));
     expect(pages()).toBeNull();
   });
 

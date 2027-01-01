@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { MERGE, MERGE_FAIL, OUT, SMALL } from "./env";
 import {
+  APP,
   candidatesOf,
   cards,
   countMergePosts,
@@ -98,8 +99,8 @@ async function stoppedRun(page: Page, reload: boolean): Promise<void> {
   let reloading = reload;
   let release = () => {};
   if (reload) {
-    await page.route("**/api/refresh", (route) => route.fulfill({ status: 503, json: { detail: { state: "loading", error: null } } }));
-    await page.route("**/api/store", (route) => (reloading ? route.fulfill({ json: LOADING_STORE }) : route.continue()));
+    await page.route("**/api/refresh", (route) => route.fulfill({ headers: APP, status: 503, json: { detail: { state: "loading", error: null } } }));
+    await page.route("**/api/store", (route) => (reloading ? route.fulfill({ headers: APP, json: LOADING_STORE }) : route.continue()));
     await interceptionReady(page);
   } else {
     release = await holdRoute(page, "**/api/candidates*");
@@ -200,8 +201,8 @@ test.describe("merge flow on the dry-run stub", () => {
     await expect(page.getByTestId("merge-headline")).toHaveText("Simulated merge completed");
 
     let reloading = true;
-    await page.route("**/api/refresh", (route) => route.fulfill({ json: LOADING_STORE }));
-    await page.route("**/api/store", (route) => (reloading ? route.fulfill({ json: LOADING_STORE }) : route.continue()));
+    await page.route("**/api/refresh", (route) => route.fulfill({ headers: APP, json: LOADING_STORE }));
+    await page.route("**/api/store", (route) => (reloading ? route.fulfill({ headers: APP, json: LOADING_STORE }) : route.continue()));
     await interceptionReady(page);
     let searches = 0;
     page.on("request", (request) => {
@@ -237,9 +238,9 @@ test.describe("merge flow on the dry-run stub", () => {
 
     let reloading = true;
     await page.route("**/api/merge", (route) =>
-      route.request().method() === "POST" ? route.fulfill({ status: 503, json: { detail: { state: "loading", error: null } } }) : route.continue(),
+      route.request().method() === "POST" ? route.fulfill({ headers: APP, status: 503, json: { detail: { state: "loading", error: null } } }) : route.continue(),
     );
-    await page.route("**/api/store", (route) => (reloading ? route.fulfill({ json: LOADING_STORE }) : route.continue()));
+    await page.route("**/api/store", (route) => (reloading ? route.fulfill({ headers: APP, json: LOADING_STORE }) : route.continue()));
     await interceptionReady(page);
     await dialog(page).getByRole("button", { name: "Simulate merge" }).click();
     await expect(page.getByTestId("store-panel")).toBeVisible();
@@ -258,6 +259,19 @@ test.describe("merge flow on the dry-run stub", () => {
     await expect(sort).toHaveValue("faces");
     await page.getByTestId("merge-note").getByRole("button", { name: "Dismiss" }).click();
     await expect(page.getByTestId("merge-note")).toHaveCount(0);
+  });
+
+  test("a merge start answered without the app's header is not taken as answered", async ({ page }) => {
+    const anchor = await firstPersonId(SMALL);
+    await openAll(page, SMALL, anchor);
+    await page.locator('[data-index="0"]').click();
+    await page.keyboard.press("m");
+    await page.route("**/api/merge", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 202, json: { run_id: "1" } }) : route.continue()));
+    await interceptionReady(page);
+    await dialog(page).getByRole("button", { name: "Simulate merge" }).click();
+    await expect(page.getByTestId("merge-refusal")).toHaveText(
+      "Not known whether the merge started: something between this page and the tool answered HTTP 202. Check the recent runs before you try again.",
+    );
   });
 
   test("Esc clears the selection first, and with nothing selected returns to the people browser", async ({ page }) => {

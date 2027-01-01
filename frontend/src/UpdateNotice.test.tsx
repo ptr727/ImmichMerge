@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import UpdateNotice from "./UpdateNotice";
+import { FROM_APP } from "./testStubs";
 import { POLL_MS, usePolled } from "./usePolled";
 
 const SENTENCE = "ImmichMerge was updated. Reload this page to use the new version.";
@@ -32,8 +33,8 @@ function serve(...versions: (string | undefined | null)[]) {
     const version = versions[Math.min(next++, versions.length - 1)];
     return Promise.resolve(
       version === null
-        ? { ok: false, status: 502, text: () => Promise.resolve("{}") }
-        : { ok: true, status: 200, json: () => Promise.resolve({ tool: { version } }) },
+        ? { headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve("{}") }
+        : { headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve({ tool: { version } }) },
     );
   });
 }

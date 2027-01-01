@@ -3,6 +3,7 @@ import { ApiError, faceUrl, getJson, isAbort, messageOf, postJson, readCurrentRu
 import ContactSheet from "./ContactSheet";
 import { CheckIcon, WarnIcon } from "./icons";
 import { useCurrentRunPolling, usePersonName } from "./hooks";
+import { followStart, inMode, sameItems } from "./lostStart";
 import {
   buildRequest,
   changeText,
@@ -90,7 +91,16 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     setSending(true);
     setRefusal(null);
     setHeld(false);
-    postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode, info.change, info.foundBy)).then(onStarted, (error: unknown) => {
+    const request = buildRequest(info.anchorId, chosen, mode, info.change, info.foundBy);
+    const sent = postJson<MergeRun>("/api/merge", request);
+    const asked = (run: ActiveRun): boolean =>
+      run.kind === "merge" &&
+      run.anchor_id === request.anchor_id &&
+      inMode(run, mode.dryRun) &&
+      sameItems([run.merged, run.failed, run.not_attempted, run.in_flight, run.unsent], [...request.person_ids, ...request.face_ids]) &&
+      (run.anchor_update?.name ?? null) === (request.name ?? null) &&
+      (run.anchor_update?.hide ?? false) === (request.hide ?? false);
+    followStart(sent, "the merge", asked, otherRunText).then(onStarted, (error: unknown) => {
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });
       if (error instanceof ApiError && error.status === 503) onNotReady?.();

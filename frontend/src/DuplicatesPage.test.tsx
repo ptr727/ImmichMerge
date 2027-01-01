@@ -1891,14 +1891,14 @@ describe("Duplicates grid results", () => {
     server.refusal = "the disk is full";
     type("s");
     type("d");
-    await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("1 of 2 not saved."));
+    await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("1 of 2 to check."));
     const named = (n: number) => `Photos ${pair(n).first.slice(-6)} and ${pair(n).second.slice(-6)}`;
     const show = () => fireEvent.click(screen.getByRole("button", { name: "Show that pair" }), { detail: 1 });
     show();
     expect(focused()).toBe(keyOf(1));
     show();
     expect(focused()).toBe(keyOf(2));
-    expect(screen.getByTestId("unsaved").textContent).toContain(`2 of 2 not saved. ${named(2)}`);
+    expect(screen.getByTestId("unsaved").textContent).toContain(`2 of 2 to check. ${named(2)}`);
     show();
     expect(focused()).toBe(keyOf(1));
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));

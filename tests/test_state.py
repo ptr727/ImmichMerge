@@ -789,8 +789,11 @@ def test_the_record_pages_by_id_and_names_its_newest(tmp_path: Path) -> None:
 
 
 def test_the_newest_dismissal_of_each_photo_gives_its_answer_in_one_read(tmp_path: Path) -> None:
-    def dismissal(asset_id: str, answer: str | None, action: state.DecisionAction = "dismiss") -> state.Decision:
-        return state.Decision("turn", action, {"asset_id": asset_id, "answer": answer}, "page")
+    def dismissal(
+        asset_id: str, answer: str | None, action: state.DecisionAction = "dismiss", fingerprint: str | None = None
+    ) -> state.Decision:
+        detail = {"asset_id": asset_id, "answer": answer, "edits_fingerprint": fingerprint}
+        return state.Decision("turn", action, detail, "page")
 
     with state._writing(tmp_path) as conn:  # pyright: ignore[reportPrivateUsage]
         state.record_decisions(
@@ -799,7 +802,7 @@ def test_the_newest_dismissal_of_each_photo_gives_its_answer_in_one_read(tmp_pat
             [
                 dismissal(ASSET_A, "upright"),
                 dismissal(ASSET_A, None, "restore"),
-                dismissal(ASSET_A, "unclear"),
+                dismissal(ASSET_A, "unclear", fingerprint="newest"),
                 dismissal(ASSET_B, "upright"),
                 dismissal(ASSET_B, None, "restore"),
                 dismissal(ASSET_C, None),
@@ -808,7 +811,7 @@ def test_the_newest_dismissal_of_each_photo_gives_its_answer_in_one_read(tmp_pat
 
     found = state.dismiss_answers(user_state(tmp_path), [ASSET_A, ASSET_B, ASSET_C, ASSET_A])
 
-    assert found == {ASSET_A: "unclear", ASSET_B: "upright"}
+    assert found == {ASSET_A: ("unclear", "newest"), ASSET_B: ("upright", None)}
     assert state.dismiss_answers(user_state(tmp_path), []) == {}
 
 

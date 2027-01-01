@@ -111,21 +111,21 @@ for (const size of sizes) {
       const take = (state: string) => shot(page, size.name, theme, state);
 
       // Startup states come from interception, because the stub is ready before a page can load.
-      await page.route("**/api/store", (route) => route.fulfill({ json: storeBody("loading", null) }));
+      await page.route("**/api/store", (route) => route.fulfill({ headers: APP, json: storeBody("loading", null) }));
       await page.goto(`${SMALL}/#/workbench`);
       await page.getByTestId("store-panel").waitFor();
       await settle(page, problems);
       await take("01-startup-indexing");
       await page.unroute("**/api/store");
 
-      await page.route("**/api/store", (route) => route.fulfill({ json: storeBody("unconfigured", "No face source is wired into this build.") }));
+      await page.route("**/api/store", (route) => route.fulfill({ headers: APP, json: storeBody("unconfigured", "No face source is wired into this build.") }));
       await page.goto(`${SMALL}/#/workbench`);
       await page.getByText("The face store is not configured").waitFor();
       await settle(page, problems);
       await take("02-unconfigured");
       await page.unroute("**/api/store");
 
-      await page.route("**/api/store", (route) => route.fulfill({ json: storeBody("error", "Could not connect to the database: connection refused") }));
+      await page.route("**/api/store", (route) => route.fulfill({ headers: APP, json: storeBody("error", "Could not connect to the database: connection refused") }));
       await page.goto(`${SMALL}/#/workbench`);
       await page.getByText("Loading the face store failed").waitFor();
       await settle(page, problems);
@@ -226,7 +226,7 @@ for (const size of sizes) {
       await take("14-empty");
       await page.unroute("**/api/candidates?anchor=**");
 
-      await page.route("**/api/candidates?anchor=**", (route) => route.fulfill({ status: 500, body: "boom" }));
+      await page.route("**/api/candidates?anchor=**", (route) => route.fulfill({ headers: APP, status: 500, body: "boom" }));
       await page.reload();
       await page.getByTestId("candidates-error").waitFor();
       await settle(page, problems);
@@ -321,8 +321,8 @@ for (const size of sizes) {
         finished_at: stamp,
       });
       let finished = false;
-      await page.route("**/api/merge", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 202, json: mid }) : route.continue()));
-      await page.route("**/api/merge/9001", (route) => route.fulfill({ json: finished ? partial : mid }));
+      await page.route("**/api/merge", (route) => (route.request().method() === "POST" ? route.fulfill({ headers: APP, status: 202, json: mid }) : route.continue()));
+      await page.route("**/api/merge/9001", (route) => route.fulfill({ headers: APP, json: finished ? partial : mid }));
       await dialog.getByRole("button", { name: /^Merge \d+ people/ }).click();
       await page.getByTestId("merge-progress-bar").waitFor();
       await settle(page, problems);
@@ -347,7 +347,7 @@ for (const size of sizes) {
       await settle(page, problems);
       await take("26-status-recent-merges");
 
-      await page.route("**/api/store", (route) => route.fulfill({ json: storeBody("cancelled", null) }));
+      await page.route("**/api/store", (route) => route.fulfill({ headers: APP, json: storeBody("cancelled", null) }));
       await page.goto(`${SMALL}/#/workbench`);
       await page.getByText("Loading was cancelled").waitFor();
       await settle(page, problems);
@@ -440,7 +440,7 @@ for (const size of sizes) {
 
       // The apply and undo shots serve their run documents, so the small stub's queue is left as it was.
       await page.route("**/api/face-settings", (route) =>
-        route.fulfill({ json: { settings: [], queues: [{ name: "faceDetection", active: 1, waiting: 12, paused: false, running: true }], recognition_running: true, links: null, errors: [] } }),
+        route.fulfill({ headers: APP, json: { settings: [], queues: [{ name: "faceDetection", active: 1, waiting: 12, paused: false, running: true }], recognition_running: true, links: null, errors: [] } }),
       );
       await useTheme(page, theme, { live: true });
       // The reload reads the status again in live mode.
@@ -470,8 +470,8 @@ for (const size of sizes) {
         { ...planned[3], outcome: "refused", detail: "Immich answered 400: Editing is not supported for this asset" },
       ]);
       let served: object = running;
-      await page.route("**/api/orientation/apply", (route) => route.fulfill({ status: 202, json: running }));
-      await page.route("**/api/merge/41", (route) => route.fulfill({ json: served }));
+      await page.route("**/api/orientation/apply", (route) => route.fulfill({ headers: APP, status: 202, json: running }));
+      await page.route("**/api/merge/41", (route) => route.fulfill({ headers: APP, json: served }));
       await page.getByRole("dialog", { name: "Confirm turns" }).getByRole("button", { name: "Apply 4 turns" }).click();
       await orientationRun(page).waitFor();
       await settle(page, problems);
@@ -528,7 +528,7 @@ for (const size of sizes) {
           fixed(6, [face(5, false, true)], { ready: false, redraw_expired: true }),
         ],
       };
-      await page.route("**/api/orientation/fixed?**", (route) => route.fulfill({ json: listed }));
+      await page.route("**/api/orientation/fixed?**", (route) => route.fulfill({ headers: APP, json: listed }));
       await page.reload();
       await page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: "Fixed photos" }).click();
       await page.getByTestId("fixed-grid").waitFor();
@@ -543,7 +543,7 @@ for (const size of sizes) {
       await page.unroute("**/api/orientation/fixed?**");
 
       await page.route("**/api/orientation/suspects?**", (route) =>
-        route.fulfill({ json: { total: 0, counts: { source: { duplicates: 0, clip: 0, rotation: 0, import: 0, search: 0, flag: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } }, suspects: [] } }),
+        route.fulfill({ headers: APP, json: { total: 0, counts: { source: { duplicates: 0, clip: 0, rotation: 0, import: 0, search: 0, flag: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } }, suspects: [] } }),
       );
       await page.reload();
       await page.getByTestId("suspects-empty").waitFor();
@@ -553,7 +553,7 @@ for (const size of sizes) {
       await take("32-orientation-empty");
       await page.unroute("**/api/orientation/suspects?**");
 
-      await page.route("**/api/orientation/suspects?**", (route) => route.fulfill({ status: 503, json: { detail: "IMMICHMERGE_DATABASE_URL is not set" } }));
+      await page.route("**/api/orientation/suspects?**", (route) => route.fulfill({ headers: APP, status: 503, json: { detail: "IMMICHMERGE_DATABASE_URL is not set" } }));
       await page.goto(`${SMALL}/#/status`);
       await page.goto(`${SMALL}/#/orientation`);
       await page.reload();
@@ -583,9 +583,9 @@ for (const size of sizes) {
       let held = { ...document };
       let waiting: typeof pairs = [];
       let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: null as number | null, skipped: 0, waiting_for: [] as string[], error: null, started_at: null, ended_at: null };
-      await page.route("**/api/analysis", (route) => route.fulfill({ json: analysis }));
-      await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
-      await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs: waiting } }));
+      await page.route("**/api/analysis", (route) => route.fulfill({ headers: APP, json: analysis }));
+      await page.route("**/api/duplicates", (route) => route.fulfill({ headers: APP, json: held }));
+      await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ headers: APP, json: { pairs: waiting } }));
       await page.route("**/api/duplicates/answers", (route) =>
         route.fulfill({
           headers: APP,
@@ -650,11 +650,11 @@ for (const size of gridSizes) {
       const assets = [...new Set(found.candidates.map((candidate) => candidate.best_face.asset_id))];
       const pairs = Array.from({ length: Math.floor(assets.length / 2) }, (_, at) => ({ first: assets[2 * at], second: assets[2 * at + 1], first_size: [4000, 3000], second_size: [2000, 1500] })).slice(0, 12);
       const held = { run: "shot", state: "finished", done: pairs.length, total: pairs.length, queued: pairs.length, skipped: {}, error: null, started_at: null, ended_at: null, limit: 300, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs.length };
-      await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
-      await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs } }));
+      await page.route("**/api/duplicates", (route) => route.fulfill({ headers: APP, json: held }));
+      await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ headers: APP, json: { pairs } }));
       await page.route("**/api/duplicates/answers", (route) => {
         const sent = route.request().postDataJSON() as { first: string; second: string; answer: string };
-        if (sent.answer === "different") return route.fulfill({ status: 500, headers: APP, json: { detail: "the disk is full" } });
+        if (sent.answer === "different") return route.fulfill({ headers: APP, status: 500, json: { detail: "the disk is full" } });
         const verdicts = { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } };
         const skipped = sent.answer === "skip";
         return route.fulfill({ headers: APP, json: { ...sent, category: skipped ? null : "resized", verdicts: skipped ? null : verdicts, superseded_by: null } });

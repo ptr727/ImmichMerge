@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ARROWS, Arrow, Kbd, LayoutSwitch, Progress, answerButton, refuseRepeat, useStoredLayout, type Layout } from "./answerParts";
-import { DUPLICATES_EXPORT_URL, ApiError, ProxyError, answerDuplicate, assetUrl, findDuplicates, fullAssetUrl, immichLink, isAbort, isNotFound, messageOf, readDuplicateQueue, readDuplicates, stopDuplicates } from "./api";
+import { DUPLICATES_EXPORT_URL, ApiError, ProxyError, answerDuplicate, assetUrl, findDuplicates, fullAssetUrl, immichLink, isAbort, isNotFound, messageOf, notKnown, readDuplicateQueue, readDuplicates, stopDuplicates } from "./api";
 import {
   EMPTY_MEMORY,
   PASS_MAX,
@@ -62,8 +62,7 @@ const SHIFT_MS = 600;
 const HINT_MS = 4000;
 // How long after a save is given up on its answer is still listened for.
 const LATE_MS = 60_000;
-const notKnown = (error?: unknown) =>
-  `Not known to be saved: ${error instanceof ProxyError ? `something between this page and the tool answered HTTP ${error.status}` : "the server did not answer"}. Press an answer again.`;
+const notSaved = (error?: unknown) => `${notKnown("to be saved", error)} Press an answer again.`;
 
 const STILL_SAVING = "This answer is still being saved.";
 const NOT_TAKEN_SAVING = "Not taken: this pair's answer is still being saved.";
@@ -196,7 +195,7 @@ export function useDuplicatesSession(): DuplicatesSession {
         late = true;
         mark(key, number, outcome);
         const stored = sent.current.get(key)?.some((one) => one.press === number && one.outcome === "stored");
-        ended(stored ? null : { gone: false, dismissed: false, text: notKnown(error), unknown: true });
+        ended(stored ? null : { gone: false, dismissed: false, text: notSaved(error), unknown: true });
       };
 
       const cancel = new AbortController();
@@ -242,7 +241,7 @@ export function useDuplicatesSession(): DuplicatesSession {
             if (error instanceof ProxyError) {
               setSaves((previous) => {
                 const failure = previous.failures.get(key);
-                return failure?.press === number ? { ...previous, failures: new Map(previous.failures).set(key, { ...failure, text: notKnown(error) }) } : previous;
+                return failure?.press === number ? { ...previous, failures: new Map(previous.failures).set(key, { ...failure, text: notSaved(error) }) } : previous;
               });
             }
             return;
@@ -791,7 +790,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const find = () => start(findDuplicates, "Finding pairs");
+  const find = () => start(findDuplicates, "Finding pairs", "the search");
 
   const blocked = exportBlocked(doc);
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
@@ -887,9 +886,9 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     notice !== undefined ? (
       <div className="flex min-w-0 items-center gap-2" data-testid="unsaved">
         <span role="alert" className="line-clamp-3 min-w-0 text-xs leading-4 text-bad-fg sm:line-clamp-2 sm:text-sm" title={`Photos ${shortId(notice[1].pair.first)} and ${shortId(notice[1].pair.second)}: ${told(...notice)}`}>
-          {untold.length > 1 && `${namedAt + 1} of ${untold.length} not saved. `}Photos {shortId(notice[1].pair.first)} and {shortId(notice[1].pair.second)}: {told(...notice)}
+          {untold.length > 1 && `${namedAt + 1} of ${untold.length} to check. `}Photos {shortId(notice[1].pair.first)} and {shortId(notice[1].pair.second)}: {told(...notice)}
         </span>
-        <button type="button" className={`${buttonClass} shrink-0`} title="Go to this pair, and from it to the next one not saved" onClick={showNext}>
+        <button type="button" className={`${buttonClass} shrink-0`} title="Go to this pair, and from it to the next one to check" onClick={showNext}>
           Show that pair
         </button>
         <button type="button" className={`${buttonClass} shrink-0`} title="Hide this message" onClick={() => dismiss(...notice)}>

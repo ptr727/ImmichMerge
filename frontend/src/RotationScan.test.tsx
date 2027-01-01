@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RotationScan from "./RotationScan";
 import { SETTLE_MS } from "./ScanControls";
-import { ROTATION_IDLE } from "./testStubs";
+import { FROM_APP, ROTATION_IDLE } from "./testStubs";
 import type { RotationScanState } from "./types";
 import { SCAN_IDLE_POLL_MS, SCAN_POLL_MS, START_TIMEOUT_MS } from "./useScanPoll";
 
@@ -20,7 +20,7 @@ function serve(initial: RotationScanState) {
   let holdingPost = false;
   let releasePost: ((refused?: { status: number; detail: string }) => void) | null = null;
   let release: ((late: RotationScanState) => void) | null = null;
-  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  const answer = (status: number, body: unknown) => Promise.resolve({ headers: FROM_APP, ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -28,7 +28,7 @@ function serve(initial: RotationScanState) {
       calls.push(`${method} ${url}`);
       if (method === "POST") bodies.push(String(init?.body));
       if (method === "POST" && faults.startLost) return Promise.reject(new TypeError("Failed to fetch"));
-      if (method === "GET" && faults.readFails) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve("Bad Gateway") });
+      if (method === "GET" && faults.readFails) return Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve("Bad Gateway") });
       if (method === "POST" && holdingPost) {
         holdingPost = false;
         return new Promise((resolve) => {
@@ -37,7 +37,7 @@ function serve(initial: RotationScanState) {
       }
       if (method === "POST" && refusal !== null) {
         if (refusal.detail !== null) return answer(refusal.status, { detail: refusal.detail });
-        return Promise.resolve({ ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
+        return Promise.resolve({ headers: FROM_APP, ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
       }
       if (method === "GET" && holding) {
         holding = false;
@@ -104,6 +104,27 @@ describe("RotationScan", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["takes the message of a lost start away where the next read shows that the scan ran and ended", "lost", "ran", false],
+    ["keeps the message of a lost start where the next read shows nothing new", "lost", "unchanged", true],
+    ["keeps the message of a refused start where the next read shows that a scan ran and ended", "refused", "ran", true],
+  ])("%s", async (_name, start, after, kept) => {
+    const server = serve(ROTATION_IDLE);
+    const changed = vi.fn();
+    render(<RotationScan onChanged={changed} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Idle"));
+    if (start === "lost") server.faults.startLost = true;
+    else server.refuse(503, "The model file is missing");
+    if (after === "ran") server.set({ ...ROTATION_IDLE, run: "one", state: "finished", done: 2, total: 2, added: 1 });
+    const reads = () => server.calls.filter((call) => call.startsWith("GET")).length;
+    const before = reads();
+    fireEvent.click(button("Start rotation scan"));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => {});
+    expect(changed.mock.calls.length).toBe(after === "ran" ? 1 : 0);
+    expect(screen.queryByTestId("rotation-request-error") !== null).toBe(kept);
+  });
+
   describe("where Start is clicked before any read has succeeded", () => {
     const FINISHED: RotationScanState = { ...ROTATION_IDLE, run: "one", state: "finished", done: 2, total: 2, added: 1 };
 
@@ -136,6 +157,8 @@ describe("RotationScan", () => {
       fireEvent.click(button("Start rotation scan"));
       await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
       expect(changed).toHaveBeenCalledTimes(1);
+      // With no read before the press, this one cannot show that the scan it names is the one sent.
+      if (kind === "lost") expect(screen.getByTestId("rotation-request-error").textContent).toContain("Not known whether the rotation scan started");
     });
 
     it("reports no end where the start was refused", async () => {

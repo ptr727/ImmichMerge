@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUSPECT_QUERY, type ReviewEntry } from "./SuspectCard";
 import OrientationPage, { useOrientationSession, useSuspects } from "./OrientationPage";
 import { suspectAt } from "./walk";
-import { ROTATION_IDLE, TurnsServer, sizeImage, sizedObserver } from "./testStubs";
+import { FROM_APP, PROXY_REPLIES, ROTATION_IDLE, TurnsServer, proxied, sizeImage, sizedObserver } from "./testStubs";
 import type { ActiveRun, OrientationRun, Suspect, SuspectSource, SuspectStatus } from "./types";
 
 function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
@@ -30,6 +30,9 @@ function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
     ...patch,
   };
 }
+
+// A dismiss body for the photos as their cards showed them.
+const carded = (...ns: number[]) => ({ items: ns.map((n) => ({ asset_id: suspect(n).asset_id, edits_fingerprint: suspect(n).edits_fingerprint })) });
 
 interface Server {
   queue: Suspect[];
@@ -59,7 +62,7 @@ const MOVED_ON = "The photo's answer was not changed, since the photo moved on."
 
 function serve(queue: Suspect[]): Server {
   const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, ended: null, rotation: ROTATION_IDLE, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
-  const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  const answer = (body: unknown) => Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -74,7 +77,7 @@ function serve(queue: Suspect[]): Server {
             const sent = body as unknown as { asset_id: string; answer: "upright" | "unclear" | 90 | 180 | 270; edits_fingerprint: string };
             const { asset_id, answer: next, edits_fingerprint } = sent;
             if (server.queue.some((item) => item.asset_id === asset_id && item.edits_fingerprint !== edits_fingerprint)) {
-              return Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ detail: MOVED_ON }), text: () => Promise.resolve(JSON.stringify({ detail: MOVED_ON })) });
+              return Promise.resolve({ headers: FROM_APP, ok: false, status: 409, json: () => Promise.resolve({ detail: MOVED_ON }), text: () => Promise.resolve(JSON.stringify({ detail: MOVED_ON })) });
             }
             const status: SuspectStatus = typeof next === "number" ? "pending" : "dismissed";
             server.queue = server.queue.map((item) => (item.asset_id === asset_id ? { ...item, status, dismiss_answer: typeof next === "number" ? null : next } : item));
@@ -91,19 +94,21 @@ function serve(queue: Suspect[]): Server {
         }
         const answerPost = () => {
           const target: SuspectStatus = parsed.pathname.endsWith("/dismiss") ? "dismissed" : "pending";
-          if (server.refuse) {
-            const skipped = body.asset_ids.map((id) => ({ asset_id: id, status: server.queue.find((item) => item.asset_id === id)?.status ?? null }));
-            return answer({ changed: [], skipped });
-          }
-          const changed = body.asset_ids.filter((id) => server.queue.some((item) => item.asset_id === id));
+          // A dismissal names the edits each card showed, and one of other edits is skipped.
+          const items = (body as unknown as { items?: { asset_id: string; edits_fingerprint: string }[] }).items;
+          const ids = items?.map((item) => item.asset_id) ?? body.asset_ids;
+          const statusOf = (id: string) => ({ asset_id: id, status: server.queue.find((item) => item.asset_id === id)?.status ?? null });
+          if (server.refuse) return answer({ changed: [], skipped: ids.map(statusOf) });
+          const moved = (id: string) => items?.some((sent) => sent.asset_id === id && server.queue.some((item) => item.asset_id === id && item.edits_fingerprint !== sent.edits_fingerprint));
+          const changed = ids.filter((id) => server.queue.some((item) => item.asset_id === id) && !moved(id));
           server.queue = server.queue.map((item) => (changed.includes(item.asset_id) ? { ...item, status: target, dismiss_answer: target === "dismissed" ? (body.answer ?? "upright") : null } : item));
-          return answer({ changed, skipped: [] });
+          return answer({ changed, skipped: ids.filter((id) => !changed.includes(id)).map(statusOf) });
         };
         return server.postGate === null ? answerPost() : server.postGate.then(answerPost);
       }
       if (server.ended !== null && parsed.pathname === `/api/merge/${server.ended.run_id}`) return answer(server.ended);
       if (parsed.pathname.startsWith("/api/merge/")) {
-        return server.run === null ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
+        return server.run === null ? Promise.resolve({ headers: FROM_APP, ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
       }
       if (parsed.pathname === "/api/orientation/fixed") return answer({ total: 0, assets: [] });
       if (parsed.pathname === "/api/orientation/rotation") return answer(server.rotation);
@@ -117,7 +122,7 @@ function serve(queue: Suspect[]): Server {
     }),
   );
   const answerRead = (parsed: URL) => {
-    if (server.failReads !== null) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve(JSON.stringify({ detail: server.failReads })) });
+    if (server.failReads !== null) return Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve(JSON.stringify({ detail: server.failReads })) });
     const status = parsed.searchParams.get("status");
     const source = parsed.searchParams.get("source");
     const chosen = server.queue.filter((item) => (status === null || item.status === status) && (source === null || item.source === source));
@@ -137,9 +142,9 @@ function serve(queue: Suspect[]): Server {
   return server;
 }
 
-function Harness({ onApply = () => {}, onUndo = () => {}, shown = true, confirming = false }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean; confirming?: boolean }) {
+function Harness({ onApply = () => {}, onUndo = () => {}, shown = true, confirming = false, lostStarts = 0 }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean; confirming?: boolean; lostStarts?: number }) {
   const session = useOrientationSession();
-  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} confirming={confirming} /> : <p>elsewhere</p>;
+  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} confirming={confirming} lostStarts={lostStarts} /> : <p>elsewhere</p>;
 }
 
 function Toggle() {
@@ -261,7 +266,7 @@ describe("useSuspects reading again", () => {
     const { result, rerender } = renderHook(({ version }) => useSuspects(DEFAULT_SUSPECT_QUERY, version), { initialProps: { version: 0 } });
     await waitFor(() => expect(result.current.total).toBe(250));
     const real = globalThis.fetch;
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') })));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') })));
     rerender({ version: 1 });
     await waitFor(() => expect(result.current.error).toBe("Away"));
     vi.stubGlobal("fetch", real);
@@ -449,14 +454,133 @@ describe("OrientationPage", () => {
     press(1, "1");
     press(1, "Enter");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id] } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(1) }]);
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
     expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it.");
 
     press(2, "1");
     fireEvent.click(within(card(2)).getByRole("button", { name: "Keep as is" }));
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
-    expect(server.posts[1]).toEqual({ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id] } });
+    expect(server.posts[1]).toEqual({ url: "/api/orientation/dismiss", body: carded(2) });
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a dismissal is not known to be saved, and reads the queue again", async (_name, reply, reason) => {
+    const server = serve([suspect(1), suspect(2)]);
+    proxied((url) => url === "/api/orientation/dismiss", reply);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    const reads = server.gets.length;
+    press(1, "1");
+    press(1, "Enter");
+    await waitFor(() => expect(failureText()).toContain(`Not known to be saved: ${reason}.`));
+    await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+  });
+
+  // The server takes the request, and a proxy answers in its place.
+  const answeredByProxy = (path: string) => {
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === path ? app(url, init).then(PROXY_REPLIES[0][1]) : app(url, init)));
+  };
+
+  it("counts a dismissal as made where the row read back after a lost answer shows it", async () => {
+    const server = serve([suspect(1), suspect(2)]);
+    answeredByProxy("/api/orientation/dismiss");
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    press(1, "1");
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it."));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    expect(server.queue[0].status).toBe("dismissed");
+  });
+
+  it.each([
+    ["gives the focus to the card taking its place where the row read back shows it made", "stored", 2],
+    ["leaves the focus on the card where the row read back shows it unchanged", "unchanged", 1],
+    ["leaves the focus on the card where the row cannot be read back", "unread", 1],
+  ])("after a lost dismissal, %s", async (_name, outcome, focused) => {
+    const server = serve([suspect(1), suspect(2)]);
+    if (outcome === "stored") answeredByProxy("/api/orientation/dismiss");
+    else proxied((url) => url === "/api/orientation/dismiss", PROXY_REPLIES[0][1]);
+    const sends = vi.spyOn(globalThis, "fetch");
+    const dismisses = () => sends.mock.calls.filter(([url]) => url === "/api/orientation/dismiss").length;
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    if (outcome === "unread") server.failReads = "Bad gateway";
+    const reads = server.gets.length;
+    act(() => card(1).focus());
+    press(1, "d");
+    await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(document.activeElement).toBe(card(focused)));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement).toBe(card(focused));
+    expect(screen.queryByTestId("answer-failure") === null).toBe(outcome === "stored");
+    // A card that stayed takes a key again, which a busy one refuses.
+    if (outcome === "stored") return;
+    press(1, "d");
+    await waitFor(() => expect(dismisses()).toBe(2));
+  });
+
+  it.each([
+    ["counts an unpair as made where the row read back after a lost answer shows the link gone", true],
+    ["keeps a lost unpair's message where the row still shows the link", false],
+  ])("%s", async (_name, stored) => {
+    const server = serve([suspect(1, { status: "fixed", undo: { change_id: 4 } }), suspect(3, { status: "partner fixed", paired: true, pair_asset_id: suspect(1).asset_id })]);
+    if (stored) answeredByProxy("/api/orientation/unpair");
+    else proxied((url) => url === "/api/orientation/unpair", PROXY_REPLIES[0][1]);
+    const app = globalThis.fetch;
+    // The app shows a row with no pair link as unpaired.
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      server.queue = server.queue.map((item) => ({ ...item, paired: item.pair_asset_id !== null }));
+      return app(url, init);
+    });
+    render(<Harness />);
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    const reads = server.gets.length;
+    fireEvent.click(within(card(3)).getByRole("button", { name: "Unpair" }));
+    await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    if (!stored) return expect(failureText()).toContain("Not known to be saved");
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+  });
+
+  it.each([
+    ["answered", false],
+    ["lost", true],
+  ])("says that a photo dismissed before stays dismissed where its unpair was %s", async (_name, lost) => {
+    const server = serve([suspect(1, { status: "fixed", undo: { change_id: 4 } }), suspect(3, { status: "partner fixed", paired: true, pair_asset_id: suspect(1).asset_id })]);
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url !== "/api/orientation/unpair") return app(url, init);
+      // Without its link the photo shows the answer it had before its partner was fixed.
+      const answered = app(url, init).then((response) => {
+        server.queue = server.queue.map((item, n) => (n === 1 ? { ...item, status: "dismissed", paired: false, dismiss_answer: "upright" } : item));
+        return response;
+      });
+      return lost ? answered.then(PROXY_REPLIES[0][1]) : answered;
+    });
+    render(<Harness />);
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    fireEvent.click(within(card(3)).getByRole("button", { name: "Unpair" }));
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. It is still dismissed. Enter or D restores it first."));
+    // The card shows it once the queue is read again.
+    await waitFor(() => expect(card(3).dataset.status).toBe("dismissed"));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+  });
+
+  it("counts a restore as made where the row read back after a lost answer shows it", async () => {
+    const server = serve([suspect(1, { status: "dismissed", dismiss_answer: "upright" }), suspect(2)]);
+    answeredByProxy("/api/orientation/restore");
+    render(<Harness />);
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Restored to pending."));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    expect(server.queue[0].status).toBe("pending");
   });
 
   it("has no Dismiss button, and a dismissed card offers Restore in place of Accept, naming Kept as is", async () => {
@@ -509,7 +633,7 @@ describe("OrientationPage", () => {
     if (how === "the button") fireEvent.click(button);
     else press(2, how);
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id], answer: "unclear" } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { ...carded(2), answer: "unclear" } }]);
 
     fireEvent.click(screen.getByRole("radio", { name: "Dismissed 1" }));
     await waitFor(() => expect(card(2)?.dataset.status).toBe("dismissed"));
@@ -530,7 +654,7 @@ describe("OrientationPage", () => {
     expect(within(card(1)).queryByRole("button", { name: "Can't tell" })).toBeNull();
     press(1, "x");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id], answer: "unclear" } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { ...carded(1), answer: "unclear" } }]);
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
     // The dismiss route drops the stored turn, so the page sends no removal of its own, which would record a second answer.
     expect(server.turns.writes.map((write) => write.url)).toEqual(["/api/orientation/turns"]);
@@ -559,7 +683,7 @@ describe("OrientationPage", () => {
     expect(picked()).toHaveLength(1);
     press(1, "1");
     press(1, "d");
-    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id] } }]));
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(1) }]));
   });
 
   it("dismisses with D with no turn picked, as a shortcut for Keep as is", async () => {
@@ -568,7 +692,7 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(card(2)).toBeTruthy());
     press(2, "d");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id] } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(2) }]);
   });
 
   it("dismisses with X, dropping the card's acceptance, and restores from the dismissed filter", async () => {
@@ -580,7 +704,7 @@ describe("OrientationPage", () => {
     expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
     press(1, "x");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
-    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id], answer: "unclear" } }]);
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { ...carded(1), answer: "unclear" } }]);
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
 
     fireEvent.click(screen.getByRole("radio", { name: "Dismissed 1" }));
@@ -679,10 +803,53 @@ describe("OrientationPage", () => {
     press(1, "d");
     await waitFor(() =>
       expect(failureText()).toBe(
-        "Photo 000001: Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again.",
+        "Photo 000001: Not saved: the photo or its pair partner changed. Answer again once it shows as it is now.",
       ),
     );
     await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
+  });
+
+  const changedPhoto = "Photo 000001: Not saved: the photo or its pair partner changed. Answer again once it shows as it is now.";
+  const dismissOf = (fingerprint: string) => ({ url: "/api/orientation/dismiss", body: { items: [{ asset_id: suspect(1).asset_id, edits_fingerprint: fingerprint }] } });
+
+  it("reads a photo again that changed since its card showed it, and dismisses it on the next press", async () => {
+    const server = serve([suspect(1), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, edits_fingerprint: "turned" } : item));
+    let openRead = () => {};
+    server.gate = new Promise<void>((resolve) => (openRead = resolve));
+    press(1, "d");
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    // Until the row is read back, the card takes no second press and no message shows.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    press(1, "d");
+    expect(server.posts).toHaveLength(1);
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    server.gate = null;
+    await act(async () => {
+      openRead();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(failureText()).toBe(changedPhoto));
+    await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
+    await waitFor(() => {
+      press(1, "d");
+      expect(server.posts).toEqual([dismissOf("fp-1"), dismissOf("turned")]);
+    });
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+  });
+
+  it("takes no stored answer for this one where the dismissed photo has other edits than its card", async () => {
+    const server = serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    server.queue = server.queue.map((item) => ({ ...item, status: "dismissed", dismiss_answer: "upright", edits_fingerprint: "turned" }));
+    press(1, "d");
+    await waitFor(() =>
+      expect(failureText()).toBe("Photo 000001: Not saved: the photo changed since its card showed it, and it was already dismissed as already upright. Enter or D restores it first."),
+    );
   });
 
   it("gives the focus on when a refused dismiss's read no longer lists the card", async () => {
@@ -732,7 +899,8 @@ describe("OrientationPage", () => {
     server.refuse = true;
     act(() => card(1).focus());
     press(1, "d");
-    await waitFor(() => expect(failureText()).toMatch(/^Photo 000001: Not changed/));
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     server.refuse = false;
     act(() => card(2).focus());
     press(2, "d");
@@ -1188,6 +1356,32 @@ describe("OrientationPage", () => {
     expect(card(2).dataset.shownTurn).toBe("0");
   });
 
+  it("reads the queue again after a run start lost its answer", async () => {
+    serve([suspect(1)]);
+    const app = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/orientation/suspects")) reads += 1;
+      return app(url, init);
+    });
+    const view = render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    const before = reads;
+    view.rerender(<Harness lostStarts={1} />);
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a turn is not known to be saved", async (_name, reply, reason) => {
+    serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    proxied((url, init) => url.startsWith("/api/orientation/turns") && init?.method === "POST", reply);
+    press(1, "2");
+    press(1, "Enter");
+    await screen.findByTestId("turns-failed");
+    expect(within(screen.getByTestId("turns-failed")).getByRole("alert").textContent).toBe(`What shows for the turn of Photo 000001 is the server's last answer. Not known to be saved: ${reason}.`);
+  });
+
   it("says a turn could not be saved, un-accepts its card, and gives the focus back when the message is dismissed", async () => {
     const server = serve([suspect(1)]);
     render(<Harness />);
@@ -1556,7 +1750,7 @@ describe("a run started elsewhere while the Orientation page is open", () => {
       vi.stubGlobal(
         "fetch",
         vi.fn((url: string, init?: RequestInit) =>
-          away && url.endsWith("/api/merge/9") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"The database is away"}') }) : real(url, init),
+          away && url.endsWith("/api/merge/9") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"The database is away"}') }) : real(url, init),
         ),
       );
       end(server);
@@ -1757,6 +1951,49 @@ describe("one photo at a time", () => {
     };
   };
 
+  it("reads a photo again that changed since its card showed it, and takes the answer on the next press", async () => {
+    const server = await open(queue(3));
+    server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, edits_fingerprint: "turned" } : item));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not saved: the photo or its pair partner changed."));
+    fireEvent.click(arrow("Previous photo"));
+    expect(shown()).toBe(id(1));
+    await waitFor(() => {
+      key("d");
+      expect(server.posts).toHaveLength(2);
+    });
+    expect(server.posts.map((post) => post.body)).toEqual(["fp-1", "turned"].map((edits_fingerprint) => ({ items: [{ asset_id: id(1), edits_fingerprint }] })));
+    await waitFor(() => expect(server.queue[0].status).toBe("dismissed"));
+  });
+
+  const ringed = () => screen.getByRole("button", { name: "Turn 90° clockwise (key 2)" }).getAttribute("aria-pressed");
+
+  it("reads back the row of a refused dismissal whose page no listing read covers any more, and drops its old pick", async () => {
+    const server = await open(queue(302));
+    const turned = { edits: [{ action: "rotate" as const, parameters: { angle: 90 } }], edits_fingerprint: "turned" };
+    key("2");
+    expect(ringed()).toBe("true");
+    // Changed, and listed pages away from the walk.
+    server.queue = [...server.queue.slice(1), { ...server.queue[0], ...turned }];
+    key("x");
+    await waitFor(() => expect(shown()).not.toBe(id(1)));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not saved: the photo or its pair partner changed."));
+    fireEvent.click(arrow("Previous photo"));
+    expect(shown()).toBe(id(1));
+    expect(photo()!.querySelector("img")!.getAttribute("src")).toContain("turned");
+    expect(ringed()).toBe("false");
+    key("Enter");
+    expect(shown()).toBe(id(1));
+    expect(server.posts).toHaveLength(1);
+    await waitFor(() => {
+      key("d");
+      expect(server.posts).toHaveLength(2);
+    });
+    expect(server.posts[1].body).toEqual({ items: [{ asset_id: id(1), edits_fingerprint: "turned" }] });
+    await waitFor(() => expect(server.queue[301].status).toBe("dismissed"));
+  });
+
   it("shows the grid until the layout is changed, keeps the choice, and keeps the photo in focus both ways", async () => {
     serve(queue(3));
     render(<Harness />);
@@ -1803,7 +2040,7 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
     expect(shown()).toBe(id(1));
     key("d");
-    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [id(1)] } }]));
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(1) }]));
     expect(shown()).toBe(id(2));
   });
 
@@ -1820,7 +2057,7 @@ describe("one photo at a time", () => {
     key("d", { repeat: true });
     expect(shown()).toBe(id(4));
     await waitFor(() => expect(server.posts).toHaveLength(2));
-    expect(server.posts.map((post) => post.body)).toEqual([{ asset_ids: [id(1)] }, { asset_ids: [id(3)], answer: "unclear" }]);
+    expect(server.posts.map((post) => post.body)).toEqual([carded(1), { ...carded(3), answer: "unclear" }]);
     await waitFor(() => expect(server.turns.held.map((turn) => turn.asset_id)).toEqual([id(2)]));
   });
 
@@ -1840,13 +2077,37 @@ describe("one photo at a time", () => {
     expect(button(/^Accept/).getAttribute("aria-disabled")).toBe("true");
   });
 
+  it.each([
+    ["counts a dismissal whose answer was lost where the row shows it stored", true],
+    ["keeps a lost dismissal's message where the row shows none", false],
+  ])("%s", async (_name, stored) => {
+    const server = await open(queue(3));
+    const real = globalThis.fetch;
+    const sent = vi.fn();
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/dismiss")) return real(url, init);
+      sent();
+      return stored ? real(url, init).then(PROXY_REPLIES[0][1]) : Promise.resolve(PROXY_REPLIES[0][1]());
+    });
+    key("d");
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+    if (stored) {
+      await waitFor(() => expect(screen.getByTestId("answer-progress").textContent).toContain("1 of 3 answered"));
+      await waitFor(() => expect(screen.queryByTestId("unsaved")).toBeNull());
+      expect(server.queue[0].status).toBe("dismissed");
+    } else {
+      await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Photo 000001: Not known to be saved: something between this page and the tool answered HTTP 504."));
+      expect(server.queue[0].status).toBe("pending");
+    }
+  });
+
   it("stays on its photo when a dismiss fails, names the failed one, and offers it first after the next answer", async () => {
     const server = await open(queue(3));
     const real = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
-        url.endsWith("/dismiss") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init),
+        url.endsWith("/dismiss") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init),
       ),
     );
     key("d");
@@ -1872,7 +2133,7 @@ describe("one photo at a time", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
-        init?.method !== undefined && url.includes("/turns") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"The store is busy"}') }) : real(url, init),
+        init?.method !== undefined && url.includes("/turns") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"The store is busy"}') }) : real(url, init),
       ),
     );
     key("2");
@@ -2013,7 +2274,7 @@ describe("one photo at a time", () => {
     load();
     expect(off(/^1 is already upright/)).toBe(false);
     fireEvent.click(button(/^1 is already upright/));
-    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [id(1)] } }]));
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: carded(1) }]));
     expect(shown()).toBe(id(2));
     expect(off(/^1 is already upright/)).toBe(true);
     press("d");
@@ -2102,7 +2363,7 @@ describe("one photo at a time", () => {
       vi.fn((url: string, init?: RequestInit) => {
         if (!url.includes("offset=100")) return real(url, init);
         reads += 1;
-        return away ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init);
+        return away ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init);
       }),
     );
     for (let step = 0; step < 99; step += 1) key("ArrowRight");
@@ -2195,6 +2456,23 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(photo()?.dataset.status).toBe("pending"));
   });
 
+  it("shows an answered unpair on the photo it holds where its row cannot be read", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    serve([suspect(1, { status: "partner fixed", pair_asset_id: id(2), paired: true })]);
+    const app = globalThis.fetch;
+    // The read of the row fails, while the queue under the filter is read and no longer lists the photo.
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      /[?&]status=(pending|dismissed)\b/.test(url) ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"The database is away"}') }) : app(url, init),
+    );
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("radio", { name: /^Partner fixed/ }));
+    await waitFor(() => expect(photo()?.dataset.status).toBe("partner fixed"));
+    fireEvent.click(button(/^Unpair/));
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Unpaired."));
+    expect(photo()?.dataset.status).toBe("pending");
+    expect(screen.queryByRole("button", { name: /^Unpair/ })).toBeNull();
+  });
+
   describe("after a live run", () => {
     const applied = (n: number, outcome: string, kind: "apply" | "undo"): OrientationRun =>
       ({
@@ -2243,7 +2521,7 @@ describe("one photo at a time", () => {
       key("b");
       const real = globalThis.fetch;
       vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
-        url.endsWith("/turns/remove") ? Promise.resolve({ ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
+        url.endsWith("/turns/remove") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
       );
       fireEvent.click(screen.getByRole("button", { name: "Remove answer" }));
       await screen.findByTestId("turns-failed");
@@ -2330,7 +2608,7 @@ describe("one photo at a time", () => {
         vi.fn((url: string, init?: RequestInit) => {
           if (!away || !url.includes("/suspects?")) return real(url, init);
           reads += 1;
-          return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+          return Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
         }),
       );
       server.queue = server.queue.slice(1);
@@ -2383,7 +2661,7 @@ describe("one photo at a time", () => {
       vi.fn((url: string, init?: RequestInit) =>
         url.endsWith("/dismiss")
           ? new Promise((resolve) => {
-              fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+              fail = () => resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
             })
           : real(url, init),
       ),
@@ -2406,7 +2684,7 @@ describe("one photo at a time", () => {
       vi.fn((url: string, init?: RequestInit) =>
         url.endsWith("/dismiss")
           ? new Promise((resolve) => {
-              fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+              fail = () => resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
             })
           : real(url, init),
       ),
@@ -2479,7 +2757,7 @@ describe("one photo at a time", () => {
       vi.fn((url: string, init?: RequestInit) =>
         url.endsWith("/dismiss")
           ? new Promise((resolve) => {
-              fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+              fail = () => resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
             })
           : real(url, init),
       ),
@@ -2500,7 +2778,7 @@ describe("one photo at a time", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
-        const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+        const reply = (status: number, body: unknown) => Promise.resolve({ headers: FROM_APP, ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
         if (url.endsWith("/dismiss")) {
           sent += 1;
           return sent === 1 ? reply(502, { detail: "Lost" }) : gate.then(() => reply(200, { changed: [], skipped: [{ asset_id: id(1), status: "dismissed" }] }));
@@ -2561,7 +2839,7 @@ describe("one photo at a time", () => {
     const real = globalThis.fetch;
     let sent = 0;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      if (url.endsWith("/dismiss") && sent++ === 0) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') });
+      if (url.endsWith("/dismiss") && sent++ === 0) return Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') });
       return real(url, init);
     });
     key("ArrowRight");
@@ -2630,7 +2908,7 @@ describe("one photo at a time", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
-        url.endsWith("/dismiss") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
+        url.endsWith("/dismiss") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
       ),
     );
     key("d");
@@ -2668,7 +2946,7 @@ describe("one photo at a time", () => {
     let away = false;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       if (!url.startsWith("/api/orientation/turns")) return real(url, init);
-      if (init?.method !== "POST") return away ? { ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') } : real(url, init);
+      if (init?.method !== "POST") return away ? { headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') } : real(url, init);
       await real(url, init);
       away = true;
       throw new Error("lost");
@@ -2721,7 +2999,7 @@ describe("one photo at a time", () => {
     expect(shown()).toBe(id(1));
   });
 
-  const dismissal = (n: number) => ({ url: "/api/orientation/dismiss", body: { asset_ids: [id(n)] } });
+  const dismissal = (n: number) => ({ url: "/api/orientation/dismiss", body: carded(n) });
   const held = (server: ReturnType<typeof serve>) => server.turns.held.map((item) => [item.asset_id, item.turn]);
   const note = () => screen.queryByTestId("orientation-note")?.textContent;
   const next = () => arrow("Next photo");
@@ -3151,7 +3429,7 @@ describe("the Find photos panel", () => {
       if (url === "/api/orientation/schedule") scheduleReads += 1;
       if (url === "/api/orientation/rotation" && init?.method === "POST") {
         server.rotation = running;
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(running), text: () => Promise.resolve(JSON.stringify(running)) });
+        return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(running), text: () => Promise.resolve(JSON.stringify(running)) });
       }
       return real(url, init);
     });
@@ -3361,7 +3639,7 @@ describe("what a read or a late reply may change", () => {
     status(name);
     refreshNow();
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(failureText()).toBe("Photo 000001: Dismiss failed: Lost. It shows fixed now.");
+    expect(failureText()).toBe("Photo 000001: Not known to be saved: the server did not answer. It shows fixed now.");
   });
 
   it("adds what a failed photo shows now to its message", async () => {
@@ -3376,7 +3654,7 @@ describe("what a read or a late reply may change", () => {
     refreshNow();
     await waitFor(() => expect(card(1).dataset.status).toBe("partner fixed"));
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(failureText()).toBe("Photo 000001: Dismiss failed: Lost. It shows partner fixed now.");
+    expect(failureText()).toBe("Photo 000001: Not known to be saved: the server did not answer. It shows partner fixed now.");
   });
 
   it("keeps a failed answer in place while it is tried again, and says so without a second alert", async () => {
@@ -3608,7 +3886,7 @@ describe("what a read or a late reply may change", () => {
   // The next write of a turn answers 502, at once or when the returned call releases it.
   function failNextTurn(store: boolean) {
     const real = globalThis.fetch;
-    const failure = { ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') };
+    const failure = { headers: FROM_APP, ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') };
     let release = () => {};
     let taken = false;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -3801,7 +4079,7 @@ describe("the photos that still wait, one at a time", () => {
     let sent = 0;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       if (!url.endsWith("/dismiss") || sent++ > 0) return real(url, init);
-      return new Promise((resolve) => (fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') })));
+      return new Promise((resolve) => (fail = () => resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') })));
     });
     for (const answered of [1, 2, 3]) {
       key("d");
@@ -4286,7 +4564,7 @@ describe("correcting an answer one at a time", () => {
     const server = await answeredAs(from);
     answer(to, by, from === "turn" ? 3 : 2);
     const turn = from === "turn" ? 180 : 90;
-    const dismissal = ["dismiss", { asset_ids: [id(1)], ...(to === "unclear" && { answer: "unclear" }) }];
+    const dismissal = ["dismiss", { ...carded(1), ...(to === "unclear" && { answer: "unclear" }) }];
     const sent = from === "turn" ? (to === "turn" ? [] : [dismissal]) : [correction(to === "turn" ? turn : to)];
     await waitFor(() => expect(posts(server)).toEqual(sent));
     await waitFor(() => expect(stored(server)).toEqual(to === "turn" ? [[id(1), turn]] : []));
@@ -4447,7 +4725,7 @@ describe("correcting an answer one at a time", () => {
   // Answers each correction with a failure, before the server stores it or after.
   const failing = (after: boolean, readsToo = false) => {
     const real = globalThis.fetch;
-    const lost = () => Promise.resolve({ ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') });
+    const lost = () => Promise.resolve({ headers: FROM_APP, ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') });
     let failed = false;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       if (url.endsWith("/correct")) {
@@ -4494,6 +4772,45 @@ describe("correcting an answer one at a time", () => {
     expect(facts()).toBe(to === "turn" ? "Turn 90° clockwise: queued for apply (1 queued)" : "Answered: Can't tell");
     expect(screen.queryByTestId("answer-error")).toBeNull();
     expect(server.posts.length).toBe(1);
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a correction is not known to be saved, and shows the stored answer", async (_name, reply, reason) => {
+    const server = await answeredAs("upright");
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/correct") ? Promise.resolve(reply()) : app(url, init)));
+    answer("unclear", "key", 2);
+    await waitFor(() => expect(unsaved()).toContain(`Photo 000001: Not known to be saved: ${reason}.`));
+    expect(unsaved()).not.toContain("Correction failed");
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    expect(facts()).toBe("Answered: 1 is upright");
+    expect(server.queue[0].dismiss_answer).toBe("upright");
+  });
+
+  // The photo's edits move on, and another write leaves the same answer on it for the new ones.
+  const answeredElsewhere = (server: Server, to: "unclear" | "turn") => {
+    const status: SuspectStatus = to === "turn" ? "pending" : "dismissed";
+    server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, edits_fingerprint: "moved", status, dismiss_answer: to === "turn" ? null : to } : item));
+    if (to === "turn") server.turns.held.push({ asset_id: id(1), turn: 90, edits_fingerprint: "moved" });
+  };
+
+  it.each<[Kind & ("unclear" | "turn")]>([["unclear"], ["turn"]])("does not count a refused correction to %s as stored by the same answer for other edits", async (to) => {
+    const server = await answeredAs("upright");
+    answeredElsewhere(server, to);
+    answer(to, "key", 2);
+    const told = `Photo 000001 was not saved. Correction failed: ${MOVED_ON} The photo changed since its card showed it, and it now holds that answer.`;
+    await waitFor(() => expect(screen.getByTestId("unsaved").querySelector("span")!.textContent).toBe(told));
+  });
+
+  it.each<[Kind & ("unclear" | "turn")]>([["unclear"], ["turn"]])("does not count a lost correction to %s as stored by the same answer for other edits", async (to) => {
+    const server = await answeredAs("upright");
+    answeredElsewhere(server, to);
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/correct") ? Promise.resolve(PROXY_REPLIES[0][1]()) : app(url, init)));
+    const reads = server.gets.length;
+    answer(to, "key", 2);
+    await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(unsaved()).toContain(`Photo 000001: Not known to be saved: ${PROXY_REPLIES[0][2]}.`);
   });
 
   it("claims no stored answer where the list cannot be read after a failure", async () => {
@@ -4722,7 +5039,7 @@ describe("correcting an answer one at a time", () => {
 
   const lose = (end: string) => {
     const real = globalThis.fetch;
-    const lost = () => Promise.resolve({ ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') });
+    const lost = () => Promise.resolve({ headers: FROM_APP, ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') });
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith(end) && init?.method === "POST" ? lost() : real(url, init)));
   };
 

@@ -2,6 +2,7 @@ import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteEnded, readNow, RUN_ACTIVE_POLL_MS, RUN_IDLE_POLL_MS, useRunWatch, type RunWatch } from "./runWatch";
+import { FROM_APP } from "./testStubs";
 import type { ActiveRun } from "./types";
 
 const running = (id = "7") => ({ run_id: id, kind: "merge", state: "running" }) as unknown as ActiveRun;
@@ -27,7 +28,7 @@ beforeEach(() => {
           reads.push({
             signal: init?.signal ?? undefined,
             answer: (code, body = { detail: "No run" }) =>
-              act(async () => resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) })),
+              act(async () => resolve({ headers: FROM_APP, ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) })),
           });
         }),
     ),

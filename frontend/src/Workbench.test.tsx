@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearJsonCache } from "./hooks";
 import { workbenchHash } from "./people";
-import { IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver, PROXY_REPLIES, proxied } from "./testStubs";
 import type { ActiveRun, Candidate, CandidatesResponse, FaceMoveRun, MergeRun, OrientationRun, Person, Status, StoreStatus } from "./types";
 import Workbench, { useRoute } from "./Workbench";
 
@@ -153,7 +153,7 @@ const ORIENTATION_NOTE = "An Orientation tab apply run is active, so no merge ca
 
 // Each answer is a fresh copy, as a parsed response is, so a repeated search yields a new result object.
 const answer = (code: number, body: unknown) =>
-  Promise.resolve({ ok: code >= 200 && code < 300, status: code, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: code >= 200 && code < 300, status: code, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
 
 interface Server {
   people: Record<string, Person>;
@@ -260,6 +260,44 @@ async function mismatch(server: Omit<Server, "people" | "candidates">): Promise<
 }
 
 describe("Workbench while the store loads", () => {
+  it.each(PROXY_REPLIES)("keeps the word of a stop that %s answered on the loading panel until the load ends", async (_name, reply, reason) => {
+    const loading: StoreStatus = { ...store, state: "loading", faces: 0, expected_faces: 321 };
+    serve({ people: {}, candidates: {} });
+    const app = globalThis.fetch;
+    let now = loading;
+    let reads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/store/cancel") return Promise.resolve(reply());
+      if (url !== "/api/store") return app(url, init);
+      reads += 1;
+      return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(now), text: () => Promise.resolve(JSON.stringify(now)) });
+    });
+    render(<Workbench status={status} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    const said = `Not known whether the stop arrived: ${reason}.`;
+    expect((await screen.findByTestId("cancel-error")).textContent).toBe(said);
+    const before = reads;
+    await waitFor(() => expect(reads).toBeGreaterThan(before), { timeout: 5000 });
+    expect(screen.getByTestId("cancel-error").textContent).toBe(said);
+    now = { ...loading, state: "cancelled" };
+    await waitFor(() => expect(screen.getByTestId("store-panel").textContent).toContain("Loading was cancelled"), { timeout: 5000 });
+    expect(screen.queryByTestId("cancel-error")).toBeNull();
+    expect(screen.getByTestId("store-panel").textContent).not.toContain("stop arrived");
+  });
+
+  it("says why a stop was refused and takes the press again", async () => {
+    const loading: StoreStatus = { ...store, state: "loading", faces: 0, expected_faces: 321 };
+    serve({ people: {}, candidates: {}, stores: [loading, loading, loading, loading] });
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/store/cancel" ? Promise.resolve({ headers: FROM_APP, ok: false, status: 500, text: () => Promise.resolve('{"detail":"The load cannot be stopped"}') }) : app(url, init),
+    );
+    render(<Workbench status={status} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect((await screen.findByTestId("cancel-error")).textContent).toBe("The load cannot be stopped");
+    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("estimates the faces from the load's own count, not the Status page's face count", async () => {
     const loading: StoreStatus = { ...store, state: "loading", faces: 0, expected_faces: 321 };
     serve({ people: {}, candidates: {}, stores: [loading, loading] });
@@ -828,6 +866,83 @@ describe("Stored dismissals", () => {
     expect((await screen.findByTestId("dismiss-note")).textContent).toContain("The dismissal could not be saved: state.db is read-only");
     counted("2 candidates");
     expect(chipLabel()).toBe("0 dismissed");
+  });
+
+  let afterRead = async () => {};
+  const lost = async (before: string[], stored: string[] | null, reply: () => Response) => {
+    const server: Server = { people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], before) } };
+    await open(server);
+    if (stored === null) delete server.candidates["anchor-a"];
+    else server.candidates["anchor-a"] = result("anchor-a", ["c0", "c1"], stored);
+    const app = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/candidates")) reads += 1;
+      return app(url, init);
+    });
+    // Waits for the read that follows a lost answer, and for what the page does with it.
+    afterRead = async () => {
+      await waitFor(() => expect(reads).toBe(1));
+      await act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+    };
+    proxied((url) => url.startsWith("/api/dismissals") || (stored === null && url.startsWith("/api/candidates")), reply);
+  };
+  const dismissNote = async () => (await screen.findByTestId("dismiss-note")).textContent;
+
+  it.each(PROXY_REPLIES)("says nothing after %s where the read shows the dismissal stored", async (_name, reply) => {
+    await lost([], ["c0"], reply);
+    press("ArrowRight");
+    press("x");
+    await afterRead();
+    expect(screen.queryByTestId("dismiss-note")).toBeNull();
+    counted("1 candidate");
+    expect(chipLabel()).toBe("1 dismissed");
+  });
+
+  it("puts the card back after a lost answer only where the read finds no dismissal", async () => {
+    await lost([], [], PROXY_REPLIES[0][1]);
+    press("ArrowRight");
+    press("x");
+    expect(await dismissNote()).toContain("The dismissal is not known to be saved: something between this page and the tool answered HTTP 504.");
+    counted("2 candidates");
+    expect(chipLabel()).toBe("0 dismissed");
+  });
+
+  it("leaves the card as the press left it where neither the answer nor the read arrives", async () => {
+    await lost([], null, PROXY_REPLIES[0][1]);
+    press("ArrowRight");
+    press("x");
+    expect(await dismissNote()).toContain("is not known to be saved");
+    counted("1 candidate");
+    expect(chipLabel()).toBe("1 dismissed");
+  });
+
+  it.each([
+    ["cleared", [] as string[], "0 dismissed", null],
+    ["kept", ["c0"], "1 dismissed", "The dismissal is not known to be cleared"],
+  ])("shows the dismissal the server %s after a lost clear", async (_name, stored, chip, said) => {
+    await lost(["c0"], stored, PROXY_REPLIES[1][1]);
+    showChip();
+    press("ArrowRight");
+    press("x");
+    await afterRead();
+    if (said === null) expect(screen.queryByTestId("dismiss-note")).toBeNull();
+    else expect(await dismissNote()).toContain(said);
+    expect(chipLabel()).toBe(chip);
+  });
+
+  it.each([
+    ["cleared", [] as string[], "0 dismissed", null],
+    ["kept", ["c0"], "1 dismissed", "The dismissals are not known to be cleared"],
+  ])("shows what the server %s after a lost clear of them all", async (_name, stored, chip, said) => {
+    await lost(["c0"], stored, PROXY_REPLIES[0][1]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    await afterRead();
+    if (said === null) expect(screen.queryByTestId("dismiss-note")).toBeNull();
+    else expect(await dismissNote()).toContain(said);
+    expect(chipLabel()).toBe(chip);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("clears a stored dismissal with X on a shown dismissed card", async () => {

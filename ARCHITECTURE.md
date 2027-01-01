@@ -546,7 +546,9 @@ A record made before the field existed lacks the key.
 
 A record is written in the same transaction as its decision, so neither exists without the other.
 A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
-A photo the database read does not find is recorded with a null identity, `edits`, and fingerprint.
+An accept, a dismissal, a correction, or a flag of a photo the database read does not find adds no record.
+Each is refused or skipped.
+A face a record holds, whose photo the read does not find, has a null identity.
 The photo is read from Immich's database just before that transaction, and a failed read refuses the decision with 502.
 A write to Immich cannot share the transaction.
 So the accept is recorded before the run and the outcome after the write, and the startup sweep records `interrupted`.
@@ -843,6 +845,7 @@ It takes a flag where the photo is not queued, then `POST /api/orientation/turns
 A plan never asks for a turn of a photo whose pair partner here it already asks to turn, going up by asset id here.
 The file's photos of the one left out are listed as `cannot_turn`, as a later plan lists them once the turn landed.
 A dismissal is asked for only where its answer is known and the photo here has the edits it was said of.
+Each names the fingerprint of the edits the photo here has, so a photo edited since the plan is skipped.
 Those are also the edits the file's photo wants.
 A photo that the file turned after dismissing it asks for the turn, and its dismissal is listed.
 A dismissal of a turned picture waits while its photo is turned.
@@ -888,7 +891,7 @@ Nothing is asked where the answer is already stored here, either way round for a
 | `photo` | `not_in_library` | No photo here has both |
 | `photo`, `dismissed_turn` | `conflicting_edits` | Photos of one group want different edits, so none is applied |
 | `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
-| `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, or than this photo has |
+| `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, than this photo has, or than the dismissal here was said of |
 | `accepted_turn` | `edits_differ` | The turn was accepted of other edits than the file's photo has |
 | `photo` | `cannot_turn` | The photo cannot be turned: it is not admitted, it or its partner shows fixed, or the plan turns its partner |
 | `dismissed_turn` | `cannot_turn` | The dismissal cannot be asked: the photo or its partner shows fixed, or it is neither queued nor admitted |
@@ -1799,6 +1802,26 @@ Immich failures on the `/img` routes answer 502 with the failure text.
 A failed read of Immich's database answers 502 with its reason on every route that does not handle the failure itself.
 Every response of the app carries `ImmichMerge-Answer: app`, those of errors and of sign-in included.
 So the page can tell the app's own reply from that of a proxy in front of it, whatever its status or body.
+The page takes a reply without the header as a proxy's, for a read and a write alike.
+The app's own reply to a write is shown in its own words.
+Only some of those replies mean that nothing started or was stored.
+A 502 after a change was sent to Immich does not, and neither does a 500.
+A write's answer is lost where a proxy replies, no answer comes, or the body cannot be read.
+Its outcome is then not known.
+The page says that it is not known, and reads the current run or the stored state again where it has a read.
+Where that read shows a stored change was made, the warning that it is not known goes.
+The page then shows the change as it does for an answered write, with any line an answered write has.
+A start whose answer was lost follows the current run where that is the run asked for.
+Everything the start sent has to match, as far as the run's document holds it.
+A merge matches by its anchor, its people and faces, the name, the hiding, and the mode.
+How the candidates were found is not in the document, and is not compared.
+A move matches by its person, its faces, its target or new name, and the mode.
+An apply matches by each photo's turn and edits, an orientation undo by its photos, and both by the mode.
+An undo of a merge or a move matches by the run it undoes.
+Otherwise the page says that it is not known whether the run started, and names any other active run.
+It also says where to check before another try.
+That is the recent runs, and for a live apply or orientation undo the Fixed photos list, which the page reads again.
+Fixed photos never lists a dry run, and a lost one is said to change nothing and to be safe to start again.
 
 | Route | Answer |
 | --- | --- |
@@ -2326,6 +2349,9 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   The stored pairs that match no candidate of the result are left out of the count.
   X stores the dismissal for the anchor, and X on a shown dismissed card clears it.
   The card changes at once, and a refused request puts it back and shows the error above the grid.
+  After a lost answer the card shows what a read of the dismissals finds stored, and stays as pressed where that read fails too.
+  Nothing is said where the read shows the change made, and otherwise it is not known to be made.
+  A lost clear of all goes the same way.
   A dismissal that answers after another result is on screen changes nothing there.
   Hiding a card moves the focus to its neighbor.
   "Clear all" sits beside the chip and is enabled while the count is above 0.
@@ -2354,6 +2380,7 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   `loading` shows `Busy` ("Indexing faces") with the store's `expected_faces` and the elapsed time, or "every face" until the load has counted them.
   `error` shows the message with a retry that posts `/api/refresh`, which restarts the load and re-reads every face.
   Cancel on the loading panel posts `/api/store/cancel` and waits, as "Cancelling...", until the store reports `cancelled`.
+  A cancel that fails, or whose answer is lost, is said on the loading panel until the load ends or Cancel is pressed again.
   `cancelled` shows "Loading was cancelled" with a "Load" button that posts `/api/refresh` and so restarts the load.
   A refresh request in flight shows `Busy` whose Cancel aborts the fetch.
   A failed retry shows its own error inside the panel.
@@ -2393,6 +2420,8 @@ The page is the workbench's second view of the open person, "This person's faces
   `C` on the focused face hands the focus to its neighbor.
 - **"This is them"** (`C`) acts on the selected faces in view, else on the focused face.
   The faces change at once, and a refused request puts them back, selected again, with the error above the grid.
+  A lost answer is followed by a read, and where that shows the answer stored, the faces stay changed and nothing is said.
+  Otherwise the same happens as for a refusal, and the page says that the answer is not known to be saved.
   The answers are sent one after another, so taking one back never overtakes it.
   An answer on its way is kept across a switch of view or of person.
   What is pending and what was refused are held for each person, and the refusals of one add up until dismissed.
@@ -3708,10 +3737,10 @@ A schedule also runs the duplicate scan, the two smart search presets, and the r
   A pair where neither copy could take a proposed turn fetches no thumbnail.
   One scan runs at a time, and a second answers 409.
   While one copy has a fix, its partner shows as `partner fixed`, another status read rather than stored, and cannot be accepted.
-  Undoing that fix returns the partner to `pending`, since nothing was written to its row.
+  Undoing that fix returns the partner to the status its own row holds, `pending` or `dismissed`, since nothing was written to its row.
   Where both copies are wrong, the partner's card offers Unpair, which clears the pair link on both rows.
   It also clears a turn the duplicate scan proposed, since that turn was the one that matched the partner before its fix.
-  The partner then shows `pending` and can be accepted.
+  The partner then shows `pending` and can be accepted, or `dismissed` where it was dismissed before, and is then restored first.
   A later scan links the two again only where their recorded sizes are still swapped.
 - **Smart search.**
   The user enters a prompt, or picks one of the presets "a photo rotated sideways" and "an upside-down photo", with a result limit up to 1000.
@@ -3859,7 +3888,8 @@ A failed scan stands first on that line, and the running scans and the notes are
 The grid's note is a small box in its bottom corner, which takes its own presses, so none reaches a card under it.
 It has a Close button, and goes by itself after six seconds, but not while the pointer or the focus is on it.
 No error is told there alone.
-An answer that was not stored is listed as a message until that photo's answer is saved, or the user closes it.
+An answer that was not stored, or is not known to be, is listed as a message.
+It stays until that photo's answer is saved, or the user closes it.
 A read that lists the photo with another status adds that status to the message.
 A retry leaves the message where it is, and it says that it is trying again.
 A restore or an unpair that succeeds ends only its own failure.
@@ -3912,7 +3942,10 @@ A pick on a dismissed photo lasts only while that photo is on screen, and goes o
 A correction on its way counts for the prompt that asks before the page is left, as a turn write does.
 After a failed correction the page reads the queue again, and claims no stored answer until it has.
 It takes over the photo as read, its edits included, so a pick is made again on the picture now shown.
-The message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
+A refused correction's message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
+A lost one says only that it is not known to be saved, and goes where the read shows it stored.
+A stored answer is this correction only where the photo still has the edits the card showed.
+Where the read shows the same answer for other edits, a refused correction's message says that the photo changed and now holds that answer.
 In the grid, a dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
 A queued card reads, for example, "Turn 180° queued".
@@ -3982,7 +4015,12 @@ A save that fails leaves the view where it is, names the failed photo, and offer
 A failure that lands while the one-at-a-time view does not show that photo's walk is listed as a message, with its photo's name.
 That is so after a filter change, in the grid, and while another tab is open.
 A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
+The photo there also has to have the edits the card showed.
 Otherwise the page says which answer is stored.
+A dismissal skipped as still pending reads the photo's row back, and the card takes no answer until then.
+The page then says that the answer was not saved, and shows the photo as it is.
+A dismissal or restore whose answer is lost reads the row back too.
+It counts as made where the row shows it, and else is not known to be saved.
 A photo dismissed or corrected again after a failure stays on screen, since it may hold another answer.
 A turn accepted again for a photo with no stored answer goes on.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
@@ -4315,8 +4353,8 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `GET /api/orientation/turns` | `{turns}`, the accepted turns in the order they were accepted, each `{turn, suspect}` with the suspect as the listing answers it. It deletes each turn that is out of date rather than answering it |
 | `POST /api/orientation/turns` | `{asset_id, turn, edits_fingerprint}` accepts a turn and answers `{asset_id, turn}`. It replaces the asset's earlier turn. The same turn again keeps its place, and one an earlier bulk accept took becomes the user's own. 409 where the suspect no longer shows pending or the photo's edits have another fingerprint |
 | `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
-| `POST /api/orientation/dismiss` | `{asset_ids, answer}` dismisses suspects and deletes their accepted turns. `answer` is `upright` (the default) or `unclear`. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
-| `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
+| `POST /api/orientation/dismiss` | `{items: [{asset_id, edits_fingerprint}], answer}` dismisses suspects and deletes their accepted turns. Each item names the edit fingerprint its card showed. A photo whose live edits have another fingerprint, or that the read does not find, is skipped and keeps its row, accepted turn, and record. `answer` is `upright` (the default) or `unclear`. 422 for an asset named twice. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
+| `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer shape as dismiss |
 | `POST /api/orientation/correct` | `{asset_id, answer, edits_fingerprint}` replaces a dismissed suspect's answer and answers `{asset_id, answer}`. `answer` is `upright`, `unclear`, or a turn of 90, 180, or 270. One transaction writes what a restore and then a dismiss or an accept would write. The answer the photo already holds changes nothing and records nothing. 409, with nothing changed, where the suspect shows another status, or the photo's edits have another fingerprint |
 | `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 422 where a turn is not stored as accepted. 403 for a live run on an untested version, 409 while any run is active |
@@ -4724,7 +4762,7 @@ In a full grid it takes the place of the first answered card that has no save un
 Where there is no such card it comes on top as card 21, in place of an earlier card 21, so no other card moves.
 An answered card otherwise stays with its answer, can be changed, and leaves at **Show more pairs** or a reload.
 The bar under the grid has one height, so nothing in it moves a card.
-Its one line holds a message, and counts the answers not saved, which **Show that pair** goes through.
+Its one line holds a message, and counts the answers to check, which **Show that pair** goes through.
 A message from a refused press lasts four seconds, or until a press is taken.
 Where the bar is narrow, the progress meter is left out and its count stays.
 There is no selection and no bulk answer.

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { clearJsonCache } from "./hooks";
 import { ACTION_TIMEOUT_MS, SCAN_IDLE_POLL_MS } from "./useScanPoll";
-import { IdleObserver, groupingResult, groupingStatus, groupsStatus, personGroup, serveGroups, type GroupsServer } from "./testStubs";
+import { FROM_APP, IdleObserver, PROXY_REPLIES, proxied, groupingResult, groupingStatus, groupsStatus, personGroup, serveGroups, type GroupsServer } from "./testStubs";
 import type { MergeRun, Person, Status } from "./types";
 
 beforeEach(() => {
@@ -236,6 +236,15 @@ describe("the grouping job", () => {
     expect(screen.getByRole("button", { name: "Group again" })).toBeTruthy();
   });
 
+  it.each(PROXY_REPLIES)("says after %s that it is not known whether the grouping started", async (_name, reply, reason) => {
+    server({ status: groupingStatus(), result: null });
+    render(<GroupsPage status={groupsStatus()} />);
+    await screen.findByTestId("groups-none");
+    proxied((_url, init) => init?.method === "POST", reply);
+    fireEvent.click(screen.getByRole("button", { name: "Group" }));
+    expect((await screen.findByTestId("grouping-request-error")).textContent).toBe(`Not known whether the grouping started: ${reason}.`);
+  });
+
   it("shows a refused start in the page", async () => {
     server({ status: groupingStatus(), result: null });
     render(<GroupsPage status={groupsStatus()} />);
@@ -244,8 +253,8 @@ describe("the grouping job", () => {
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
         init?.method === "POST"
-          ? Promise.resolve({ ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ detail: "cap must be above 0 and at most 0.5" })) })
-          : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/store" ? { state: "ready" } : groupingStatus()) }),
+          ? Promise.resolve({ headers: FROM_APP, ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ detail: "cap must be above 0 and at most 0.5" })) })
+          : Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(url === "/api/store" ? { state: "ready" } : groupingStatus()) }),
       ),
     );
     fireEvent.click(screen.getByRole("button", { name: "Group" }));
@@ -382,7 +391,7 @@ describe("an open group", () => {
     await open(server());
     const answering = vi.mocked(fetch).getMockImplementation() as typeof fetch;
     vi.mocked(fetch).mockImplementation((url, init) =>
-      String(url).startsWith("/api/groups?") ? Promise.resolve(new Response(JSON.stringify({ detail: "The database is unreachable" }), { status: 503 })) : answering(url, init),
+      String(url).startsWith("/api/groups?") ? Promise.resolve(new Response(JSON.stringify({ detail: "The database is unreachable" }), { status: 503, headers: FROM_APP })) : answering(url, init),
     );
     fireEvent.click(screen.getAllByTestId("group-row")[0]);
     expect((await screen.findByTestId("group-open-error")).textContent).toBe("Opening the group failed: The database is unreachable");

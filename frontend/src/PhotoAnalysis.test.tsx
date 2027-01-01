@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PhotoAnalysis from "./PhotoAnalysis";
-import { ANALYSIS_IDLE } from "./testStubs";
+import { ANALYSIS_IDLE, FROM_APP } from "./testStubs";
 import type { PhotoAnalysisState } from "./types";
 
 function serve(initial: PhotoAnalysisState) {
@@ -12,7 +12,7 @@ function serve(initial: PhotoAnalysisState) {
       server.calls.push(`${init?.method ?? "GET"} ${url}`);
       const status = server.refusal?.status ?? 200;
       const body = server.refusal === null ? server.document : { detail: server.refusal.detail };
-      return Promise.resolve({ ok: status === 200, status, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
+      return Promise.resolve({ headers: FROM_APP, ok: status === 200, status, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
     }),
   );
   return server;

@@ -318,7 +318,7 @@
             },
             "AssetIdsBody": {
                 "additionalProperties": false,
-                "description": "The assets a dismiss, a restore, an unpair, an undo, a face detection request, or a turn's removal acts on.",
+                "description": "The assets a restore, an unpair, an undo, a face detection request, or a turn's removal acts on.",
                 "properties": {
                     "asset_ids": {
                         "items": {
@@ -542,6 +542,28 @@
                 "title": "CandidatesAnswer",
                 "type": "object"
             },
+            "CardedPhoto": {
+                "additionalProperties": false,
+                "description": "One photo, with the edit fingerprint its card showed.",
+                "properties": {
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "edits_fingerprint": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "title": "Edits Fingerprint",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "edits_fingerprint"
+                ],
+                "title": "CardedPhoto",
+                "type": "object"
+            },
             "ChangeOutcome": {
                 "enum": [
                     "sent",
@@ -696,8 +718,8 @@
                 },
                 "required": [
                     "asset_id",
-                    "answer",
-                    "edits_fingerprint"
+                    "edits_fingerprint",
+                    "answer"
                 ],
                 "title": "CorrectBody",
                 "type": "object"
@@ -1039,7 +1061,7 @@
             },
             "DismissBody": {
                 "additionalProperties": false,
-                "description": "The assets a dismiss acts on, and what it says of them: already the right way up, or no clear way up.",
+                "description": "The photos a dismiss acts on, and what it says of them: already the right way up, or no clear way up.",
                 "properties": {
                     "answer": {
                         "default": "upright",
@@ -1050,18 +1072,18 @@
                         "title": "Answer",
                         "type": "string"
                     },
-                    "asset_ids": {
+                    "items": {
                         "items": {
-                            "type": "string"
+                            "$ref": "#/components/schemas/CardedPhoto"
                         },
                         "maxItems": 100000,
                         "minItems": 1,
-                        "title": "Asset Ids",
+                        "title": "Items",
                         "type": "array"
                     }
                 },
                 "required": [
-                    "asset_ids"
+                    "items"
                 ],
                 "title": "DismissBody",
                 "type": "object"
@@ -5840,8 +5862,8 @@
                 },
                 "required": [
                     "asset_id",
-                    "turn",
-                    "edits_fingerprint"
+                    "edits_fingerprint",
+                    "turn"
                 ],
                 "title": "TurnBody",
                 "type": "object"
@@ -6325,7 +6347,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "23"
+        "version": "24"
     },
     "openapi": "3.1.0",
     "paths": {
