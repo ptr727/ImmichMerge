@@ -53,11 +53,15 @@ test("README screenshots", async ({ page }) => {
   const { person, candidates } = withCandidates[0];
   expect(candidates.length).toBeGreaterThanOrEqual(2);
   await page.goto(`${README}/#/workbench?anchor=${person.id}`);
-  await expect(page.getByTestId("candidate-count")).toHaveText(`${candidates.length} candidates`);
-  await cards(page).first().waitFor();
-  const picked = candidates.slice(0, 3);
-  for (const candidate of picked) await page.locator(`[data-candidate-id="${candidate.id}"]`).click();
-  await expect(page.getByTestId("selected-count")).toContainText(`${picked.length}`);
+  // The slider starts below the search's cap, so the page may show fewer than the search found.
+  const count = page.getByTestId("candidate-count");
+  await expect(count).toHaveText(/^\d+ candidates$/);
+  const showing = Number.parseInt((await count.textContent()) ?? "", 10);
+  expect(showing).toBeGreaterThanOrEqual(2);
+  await expect(cards(page)).toHaveCount(showing);
+  const picked = Math.min(3, showing);
+  for (let index = 0; index < picked; index += 1) await cards(page).nth(index).click();
+  await expect(page.getByTestId("selected-count")).toContainText(`${picked}`);
   await expect(page.getByRole("button", { name: /^Merge/ })).toBeEnabled();
   await take(page, "workbench");
 
