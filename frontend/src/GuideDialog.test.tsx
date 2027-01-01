@@ -55,7 +55,7 @@ function serve(answers: Record<string, unknown>, dryRun = true) {
   return fetch;
 }
 
-const UNUSED = { "/api/merges": [], "/api/orientation/suspects": suspects(), "/api/duplicates": answered() };
+const UNUSED = { "/api/merges": [], "/api/orientation/suspects": suspects(), "/api/duplicates": answered(), "/api/orientation/turns": { turns: [] }, "/api/decisions": { decisions: [], newest: 0 } };
 
 const guide = () => screen.queryByRole("dialog", { name: "Getting started" });
 const button = () => screen.getByRole("button", { name: "Getting started" });
@@ -173,6 +173,10 @@ describe("opening by itself", () => {
     ["a pair was the same", { "/api/duplicates": answered(1) }],
     ["a pair was different", { "/api/duplicates": answered(0, 1) }],
     ["a pair was skipped", { "/api/duplicates": answered(0, 0, 1) }],
+    ["a turn was accepted", { "/api/orientation/turns": { turns: [{ turn: 90, suspect: {} }] } }],
+    ["a decision was recorded", { "/api/decisions": { decisions: [], newest: 7 } }],
+    ["the turns read failed", { "/api/orientation/turns": undefined }],
+    ["the decisions read failed", { "/api/decisions": undefined }],
     ["the merges read failed", { "/api/merges": undefined }],
     ["the suspects read failed", { "/api/orientation/suspects": undefined }],
     ["the duplicates read failed", { "/api/duplicates": undefined }],

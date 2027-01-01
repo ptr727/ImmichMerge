@@ -3118,21 +3118,26 @@ A window under 1024 px wide shows it as **?**, with the same accessible name.
 Each step links to its page, and following a link closes the dialog.
 The dialog adds no route.
 It reads `/api/pipeline`, `/api/merges`, `/api/orientation/suspects` to choose the step 3 link, and the status the page already polls.
+To decide whether to open by itself, it also reads the stored turns, the duplicates, and the decision record.
 
 | Step | Marked Done where |
 | --- | --- |
 | Check the setup | The pipeline's `setup` step is `ready` |
-| Simulate a first merge | `/api/merges` holds a merge run, dry or live |
+| Simulate a first merge | `/api/merges` holds a dry-run merge that merged a person or a face |
 | Turn sideways photos upright | Never, since nothing says when a library is finished. It shows the pipeline step's `work` line. |
 | Turn dry run off | The settings in `/api/status` say `dry_run` is false |
 | Merge for real | `/api/merges` holds a live merge that merged a person or a face |
 
 A step whose read failed or has not answered shows no status, rather than **Not done yet**.
+Steps 2 and 5 also show none where `/api/merges` answers its 500 newest runs and none of them marks the step.
+Step 2 also shows none where a live merge is listed and no simulation is.
 
 The dialog opens by itself on a page load where every one of these holds:
 
 - The browser does not store that it was closed.
 - `/api/merges` is empty, no suspect is dismissed or fixed, and no duplicate pair was answered.
+- `/api/orientation/turns` holds no accepted turn, and `/api/decisions` holds no record.
+  The record covers answers the other reads do not show, such as a dismissed suggestion or a confirmed face.
   A failed read keeps it closed, so a tool whose database cannot be read opens it only by the button.
 - The user has not pressed or typed anything in the tool since it appeared, and no other dialog is open.
   The listeners start after sign-in, so signing in does not count.

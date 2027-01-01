@@ -46,7 +46,7 @@ export const turnItem = ({ suspect, turn }: TurnEntry) => ({ asset_id: suspect.a
 
 const TURNS_URL = "/api/orientation/turns";
 
-export const readTurns = (): Promise<{ turns: StoredTurn[] }> => getJson<{ turns: StoredTurn[] }>(TURNS_URL);
+export const readTurns = (signal?: AbortSignal): Promise<{ turns: StoredTurn[] }> => getJson<{ turns: StoredTurn[] }>(TURNS_URL, signal);
 
 export const acceptTurn = (entry: TurnEntry): Promise<unknown> => postJson<unknown>(TURNS_URL, turnItem(entry));
 
