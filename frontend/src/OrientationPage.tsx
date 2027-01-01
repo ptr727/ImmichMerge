@@ -1334,7 +1334,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         saved(id, "unpair");
         if (stored === null) say(suspect, "Unpaired.");
         else if (stored.status === "dismissed") say(suspect, `Unpaired. It is still dismissed. ${nextStep}`);
-        else say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+        else say(suspect, "Unpaired. This photo shows pending now, so it can be turned.");
       };
       const readBack = async () => {
         const stored = await readUnpaired();
