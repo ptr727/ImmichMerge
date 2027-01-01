@@ -347,12 +347,12 @@ def ml_ready(url: str, transport: httpx.BaseTransport | None = None) -> bool:
     raise MachineLearningNotReady(f"No machine-learning service answered at: {url} ({reason})")
 
 
-def prepare_config(config: dict[str, Any], min_faces: int) -> dict[str, Any]:
+def prepare_config(config: dict[str, Any], min_faces: int, max_distance: float = MAX_DISTANCE) -> dict[str, Any]:
     """Return the admin config with strict recognition and the unneeded jobs off, touching only keys Immich reports."""
     updated: dict[str, Any] = json.loads(json.dumps(config))
     ml = cast("dict[str, Any]", updated["machineLearning"])
     recognition = cast("dict[str, Any]", ml["facialRecognition"])
-    recognition["maxDistance"] = MAX_DISTANCE
+    recognition["maxDistance"] = max_distance
     recognition["minFaces"] = min_faces
     for section, name in DISABLED_FEATURES:
         node = cast("dict[str, Any] | None", cast("dict[str, Any]", updated[section]).get(name))
@@ -679,6 +679,7 @@ class Screenshots:
     copied: str
     brightness: float
     crop: float
+    max_distance: float
     output: Path = Path()
     model: Path = Path()
 
@@ -703,6 +704,7 @@ def load_screenshots(path: Path = SCREENSHOTS_MANIFEST) -> Screenshots:
         str(copied["key"]),
         float(copied["brightness"]),
         float(copied["crop"]),
+        float(document["max_distance"]),
     )
 
 
@@ -861,7 +863,11 @@ def one_run(
         wait_until("the database schema", database_ready, args.start_timeout)
         wait_until("the machine-learning service to answer ping", lambda: ml_ready(ml_url), args.start_timeout)
         admin_password = create_admin(immich)
-        config = prepare_config(cast("dict[str, Any]", immich.get("/api/admin/config")), min_faces)
+        config = prepare_config(
+            cast("dict[str, Any]", immich.get("/api/admin/config")),
+            min_faces,
+            shots.max_distance if shots else MAX_DISTANCE,
+        )
         immich.put("/api/admin/config", config)
         version = cast("dict[str, Any]", immich.get("/api/server/version"))
         reported = f"{version['major']}.{version['minor']}.{version['patch']}"

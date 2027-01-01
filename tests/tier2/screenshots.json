@@ -6,6 +6,7 @@
   "john-glenn": "Person C",
   "gus-grissom": "Person D"
  },
+ "max_distance": 0.2,
  "turned": {
   "key": "place-freshwater-impoundment",
   "clockwise": 90

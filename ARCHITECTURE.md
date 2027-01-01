@@ -3282,6 +3282,7 @@ It is torn down after the run.
   Its portraits are corpus entries that show no name tag and no large NASA logo, and its people have neutral names.
   Its places are NASA photos with no person in them.
   It names the place that is uploaded turned, and the one that is uploaded a second time as an edited copy.
+  It also sets a stricter recognition distance than the suite's, so that a named person has several candidates.
 - The driver refuses to start a container without `frontend/dist` and a browser that starts.
   It takes the rotation model by its row in `scripts/rotation_bench_files.jsonl`.
 - The `screenshots` job of `.github/workflows/test-immich-tier2.yml` runs the same and uploads the pictures.
