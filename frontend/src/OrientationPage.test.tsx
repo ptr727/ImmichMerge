@@ -566,7 +566,8 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(card(3)).toBeTruthy());
     fireEvent.click(within(card(3)).getByRole("button", { name: "Unpair" }));
     await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. It is still dismissed. Enter or D restores it first."));
-    expect(card(3).dataset.status).toBe("dismissed");
+    // The card shows it once the queue is read again.
+    await waitFor(() => expect(card(3).dataset.status).toBe("dismissed"));
     expect(screen.queryByTestId("answer-failure")).toBeNull();
   });
 
