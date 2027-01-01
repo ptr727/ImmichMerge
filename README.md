@@ -80,11 +80,17 @@ The example publishes the port on loopback only, with [sign-in][sign-in] off.
 Under **Check setup**, fix each item marked **Fail**.
 The **Status** page lists every item, with a fix where one is known.
 
+![The Pipeline page: the setup check is ready, and each step is listed with its outstanding work.][screenshot-pipeline]
+
+The photos in these screenshots are from NASA, which is not affiliated with this project.
+
 **First merge**, in dry run:
 
 1. Open the **Workbench** and press a person's card.
 2. Check the candidates, and press each one that is the same person to select it.
 3. Press the **Merge** button, or M, then **Simulate merge**, and read the **Merge report**.
+
+![The Workbench: a chosen person's candidates, some of them selected, with the Merge button active.][screenshot-workbench]
 
 **Before you merge for real:**
 
@@ -511,6 +517,8 @@ The **Layout** switch shows the suspects as a **Grid** of cards, or **One at a t
 The grid is for the easy cards, where many fit on a screen.
 One at a time shows one photo large, in its four turns, with its answers under it.
 
+![A sideways landscape photo in its four turns, with the turn that the rotation scan proposed marked Proposed.][screenshot-orientation]
+
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
 - A double click on a turn picks it and goes on, as **Next photo** does. It records nothing while zoomed.
 - Picture 1 is the photo as it is, and is marked **Current**.
@@ -706,6 +714,8 @@ While a search runs, the total grows as pairs are queued.
 | B or Left | Go to the previous pair |
 | Right | Go to the next pair without answering |
 | Z | Zoom both photos, or fit them again |
+
+![Two copies of a photo of deer on a track, side by side, one of them darker and cropped, waiting for an answer.][screenshot-duplicates]
 
 The arrows at each side of the pair do the same as Left and Right.
 A pair you pass this way stays waiting, and comes up again once no other pair waits.
@@ -1322,6 +1332,13 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [turning-photos]: #turning-photos
 [upgrading]: #upgrading-from-immichpeoplemerge
 [upgrading-steps]: #upgrading
+
+<!-- Images -->
+
+[screenshot-duplicates]: ./docs/images/duplicates.webp
+[screenshot-orientation]: ./docs/images/orientation.webp
+[screenshot-pipeline]: ./docs/images/pipeline.webp
+[screenshot-workbench]: ./docs/images/workbench.webp
 
 <!-- Shields -->
 
