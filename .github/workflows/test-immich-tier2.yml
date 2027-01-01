@@ -3,14 +3,15 @@ name: Test Immich Tier 2 action
 # Runs the Tier 2 suite against a disposable real Immich, once per supported version.
 # The driver scripts/tier2.py starts a Compose project of its own for each version and minimum-faces setting and removes it afterwards.
 # The runner is discarded after the run, so the driver's own teardown is the only cleanup this workflow needs.
-# The screenshots job makes the README screenshots from one such Immich, and uploads them.
+# The screenshots job makes the README screenshots from one such Immich.
+# A dispatch for them on a feature branch also commits them to that branch.
 # It never runs on push or pull request, since each run downloads the machine learning models and takes minutes.
 # Section 8 "Tier 2" of ARCHITECTURE.md describes the procedure and the version matrix.
 on:
   workflow_dispatch:
     inputs:
       screenshots_only:
-        description: Make the README screenshots and skip the suite
+        description: Make the README screenshots, commit them to a feature branch, and skip the suite
         type: boolean
         default: false
   schedule:
@@ -64,6 +65,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
     steps:
       - name: Checkout code step
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,12 +101,63 @@ jobs:
           set -Eeuo pipefail
           uv sync --locked
           uv run python scripts/tier2.py --screenshots "$RUNNER_TEMP/screenshots"
+      # Empty on any run that commits nothing, which skips the upload and the job that consumes it.
+      - name: Name artifact step
+        id: artifact
+        if: ${{ inputs.screenshots_only && github.ref_type == 'branch' && !contains(fromJSON('["main", "develop"]'), github.ref_name) }}
+        run: echo "name=readme-screenshots-${GITHUB_REF_NAME//\//-}" >> "$GITHUB_OUTPUT"
       - name: Upload screenshots step
+        if: ${{ steps.artifact.outputs.name != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: readme-screenshots
-          path: |
-            ${{ runner.temp }}/screenshots/*.png
-            ${{ runner.temp }}/screenshots/*.webp
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/screenshots/*.webp
           if-no-files-found: error
           retention-days: 1
+
+  # A job of its own, so that the write token never reaches the job that runs npm packages and containers.
+  commit-screenshots:
+    name: Commit README screenshots job
+    needs: screenshots
+    if: ${{ needs.screenshots.outputs.artifact != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Download screenshots step
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.screenshots.outputs.artifact }}
+          path: screenshots
+      # GitHub signs a commit made this way, and refuses it where the branch has moved since the dispatch.
+      - name: Commit screenshots step
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUERY: 'mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { url } } }'
+        run: |
+          set -Eeuo pipefail
+          for file in screenshots/*.webp; do
+            base64 --wrap=0 "$file" | jq --raw-input --arg path "docs/images/${file##*/}" '{path: $path, contents: .}'
+          done | jq --slurp '{query: env.QUERY, variables: {input: {
+            branch: {repositoryNameWithOwner: env.GITHUB_REPOSITORY, branchName: env.GITHUB_REF_NAME},
+            expectedHeadOid: env.GITHUB_SHA,
+            message: {headline: "Retake the README Screenshots"},
+            fileChanges: {additions: .}}}}' > request.json
+          gh api graphql --input request.json --jq .data.createCommitOnBranch.commit.url
+      # Best-effort, since retention-days: 1 reaps what this misses.
+      # A rerun can upload duplicates, so it deletes every match.
+      - name: Delete consumed screenshots step
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.screenshots.outputs.artifact }}
+        run: |
+          set -Eeuo pipefail
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --paginate \
+            --jq '.artifacts[] | select(.name == env.ARTIFACT) | .id')
+          for id in $ids; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done

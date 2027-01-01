@@ -104,15 +104,19 @@ Then run this from the repository root, which writes the PNG and WebP files into
 uv run python scripts/tier2.py --screenshots "<directory>"
 ```
 
-Or have the workflow make them on the branch, and then download its artifact:
+Look at each picture.
+Then copy the WebP files into `docs/images/` and commit them through a pull request.
+
+Without a Docker host, push a feature branch and have the workflow make them there:
 
 ```shell
 gh workflow run test-immich-tier2.yml --ref "<branch>" -f screenshots_only=true
-gh run download "<run-id>" --name readme-screenshots --dir "<directory>"
 ```
 
-Look at each picture.
-Then copy the WebP files into `docs/images/` and commit them through a pull request.
+It commits the WebP files to `docs/images/` on that branch.
+Pull the branch and look at each picture.
+That commit starts no checks, so open the pull request after it, or push another commit.
+On `main` or `develop` the run makes the pictures and commits nothing.
 
 ### Add a Tested Immich Version
 

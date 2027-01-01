@@ -3323,8 +3323,9 @@ It is torn down after the run.
   It also sets a stricter recognition distance than the suite's, so that a named person has several candidates.
 - The driver refuses to start a container without `frontend/dist` and a browser that starts.
   It takes the rotation model by its row in `scripts/rotation_bench_files.jsonl`.
-- The `screenshots` job of `.github/workflows/test-immich-tier2.yml` runs the same and uploads the pictures.
+- The `screenshots` job of `.github/workflows/test-immich-tier2.yml` runs the same.
   A dispatch with `screenshots_only` skips the suite.
+  On a feature branch, the `commit-screenshots` job then commits the WebP files to that branch and deletes the artifact that carried them.
 
 ### Tier 3: A Disposable Copy of a Real Library, Dry-Run
 
