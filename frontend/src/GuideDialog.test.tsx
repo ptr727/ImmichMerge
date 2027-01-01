@@ -4,6 +4,7 @@ import App from "./App";
 import { FROM_APP, groupsStatus, quietPipeline } from "./testStubs";
 import type { Pipeline } from "./types";
 import { forgetGuideLoad } from "./useGuide";
+import { POLL_MS } from "./usePolled";
 
 const KEY = "immichmerge.guideClosed";
 
@@ -117,6 +118,20 @@ describe("the guide's steps", () => {
     serve({ "/api/pipeline": undefined, "/api/status": undefined, "/api/merges": undefined });
     await openByButton();
     for (const number of [1, 2, 4, 5]) expect(within(step(number)).queryByText(/done/i)).toBeNull();
+  });
+
+  it("takes a step's status away once a later read of it fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve({ "/api/pipeline": pipelineWith("ready"), "/api/merges": [run("live", 1)] }, false);
+      await openByButton();
+      for (const number of [1, 2, 4, 5]) await waitFor(() => expect(within(step(number)).getByText("Done")).toBeTruthy());
+      serve({ "/api/pipeline": undefined, "/api/status": undefined, "/api/merges": undefined });
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      for (const number of [1, 2, 4, 5]) await waitFor(() => expect(within(step(number)).queryByText(/done/i)).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
