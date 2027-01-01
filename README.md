@@ -51,6 +51,7 @@ A release is published weekly on Monday, or on demand.
 - Documents the HTTP API for scripts, with a version number that rises when the API changes.
 - Refuses to start on a `state.db` that a newer version has changed. [Upgrading][upgrading-steps] shows how to copy the file and go back to it.
 - Adds an optional [sign-in][sign-in] that lets only an Immich admin use the tool. It is off by default.
+- Adds a **Getting started** guide in the app, under a button in the header.
 - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
@@ -63,6 +64,7 @@ ImmichMerge finds people and loose faces that look like a chosen person, and mer
 It starts in dry run: merges, face moves, photo turns, and detection requests are simulated until you [turn dry run off][turn-off-dry-run].
 Two things change Immich even in dry run.
 **Grant missing permissions** changes your API key, and the Settings page can change Immich's settings and your People preferences.
+The app gives the same steps under the **Getting started** button in its header, which shows **?** in a narrow window.
 
 Immich cannot undo a merge, but the tool can undo its own live merges: it recreates each deleted person and moves its faces back.
 That person gets a new id, so old links and shares do not follow, and faces you since moved or deleted are not put back.
