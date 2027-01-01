@@ -1,4 +1,5 @@
 import { useLayoutEffect, type ReactNode } from "react";
+import { linkClass } from "./controls";
 import { CheckIcon } from "./icons";
 import Modal, { buttonClass } from "./Modal";
 import { useNothingFound } from "./PipelinePage";
@@ -7,8 +8,6 @@ import { usePolled } from "./usePolled";
 
 // Null while a step's read has not answered or failed.
 type Done = boolean | null;
-
-const linkClass = "text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 
 const mergedLive = (run: MergeRun) => run.mode === "live" && run.done.people_merged + run.done.faces_assigned > 0;
 

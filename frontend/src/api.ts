@@ -27,6 +27,8 @@ export const fullAssetUrl = (assetId: string, edit?: Edit): string => sizedAsset
 export const suspectImageUrl = (suspect: Pick<Suspect, "asset_id" | "edits" | "edits_fingerprint">): string =>
   previewUrl(suspect.asset_id, suspect.edits.length > 0, `f=${encodeURIComponent(suspect.edits_fingerprint)}`);
 
+export const EVERY_SUSPECT = { source: null, status: null, faces: "any" } as const;
+
 export function suspectsUrl(query: SuspectQuery, offset: number, limit: number): string {
   const params = new URLSearchParams({ faces: query.faces, limit: String(limit), offset: String(offset) });
   if (query.source !== null) params.set("source", query.source);

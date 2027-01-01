@@ -108,9 +108,9 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-surface text-fg">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 sm:gap-x-6 border-b border-line bg-panel px-4 sm:h-11 sm:flex-nowrap">
-        <h1 className="flex h-11 shrink-0 items-center gap-2 text-base font-bold sm:h-auto">
+        <h1 className="flex h-11 items-center gap-2 text-base font-bold max-sm:max-w-fit max-sm:min-w-0 max-sm:grow max-sm:basis-0 sm:h-auto sm:shrink-0">
           <AppIcon />
-          ImmichMerge
+          <span className="truncate">ImmichMerge</span>
         </h1>
         <nav ref={nav} aria-label="Pages" className="order-last flex w-full min-w-0 gap-1 overflow-x-auto p-1 sm:order-none sm:w-auto">
           {links.map((link) => {
@@ -130,7 +130,8 @@ export default function App() {
             );
           })}
         </nav>
-        <div className="ml-auto flex min-w-0 items-center gap-3 max-sm:flex-1 max-sm:justify-end">
+        {/* It gives up the account name before the page links give way, and never shrinks under its buttons. */}
+        <div className="ml-auto flex items-center gap-3 whitespace-nowrap max-sm:flex-1 max-sm:justify-end sm:shrink-[9999]">
           <UpdateNotice version={status.data?.tool?.version} />
           <button type="button" className={`${buttonClass} shrink-0 py-1`} aria-label="Getting started" title="Getting started" onClick={guide.show}>
             <span className="max-lg:hidden">Getting started</span>

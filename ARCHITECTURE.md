@@ -3116,7 +3116,8 @@ An undo reads the journal and Immich as it is now, which leaves these cases.
 A **Getting started** button in the header opens a dialog with the steps of the README's Getting Started section.
 A window under 1024 px wide shows it as **?**, with the same accessible name.
 Each step links to its page, and following a link closes the dialog.
-The dialog adds no route, and reads `/api/pipeline`, `/api/merges`, and the status the page already polls.
+The dialog adds no route.
+It reads `/api/pipeline`, `/api/merges`, `/api/orientation/suspects` to choose the step 3 link, and the status the page already polls.
 
 | Step | Marked Done where |
 | --- | --- |

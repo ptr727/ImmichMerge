@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getJson, suspectsUrl } from "./api";
+import { EVERY_SUSPECT, getJson, suspectsUrl } from "./api";
 import { readStored, writeStored } from "./storage";
 import type { DuplicatesDocument, MergeRun, SuspectsPage } from "./types";
 
@@ -17,8 +17,6 @@ export function forgetGuideLoad(): void {
 const touch = () => {
   touched = true;
 };
-
-const EVERY_SUSPECT = { source: null, status: null, faces: "any" } as const;
 
 // True only where every read answered and showed no merge, no reviewed suspect, and no answered pair.
 async function unused(signal: AbortSignal): Promise<boolean> {
