@@ -1,3 +1,4 @@
+import { linkClass } from "./controls";
 import { sortedChecks } from "./pipeline";
 import type { CheckState, PipelineCheck, PipelineLink } from "./types";
 
@@ -8,8 +9,6 @@ const CHECK_BADGES: Record<CheckState, { word: string; color: string }> = {
   later: { word: "Later", color: "bg-raised text-muted" },
 };
 const OPTIONAL_BADGE = { word: "Optional", color: "bg-raised text-muted" };
-
-const linkClass = "text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 
 // A link out of the tool opens beside it, so the page stays where it was.
 export function FixLink({ link }: { link: PipelineLink }) {

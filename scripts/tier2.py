@@ -11,6 +11,8 @@ After its suite, answers are given through the tool and exported.
 A second project then holds the same photos with three files rewritten and one left out.
 There `scripts/replay.py` brings the library to the answers of the export.
 
+With `--screenshots` it runs no test. It makes the README screenshots from one library of the highest tested version.
+
 Every wait is bounded and ends in one of three outcomes: met, timed out, or the check itself failing.
 `--help` lists the options. Section 8 "Tier 2" of ARCHITECTURE.md describes the procedure.
 """
@@ -29,9 +31,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import types
 from collections import Counter
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -39,13 +40,14 @@ from typing import Any, cast
 
 import httpx
 import psycopg
-from PIL import ExifTags, Image
+from PIL import ExifTags, Image, ImageEnhance
 
 from immich_merge import interrupt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 import tier2_corpus
+import tier2_support
 from synthetic_images import UNDO_ORIENTATION
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,6 +96,20 @@ PROOF_MIN_FACES = 1
 """The replay proof takes the library of the run at this setting, and recognizes its second library at it."""
 ANSWERS_TEST = "tests/tier2/test_tier2_replay_answers.py"
 PROOF_TEST = "tests/tier2/test_tier2_replay.py"
+FRONTEND = ROOT / "frontend"
+SCREENSHOTS_MANIFEST = TIER2_DIR / "screenshots.json"
+SCREENSHOT_NAMES = ("pipeline", "workbench", "orientation", "duplicates")
+SCREENSHOT_SPEC = "readme.e2e.ts"
+WEBP_QUALITY = 80
+PLAYWRIGHT_CLI = "node_modules/@playwright/test/cli.js"
+# Covers the stop of the tool in running_tool, which a pytest child runs as it cleans up.
+CHILD_STOP_SECONDS = 2 * tier2_support.STOP_SECONDS
+ROTATION_FILES = ROOT / "scripts" / "rotation_bench_files.jsonl"
+ROTATION_MODEL_FILE = "fast-s224-int8.onnx"
+BROWSER_PROBE = (
+    "require('@playwright/test').chromium.launch({args:['--no-sandbox']}).then(b=>b.close())"
+    ".catch(e=>{console.error(e.message);process.exit(1)})"
+)
 
 
 class Outcome(Enum):
@@ -333,12 +349,12 @@ def ml_ready(url: str, transport: httpx.BaseTransport | None = None) -> bool:
     raise MachineLearningNotReady(f"No machine-learning service answered at: {url} ({reason})")
 
 
-def prepare_config(config: dict[str, Any], min_faces: int) -> dict[str, Any]:
+def prepare_config(config: dict[str, Any], min_faces: int, max_distance: float = MAX_DISTANCE) -> dict[str, Any]:
     """Return the admin config with strict recognition and the unneeded jobs off, touching only keys Immich reports."""
     updated: dict[str, Any] = json.loads(json.dumps(config))
     ml = cast("dict[str, Any]", updated["machineLearning"])
     recognition = cast("dict[str, Any]", ml["facialRecognition"])
-    recognition["maxDistance"] = MAX_DISTANCE
+    recognition["maxDistance"] = max_distance
     recognition["minFaces"] = min_faces
     for section, name in DISABLED_FEATURES:
         node = cast("dict[str, Any] | None", cast("dict[str, Any]", updated[section]).get(name))
@@ -384,8 +400,8 @@ def store_exif_photos(corpus: tier2_corpus.Corpus, paths: dict[str, Path], folde
     return written
 
 
-def upload(immich_url: str, token: str, image: tier2_corpus.CorpusImage, path: Path) -> str:
-    """Upload one image under its manifest key as the file name and return the asset id Immich assigned."""
+def upload(immich_url: str, token: str, image: tier2_corpus.CorpusImage, path: Path, filename: str) -> str:
+    """Upload one image under the file name and return the asset id Immich assigned."""
     stamp = f"{image.year or 2000}-06-15T12:00:00.000Z"
     with (
         path.open("rb") as handle,
@@ -399,9 +415,9 @@ def upload(immich_url: str, token: str, image: tier2_corpus.CorpusImage, path: P
                 "deviceId": "tier2",
                 "fileCreatedAt": stamp,
                 "fileModifiedAt": stamp,
-                "filename": f"{image.key}{image.extension}",
+                "filename": filename,
             },
-            files={"assetData": (f"{image.key}{image.extension}", handle, "image/jpeg")},
+            files={"assetData": (filename, handle, "image/jpeg")},
         )
     if response.status_code not in (200, 201):
         raise HarnessError(f"upload of {image.key} answered {response.status_code}: {response.text[:300]}")
@@ -411,13 +427,26 @@ def upload(immich_url: str, token: str, image: tier2_corpus.CorpusImage, path: P
     return str(body["id"])
 
 
-def upload_corpus(immich: Immich, corpus: tier2_corpus.Corpus, paths: dict[str, Path]) -> dict[str, str]:
+def upload_corpus(
+    immich: Immich, corpus: tier2_corpus.Corpus, paths: dict[str, Path], names: dict[str, str] | None = None
+) -> dict[str, str]:
+    """Upload every image, named by its manifest key unless `names` gives the key another file name."""
     from concurrent.futures import ThreadPoolExecutor
 
     token = str(immich.http.headers["Authorization"]).removeprefix("Bearer ")
     base = str(immich.http.base_url).rstrip("/")
     with ThreadPoolExecutor(UPLOAD_WORKERS) as pool:
-        futures = {image.key: pool.submit(upload, base, token, image, paths[image.key]) for image in corpus.images}
+        futures = {
+            image.key: pool.submit(
+                upload,
+                base,
+                token,
+                image,
+                paths[image.key],
+                (names or {}).get(image.key, f"{image.key}{image.extension}"),
+            )
+            for image in corpus.images
+        }
         return {key: future.result() for key, future in futures.items()}
 
 
@@ -615,10 +644,44 @@ def suite_environment(library: Library, state_path: Path) -> dict[str, str]:
     }
 
 
+def run_child(
+    command: list[str], *, cwd: Path, env: dict[str, str], timeout: float, grace: float = CHILD_STOP_SECONDS
+) -> int:
+    """Run a child to its exit status, and on a timeout or an interrupt let it clean up before it is killed."""
+    process: subprocess.Popen[bytes] | None = None
+    try:
+        # A raise inside Popen would leave a child that no Ctrl-C reaches, in its session of its own.
+        with tier2_support.signal_guard():
+            process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+        return process.wait(timeout)
+    finally:
+        if process is not None:
+            # A first signal can raise before the first call holds it, and the second call then stops the child.
+            try:
+                stop_child(process, grace)
+            finally:
+                stop_child(process, grace)
+
+
+def stop_child(process: subprocess.Popen[bytes], grace: float) -> None:
+    """Send one SIGINT, wait out the cleanup, then kill what is left of the child's process group."""
+    if process.returncode is not None:
+        return
+    with tier2_support.signal_guard():
+        try:
+            process.send_signal(signal.SIGINT)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(grace)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
 def run_pytest(arguments: list[str], env: dict[str, str], timeout: float) -> int:
     command = [sys.executable, "-m", "pytest", *arguments]
     log(f"pytest: {' '.join(command[3:])}")
-    return subprocess.run(command, cwd=ROOT, env=env, timeout=timeout, check=False).returncode
+    return run_child(command, cwd=ROOT, env=env, timeout=timeout)
 
 
 def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeout: float) -> int:
@@ -642,6 +705,143 @@ def run_proof_step(
     return code
 
 
+@dataclass(frozen=True)
+class Screenshots:
+    """The screenshot manifest, and where the pictures go."""
+
+    corpus: tier2_corpus.Corpus
+    turned: str
+    clockwise: int
+    copied: str
+    brightness: float
+    crop: float
+    max_distance: float
+    output: Path = Path()
+    model: Path = Path()
+
+    @property
+    def copy_key(self) -> str:
+        return f"{self.copied}-copy"
+
+
+def load_screenshots(path: Path = SCREENSHOTS_MANIFEST) -> Screenshots:
+    """Read the screenshot manifest, and refuse a turned or copied photo that it does not list."""
+    corpus = tier2_corpus.load_manifest(path)
+    document = cast("dict[str, Any]", json.loads(path.read_text(encoding="utf-8")))
+    turned, copied = document["turned"], document["copied"]
+    keys = {image.key for image in corpus.images}
+    unknown = [entry["key"] for entry in (turned, copied) if entry["key"] not in keys]
+    if unknown:
+        raise ValueError(f"the screenshot manifest turns or copies an image it does not list: {unknown}")
+    return Screenshots(
+        corpus,
+        str(turned["key"]),
+        int(turned["clockwise"]),
+        str(copied["key"]),
+        float(copied["brightness"]),
+        float(copied["crop"]),
+        float(document["max_distance"]),
+    )
+
+
+def stage_screenshots(
+    shots: Screenshots, paths: dict[str, Path], folder: Path
+) -> tuple[tier2_corpus.Corpus, dict[str, Path], dict[str, str]]:
+    """The images to upload, their files, and their neutral file names, with the turned photo and the copy made."""
+    files = dict(paths)
+    clockwise = {
+        90: Image.Transpose.ROTATE_270,
+        180: Image.Transpose.ROTATE_180,
+        270: Image.Transpose.ROTATE_90,
+    }[shots.clockwise]
+    files[shots.turned] = folder / "turned.jpg"
+    with Image.open(paths[shots.turned]) as upright:
+        upright.transpose(clockwise).save(files[shots.turned], "JPEG", quality=95)
+    images: list[tier2_corpus.CorpusImage] = []
+    for image in shots.corpus.images:
+        images.append(image)
+        if image.key != shots.copied:
+            continue
+        files[shots.copy_key] = folder / "copy.jpg"
+        with Image.open(paths[image.key]) as original:
+            margin_x, margin_y = round(original.width * shots.crop), round(original.height * shots.crop)
+            cropped = original.crop((margin_x, margin_y, original.width - margin_x, original.height - margin_y))
+            ImageEnhance.Brightness(cropped).enhance(shots.brightness).save(files[shots.copy_key], "JPEG", quality=90)
+        images.append(dataclasses.replace(image, key=shots.copy_key))
+    names = {image.key: f"photo-{number:02d}.jpg" for number, image in enumerate(images, start=1)}
+    return dataclasses.replace(shots.corpus, images=tuple(images)), files, names
+
+
+def highest_version(versions: dict[str, VersionSpec]) -> VersionSpec:
+    """The highest tested version, leaving out an entry that repeats a version on another database."""
+    plain = [spec for spec in versions.values() if spec.name == spec.reported]
+    return max(plain, key=lambda spec: tuple(int(part) for part in spec.reported.split(".")))
+
+
+def screenshot_prerequisites() -> None:
+    """Refuse to start where the frontend is not built or the browser does not start."""
+    if not (FRONTEND / "dist" / "index.html").is_file():
+        raise HarnessError("frontend/dist is missing: run `npm ci` and `npm run build` in frontend/")
+    remedy = "run `npm ci` and `npx playwright install --with-deps chromium` in frontend/"
+    try:
+        probe = subprocess.run(
+            ["node", "-e", BROWSER_PROBE], cwd=FRONTEND, capture_output=True, text=True, timeout=120, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise HarnessError(f"the Playwright browser cannot be checked, {remedy}: {error}") from error
+    if probe.returncode != 0:
+        raise HarnessError(f"the Playwright browser does not start, {remedy}: {probe.stderr.strip()[:800]}")
+
+
+def rotation_model_file(cache: Path) -> Path:
+    """The rotation model the image ships, downloaded and verified by its row in the table of pinned files."""
+    rows = [json.loads(line) for line in ROTATION_FILES.read_text(encoding="utf-8").splitlines()]
+    row = next(row for row in rows if row["file"] == ROTATION_MODEL_FILE)
+    url = f"{row['source']}/resolve/{row['revision']}/{row['file']}"
+    return tier2_corpus.fetch_verified(url, row["sha256"], cache / row["file"], row["file"])
+
+
+def compress_screenshots(folder: Path) -> None:
+    """Write a WebP copy of each screenshot beside it."""
+    for name in SCREENSHOT_NAMES:
+        png = folder / f"{name}.png"
+        if not png.is_file():
+            raise HarnessError(f"the spec passed without writing {png.name}")
+        with Image.open(png) as image:
+            image.convert("RGB").save(png.with_suffix(".webp"), "WEBP", quality=WEBP_QUALITY, method=6)
+        log(f"{png.name}: {png.stat().st_size} bytes, WebP {png.with_suffix('.webp').stat().st_size} bytes")
+
+
+def take_screenshots(library: Library, shots: Screenshots, timeout: float) -> int:
+    """Start the tool on the prepared library, run the screenshot spec against it, and compress what it wrote."""
+    shots.output.mkdir(parents=True, exist_ok=True)
+    # A picture of an earlier run must not pass for one of this run.
+    for name in SCREENSHOT_NAMES:
+        for suffix in (".png", ".webp"):
+            (shots.output / f"{name}{suffix}").unlink(missing_ok=True)
+    extra = {
+        "IMMICHMERGE_STATIC_DIR": str(FRONTEND / "dist"),
+        "IMMICHMERGE_ROTATION_MODEL": str(shots.model),
+    }
+    with (
+        tempfile.TemporaryDirectory(prefix="ipm-tier2-tool-") as folder,
+        tier2_support.running_tool(library.url, library.api_key, library.database_url, Path(folder), extra) as client,
+    ):
+        env = {
+            **os.environ,
+            "E2E_README_URL": str(client.base_url).rstrip("/"),
+            "E2E_README_TURNED": library.assets[shots.turned],
+            "E2E_README_TURN": str(360 - shots.clockwise),
+            "E2E_README_PAIR": ",".join((library.assets[shots.copied], library.assets[shots.copy_key])),
+            "E2E_OUT": str(shots.output),
+        }
+        command = ["node", PLAYWRIGHT_CLI, "test", SCREENSHOT_SPEC]
+        code = run_child(command, cwd=FRONTEND, env=env, timeout=timeout)
+    if code == 0:
+        compress_screenshots(shots.output)
+    return code
+
+
 @dataclass
 class RunResult:
     version: str
@@ -660,15 +860,17 @@ def one_run(
     results: list[RunResult],
     proof: Path | None = None,
     second: bool = False,
+    shots: Screenshots | None = None,
 ) -> RunResult:
     """Prepare, test, and tear down one project; a signal that lands only in teardown still records this result.
 
     With a `proof` folder the run takes part in the replay proof.
     It gives the answers after its suite, a failed one too, so that one run shows what the proof does.
     As the `second` library it holds the altered corpus, names nobody, and runs the proof alone.
+    With `shots` it prepares the screenshot library and takes the screenshots in place of the suite.
     """
     started = time.monotonic()
-    what = "replay proof" if second else f"min-faces {min_faces}"
+    what = "replay proof" if second else "screenshots" if shots else f"min-faces {min_faces}"
     stack = Stack(spec, "replay" if second else f"m{min_faces}", args.command_timeout)
     log(f"run {spec.name} with minimum recognized faces {min_faces}: project {stack.project}")
     note = ""
@@ -697,7 +899,11 @@ def one_run(
         wait_until("the database schema", database_ready, args.start_timeout)
         wait_until("the machine-learning service to answer ping", lambda: ml_ready(ml_url), args.start_timeout)
         admin_password = create_admin(immich)
-        config = prepare_config(cast("dict[str, Any]", immich.get("/api/admin/config")), min_faces)
+        config = prepare_config(
+            cast("dict[str, Any]", immich.get("/api/admin/config")),
+            min_faces,
+            shots.max_distance if shots else MAX_DISTANCE,
+        )
         immich.put("/api/admin/config", config)
         version = cast("dict[str, Any]", immich.get("/api/server/version"))
         reported = f"{version['major']}.{version['minor']}.{version['patch']}"
@@ -720,13 +926,16 @@ def one_run(
         }
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-exif-") as turned:
             files = {**paths, **store_exif_photos(corpus, paths, Path(turned))}
+            names = None
+            if shots is not None:
+                corpus, files, names = stage_screenshots(shots, files, Path(turned))
             if second:
                 assert proof is not None
                 corpus, files = second_library(corpus, files, proof, Path(turned))
             library.sha1s = {
                 image.key: hashlib.sha1(files[image.key].read_bytes()).hexdigest() for image in corpus.images
             }
-            library.assets = upload_corpus(immich, corpus, files)
+            library.assets = upload_corpus(immich, corpus, files, names)
         log(f"uploaded {len(library.assets)} images")
         drain = Drain(immich, connect, len(library.assets))
         wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
@@ -740,7 +949,9 @@ def one_run(
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-state-") as scratch:
             state_path = Path(scratch) / "corpus-state.json"
             timeout = args.suite_timeout
-            if second:
+            if shots is not None:
+                code = take_screenshots(library, shots, timeout)
+            elif second:
                 assert proof is not None
                 variable = "IMMICHMERGE_TEST_REPLAY_PROOF"
                 code = run_proof_step(PROOF_TEST, variable, "proved", library, proof, state_path, timeout)
@@ -764,7 +975,7 @@ def one_run(
         log(note)
     finally:
         try:
-            with signal_guard():
+            with tier2_support.signal_guard():
                 try:
                     stack.down()
                 except (HarnessError, subprocess.TimeoutExpired) as error:
@@ -776,33 +987,6 @@ def one_run(
                 results.append(RunResult(spec.name, what, time.monotonic() - started, code, note))
             raise
     return RunResult(spec.name, what, time.monotonic() - started, code, note)
-
-
-@contextlib.contextmanager
-def signal_guard() -> Generator[None]:
-    """Hold signals while teardown runs, then raise the first one that arrived during it.
-
-    A second Ctrl-C then cannot leave the project behind, and a first one is not lost.
-    """
-    arrived: list[int] = []
-
-    def hold(signum: int, _frame: types.FrameType | None) -> None:
-        if not arrived:
-            arrived.append(signum)
-
-    previous = {
-        sig: signal.signal(sig, hold)
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-        if signal.getsignal(sig) is not signal.SIG_IGN
-    }
-    try:
-        yield
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-    if arrived and not interrupt.received:
-        interrupt.received.append(arrived[0])
-        raise KeyboardInterrupt
 
 
 def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
@@ -842,13 +1026,52 @@ def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
     parser.add_argument(
         "--cache-dir", type=Path, default=None, help="corpus cache directory (default: under XDG_CACHE_HOME)"
     )
+    parser.add_argument(
+        "--screenshots",
+        type=Path,
+        metavar="DIR",
+        help="write the README screenshots into DIR, from their own manifest, and run no test;"
+        " needs frontend/dist and the Playwright browser",
+    )
     parser.add_argument("pytest_args", nargs="*", help="after --, extra arguments for pytest")
     return parser
 
 
+def report(results: list[RunResult]) -> int:
+    for result in results:
+        status = "pass" if result.exit_code == 0 and not result.note else "FAIL"
+        log(f"result {result.version} {result.what}: {status} in {result.seconds:.0f}s {result.note}")
+    return 0 if all(r.exit_code == 0 and not r.note for r in results) else 1
+
+
+def screenshots_run(args: argparse.Namespace, versions: dict[str, VersionSpec]) -> int:
+    try:
+        screenshot_prerequisites()
+    except HarnessError as error:
+        print(f"tier2: {error}", file=sys.stderr)
+        return 2
+    shots = load_screenshots()
+    paths = tier2_corpus.fetch_all(shots.corpus, args.cache_dir)
+    model = rotation_model_file(args.cache_dir or tier2_corpus.cache_dir())
+    log(f"screenshots: {len(paths)} images and the rotation model verified")
+    shots = dataclasses.replace(shots, output=args.screenshots.resolve(), model=model)
+    results: list[RunResult] = []
+    try:
+        results.append(one_run(highest_version(versions), 1, args, shots.corpus, paths, results, shots=shots))
+    finally:
+        code = report(results)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     versions = load_versions()
-    args = build_parser(versions).parse_args(argv)
+    parser = build_parser(versions)
+    args = parser.parse_args(argv)
+    if args.screenshots is not None:
+        given = args.versions or args.min_faces or args.pytest_args or args.manifest != tier2_corpus.MANIFEST
+        if given:
+            parser.error("--screenshots takes no --version, --min-faces, --manifest, or pytest arguments")
+        return screenshots_run(args, versions)
     chosen = args.versions or list(versions)
     unknown = [name for name in chosen if name not in versions]
     if unknown:
@@ -880,10 +1103,8 @@ def main(argv: list[str] | None = None) -> int:
                     else:
                         log(f"{name}: the replay proof is left out, since the answers step wrote no export")
     finally:
-        for result in results:
-            status = "pass" if result.exit_code == 0 and not result.note else "FAIL"
-            log(f"result {result.version} {result.what}: {status} in {result.seconds:.0f}s {result.note}")
-    return 0 if all(r.exit_code == 0 and not r.note for r in results) else 1
+        code = report(results)
+    return code
 
 
 if __name__ == "__main__":

@@ -1,7 +1,13 @@
 """What the Tier 2 tests share beside their fixtures: the prepared Immich, its waits, and calls to a running tool."""
 
+import contextlib
+import os
+import signal
+import subprocess
+import sys
+import types
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -11,12 +17,15 @@ import numpy as np
 import psycopg
 from numpy.typing import NDArray
 from PIL import Image
-from support import run_end, wait_for
+from support import free_port, isolated_environment, run_end, wait_for
+
+from immich_merge import interrupt
 
 TIER2 = Path(__file__).parent / "tier2"
 WAIT_SECONDS = 120.0
 WAIT_INTERVAL = 0.5
 COMPARE_EDGE = 64
+STOP_SECONDS = 30
 STORE_FACES = (
     'SELECT face.id::text, face."assetId"::text, face."personGroupId"::text, face."boundingBoxX1", '
     'face."boundingBoxY1", face."boundingBoxX2", face."boundingBoxY2", face."imageWidth", face."imageHeight" '
@@ -107,6 +116,94 @@ def finished(get: Callable[[str], dict[str, Any] | None], run_id: str) -> dict[s
 def settled(what: str, condition: Callable[[], bool]) -> None:
     """Wait for something the tool or Immich does in the background, for as long as a real Immich may take."""
     wait_for(condition, WAIT_SECONDS, what, WAIT_INTERVAL)
+
+
+@contextlib.contextmanager
+def signal_guard() -> Generator[None]:
+    """Hold signals while a child starts or a teardown runs, then raise the first one that arrived during it.
+
+    A second Ctrl-C then cannot leave a child or a project behind, and a first one is not lost.
+    """
+    arrived: list[int] = []
+
+    def hold(signum: int, _frame: types.FrameType | None) -> None:
+        if not arrived:
+            arrived.append(signum)
+
+    previous = {
+        sig: signal.signal(sig, hold)
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        if signal.getsignal(sig) is not signal.SIG_IGN
+    }
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        # Raised here so that an error from the block does not swallow the signal.
+        if arrived and not interrupt.received:
+            interrupt.received.append(arrived[0])
+            raise KeyboardInterrupt
+
+
+def stop_tool(process: subprocess.Popen[bytes]) -> None:
+    """Terminate the tool, and kill it where it outlasts that."""
+    if process.returncode is not None:
+        return
+    with signal_guard():
+        try:
+            process.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(STOP_SECONDS)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                process.wait()
+
+
+@contextlib.contextmanager
+def running_tool(
+    url: str, api_key: str, database_url: str, folder: Path, extra: Mapping[str, str] | None = None
+) -> Generator[httpx.Client]:
+    """The tool as its own process, configured as a deployment is, with its scheduled scans off."""
+    port = free_port()
+    environment = {
+        **isolated_environment(os.environ, folder),
+        "IMMICH_URL": url,
+        "IMMICH_API_KEY": api_key,
+        "IMMICH_ADMIN_API_KEY": api_key,
+        "DATABASE_URL": database_url,
+        "IMMICHMERGE_PORT": str(port),
+        "IMMICHMERGE_SCAN_INTERVAL": "0",
+        **(extra or {}),
+    }
+    log = folder / "tool.log"
+    process: subprocess.Popen[bytes] | None = None
+    try:
+        # A raise inside Popen would leave the tool running with nothing bound to stop it.
+        with log.open("wb") as output, signal_guard():
+            process = subprocess.Popen(
+                [sys.executable, "-m", "immich_merge"], env=environment, stdout=output, stderr=subprocess.STDOUT
+            )
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=60) as client:
+
+            def answers() -> bool:
+                assert process.poll() is None, log.read_text()
+                try:
+                    return client.get("/healthz").is_success
+                except httpx.TransportError:
+                    return False
+
+            settled("the tool answering", answers)
+            yield client
+    finally:
+        if process is not None:
+            # A first signal can raise before the first call holds it, and the second call then stops the tool.
+            try:
+                stop_tool(process)
+            finally:
+                stop_tool(process)
+                print(log.read_text())
 
 
 def pixels(image: Image.Image) -> NDArray[np.float64]:

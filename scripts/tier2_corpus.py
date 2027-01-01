@@ -86,10 +86,12 @@ def load_manifest(path: Path = MANIFEST) -> Corpus:
             face_center=(item["face_center"][0], item["face_center"][1]) if "exif_orientation" in item else None,
         )
         unknown = [label for label in image.identities if label not in identities]
-        if unknown or not image.license or not image.source_page or image.kind not in ("portrait", "group"):
+        if unknown or not image.license or not image.source_page or image.kind not in ("portrait", "group", "place"):
             raise ValueError(f"{image.key}: unknown identity {unknown}, kind, or missing license or source page")
         if image.kind == "portrait" and len(image.identities) != 1:
             raise ValueError(f"{image.key}: a portrait names exactly one identity")
+        if image.kind == "place" and image.identities:
+            raise ValueError(f"{image.key}: a place names no identity")
         images.append(image)
     if len({image.key for image in images}) != len(images):
         raise ValueError("an image key appears more than once")
@@ -146,15 +148,19 @@ def _download(url: str) -> bytes:
 
 def fetch_image(image: CorpusImage, directory: Path) -> Path:
     """Return the verified cached file for one image, downloading it when absent or when the cache copy is wrong."""
-    target = cached_path(image, directory)
+    return fetch_verified(image.url, image.sha256, cached_path(image, directory), image.key)
+
+
+def fetch_verified(url: str, sha256: str, target: Path, what: str) -> Path:
+    """The same for any file pinned by its SHA-256."""
     if target.is_file():
-        if sha256_of(target) == image.sha256:
+        if sha256_of(target) == sha256:
             return target
         target.unlink()
-    content = _download(image.url)
+    content = _download(url)
     found = hashlib.sha256(content).hexdigest()
-    if found != image.sha256:
-        raise ValueError(f"{image.key}: downloaded SHA-256 {found} differs from the manifest's {image.sha256}")
+    if found != sha256:
+        raise ValueError(f"{what}: downloaded SHA-256 {found} differs from the pinned {sha256}")
     replace_file(target, lambda path: path.write_bytes(content))
     time.sleep(PAUSE_SECONDS)
     return target

@@ -2,6 +2,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { DENSITIES, type Density } from "./CandidateGrid";
 import { chip, Segmented } from "./controls";
 import { PanelIcon } from "./icons";
+import { readStored, writeStored } from "./storage";
 
 // The controls and the side panel that each grid of the workbench has.
 
@@ -24,22 +25,13 @@ export function CardSizeControl({ value, onChange, noun }: { value: Density; onC
 // The browser keeps a page's card size under its own key.
 export function useStoredDensity(key: string): [Density, (density: Density) => void] {
   const [density, setDensity] = useState<Density>(() => {
-    try {
-      const stored = window.localStorage.getItem(key);
-      return stored !== null && Object.hasOwn(DENSITIES, stored) ? (stored as Density) : "medium";
-    } catch {
-      // Storage the browser refuses leaves the default.
-      return "medium";
-    }
+    const stored = readStored(key);
+    return stored !== null && Object.hasOwn(DENSITIES, stored) ? (stored as Density) : "medium";
   });
   const keep = useCallback(
     (next: Density) => {
       setDensity(next);
-      try {
-        window.localStorage.setItem(key, next);
-      } catch {
-        // The choice then lasts as long as the page.
-      }
+      writeStored(key, next);
     },
     [key],
   );

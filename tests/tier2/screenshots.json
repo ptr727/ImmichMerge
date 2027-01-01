@@ -1,0 +1,335 @@
+{
+ "description": "The photos of the README screenshots (scripts/tier2.py --screenshots). The identity keys and source pages keep the real names; every screen shows the neutral ones.",
+ "identities": {
+  "alan-shepard": "Person A",
+  "scott-carpenter": "Person B",
+  "john-glenn": "Person C",
+  "gus-grissom": "Person D"
+ },
+ "max_distance": 0.2,
+ "turned": {
+  "key": "place-freshwater-impoundment",
+  "clockwise": 90
+ },
+ "copied": {
+  "key": "place-whitetail-deer",
+  "brightness": 0.75,
+  "crop": 0.04
+ },
+ "images": [
+  {
+   "key": "alan-shepard-alan-shepard-1962-nasa-portrait",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Alan_Shepard_1962_NASA_portrait.jpg/1280px-Alan_Shepard_1962_NASA_portrait.jpg",
+   "sha256": "d67609229b16c1e375c59fc43e416308dfef50fa2ecf93b69ff1eadd788a1779",
+   "size": 523345,
+   "kind": "portrait",
+   "identities": [
+    "alan-shepard"
+   ],
+   "year": 1962,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_1962_NASA_portrait.jpg",
+   "credit": "http://www.apollomissionphotos.com/portraits/s6208083.jpg"
+  },
+  {
+   "key": "alan-shepard-alan-shepard-in-1960",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Alan_Shepard_in_1960.jpg/1280px-Alan_Shepard_in_1960.jpg",
+   "sha256": "3297aa71d75bec0cdb943ca47745ddae807edfc96c3a37ab717af4025be5c952",
+   "size": 495924,
+   "kind": "portrait",
+   "identities": [
+    "alan-shepard"
+   ],
+   "year": 1960,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_in_1960.jpg",
+   "credit": "https://assets.catawiki.nl/assets/2018/1/26/4/9/1/491d95fd-9610-4bfb-978b-2b10bc570f66.jpg"
+  },
+  {
+   "key": "alan-shepard-alan-b-shepard-1970",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1a/Alan_B._Shepard_1970.jpg/1280px-Alan_B._Shepard_1970.jpg",
+   "sha256": "0b869958aaada0d796eba92235af71e8bd1dc98200fa974fcb0af4dff4a96016",
+   "size": 579950,
+   "kind": "portrait",
+   "identities": [
+    "alan-shepard"
+   ],
+   "year": 1970,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_B._Shepard_1970.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/apollo/apollo14/html/s70-45232.html"
+  },
+  {
+   "key": "alan-shepard-alan-shepard-s71-52263",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f2/Alan_Shepard_%28S71-52263%29.jpg/1280px-Alan_Shepard_%28S71-52263%29.jpg",
+   "sha256": "22c5dd212bc1d4a5bdc61a03d49f1542112e722b69ad0c3bb1c4f0217281a205",
+   "size": 458784,
+   "kind": "portrait",
+   "identities": [
+    "alan-shepard"
+   ],
+   "year": 1971,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_(S71-52263).jpg",
+   "credit": "Description page (direct image link)"
+  },
+  {
+   "key": "alan-shepard-alan-b-shepard-jr-1961-portrait",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/37/Alan_B._Shepard_Jr._1961_portrait.jpg/1280px-Alan_B._Shepard_Jr._1961_portrait.jpg",
+   "sha256": "c3b90dbaad5cf6adf21f7979cc26ec7981932bb1242a9f7a3ed5779b1d6e8edd",
+   "size": 309235,
+   "kind": "portrait",
+   "identities": [
+    "alan-shepard"
+   ],
+   "year": 1961,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_B._Shepard_Jr._1961_portrait.jpg",
+   "credit": "https://www.dropbox.com/sh/8tyn2ywfwze9yqi/AACaz7H8dK1KY5AT1zkH_Wp1a?dl=0"
+  },
+  {
+   "key": "alan-shepard-alan-al-shepard-in-1959",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b7/Alan_%22Al%22_Shepard_in_1959.jpg/1280px-Alan_%22Al%22_Shepard_in_1959.jpg",
+   "sha256": "323f81487f1f7711fc694e4d8f0e0b0e7a294fc426ae5955f122f267bb7621ca",
+   "size": 391810,
+   "kind": "portrait",
+   "identities": [
+    "alan-shepard"
+   ],
+   "year": 1959,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_%22Al%22_Shepard_in_1959.jpg",
+   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
+  },
+  {
+   "key": "scott-carpenter-scott-carpenter-1964-portrait-4x5-cropped",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4d/Scott_Carpenter_1964_Portrait_%284x5_cropped%29.jpg/1280px-Scott_Carpenter_1964_Portrait_%284x5_cropped%29.jpg",
+   "sha256": "84cdc062a1e601f16b42281b6d1c05b50990e7548f125990abfd2486e005f6bc",
+   "size": 379537,
+   "kind": "portrait",
+   "identities": [
+    "scott-carpenter"
+   ],
+   "year": 1964,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_1964_Portrait_(4x5_cropped).jpg",
+   "credit": "https://images.nasa.gov/details/S64-34357 (archive)"
+  },
+  {
+   "key": "scott-carpenter-scott-carpenter-in-1960",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2c/Scott_Carpenter_in_1960.jpg/1280px-Scott_Carpenter_in_1960.jpg",
+   "sha256": "b8b21cfd90d77c8c6fab853f4cac9c519aa9949c96049cad0bf9bccdb3d2fec6",
+   "size": 253163,
+   "kind": "portrait",
+   "identities": [
+    "scott-carpenter"
+   ],
+   "year": 1960,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_in_1960.jpg",
+   "credit": "https://www.forum.kosmonauta.net/index.php?action=dlattach;topic=1572.0;attach=59679;image"
+  },
+  {
+   "key": "scott-carpenter-scott-carpenter-in-1965",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Scott_Carpenter_in_1965.jpg/1280px-Scott_Carpenter_in_1965.jpg",
+   "sha256": "fa5a0b9d5cca65a21bd154e47ca75b20315b6f83c9d00ad64f9ad9d83b25f420",
+   "size": 294401,
+   "kind": "portrait",
+   "identities": [
+    "scott-carpenter"
+   ],
+   "year": 1965,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_in_1965.jpg",
+   "credit": "https://www.forum.kosmonauta.net/index.php?action=dlattach;topic=1572.0;attach=59685;image"
+  },
+  {
+   "key": "scott-carpenter-malcolm-scott-carpenter-in-1959",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Malcolm_Scott_Carpenter_in_1959.jpg/1280px-Malcolm_Scott_Carpenter_in_1959.jpg",
+   "sha256": "3a885a31534a453ac20b51710589ce9e43c37e4da301060e52fe17be571733aa",
+   "size": 239002,
+   "kind": "portrait",
+   "identities": [
+    "scott-carpenter"
+   ],
+   "year": 1959,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Malcolm_Scott_Carpenter_in_1959.jpg",
+   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
+  },
+  {
+   "key": "scott-carpenter-m-scott-carpenter",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8c/M._Scott_Carpenter.jpg/1280px-M._Scott_Carpenter.jpg",
+   "sha256": "f35c37b18ad2c7e4fd0d22309e23211492aae13ee6e0c07fa2918ffe3b58391a",
+   "size": 518114,
+   "kind": "portrait",
+   "identities": [
+    "scott-carpenter"
+   ],
+   "year": 1960,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:M._Scott_Carpenter.jpg",
+   "credit": "NASA Johnson Space Center Collection, Photo ID: G60-02737, http://nix.ksc.nasa.gov/info?id=G60-02737"
+  },
+  {
+   "key": "john-glenn-john-glenn-portrait",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/John_Glenn_Portrait.jpg/1280px-John_Glenn_Portrait.jpg",
+   "sha256": "fd54f53eae7ea91c7da1349e9d18eafce59887a81c931f2118e401f6931fc3b6",
+   "size": 450395,
+   "kind": "portrait",
+   "identities": [
+    "john-glenn"
+   ],
+   "year": 1964,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_Portrait.jpg",
+   "credit": "https://archive.org/details/S64-36156"
+  },
+  {
+   "key": "john-glenn-john-glenn-in-1960",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/84/John_Glenn_in_1960.jpg/1280px-John_Glenn_in_1960.jpg",
+   "sha256": "05578ac13c77d686c07fd01b9bcc16c306e3b6af544f114fc4dffe5a3257caf3",
+   "size": 545856,
+   "kind": "portrait",
+   "identities": [
+    "john-glenn"
+   ],
+   "year": 1960,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_in_1960.jpg",
+   "credit": "https://kb.osu.edu/bitstream/handle/1811/50396/OCA_GlennArchives_G064-10-2.jpg?sequence=1"
+  },
+  {
+   "key": "john-glenn-john-glenn-in-1959",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/John_Glenn_in_1959.jpg/1280px-John_Glenn_in_1959.jpg",
+   "sha256": "668f7ec0acdbe24657a64deb32bcfab2917c38782a0bbbcc9401d180f31da8f5",
+   "size": 265246,
+   "kind": "portrait",
+   "identities": [
+    "john-glenn"
+   ],
+   "year": 1959,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_in_1959.jpg",
+   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
+  },
+  {
+   "key": "john-glenn-john-glenn",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3d/John_Glenn.jpg/1280px-John_Glenn.jpg",
+   "sha256": "09b91478eb68d10bfbbfb953c680809ffe690377466391183e2419010cb20f71",
+   "size": 406782,
+   "kind": "portrait",
+   "identities": [
+    "john-glenn"
+   ],
+   "year": 1961,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn.jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/9609432706/"
+  },
+  {
+   "key": "gus-grissom-gus-grissom-in-1964",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/55/Gus_Grissom_in_1964.jpg/1280px-Gus_Grissom_in_1964.jpg",
+   "sha256": "92c450cfbadd071cfc648c8e51275485767cf0ae0fdaa417d2ac37605e1353e3",
+   "size": 368245,
+   "kind": "portrait",
+   "identities": [
+    "gus-grissom"
+   ],
+   "year": 1964,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Gus_Grissom_in_1964.jpg",
+   "credit": "https://images.nasa.gov/details/S64-32343"
+  },
+  {
+   "key": "gus-grissom-virgil-gus-grissom-in-1959",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b5/Virgil_%22Gus%22_Grissom_in_1959.jpg/1280px-Virgil_%22Gus%22_Grissom_in_1959.jpg",
+   "sha256": "6b6b715013785dd8f5fa11e96f7d971f37f1a9cc42f18c9a02e238ac1c65b3c4",
+   "size": 355598,
+   "kind": "portrait",
+   "identities": [
+    "gus-grissom"
+   ],
+   "year": 1959,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Virgil_%22Gus%22_Grissom_in_1959.jpg",
+   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
+  },
+  {
+   "key": "gus-grissom-astronaut-virgil-i-gus-grissom",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/43/Astronaut_Virgil_I._%28Gus%29_Grissom.jpg/1280px-Astronaut_Virgil_I._%28Gus%29_Grissom.jpg",
+   "sha256": "fdd84bd630622a14074c2a06cc2531b1ab6bbcfcd94f870af62b7e58e5982f59",
+   "size": 562070,
+   "kind": "portrait",
+   "identities": [
+    "gus-grissom"
+   ],
+   "year": 1961,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Astronaut_Virgil_I._(Gus)_Grissom.jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/9608093523/in/album-72157635162798648/"
+  },
+  {
+   "key": "gus-grissom-virgil-i-grissom",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/bc/Virgil_I._Grissom.jpg/1280px-Virgil_I._Grissom.jpg",
+   "sha256": "767904f89d86c8189851514234dde21597f31392fb44c9e049f32672d5030e4e",
+   "size": 305826,
+   "kind": "portrait",
+   "identities": [
+    "gus-grissom"
+   ],
+   "year": 1964,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Virgil_I._Grissom.jpg",
+   "credit": "Official Military Personnel File for Virgil I. Grissom"
+  },
+  {
+   "key": "place-freshwater-impoundment",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/45/NASA_Kennedy_Wildlife_-_Freshwater_Impoundment.jpg/1280px-NASA_Kennedy_Wildlife_-_Freshwater_Impoundment.jpg",
+   "sha256": "7e2f0cd60e2d4c3d9e49791097fb7942b424eeffd454d964de03bc4192a35de4",
+   "size": 309208,
+   "kind": "place",
+   "identities": [],
+   "year": 2015,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:NASA_Kennedy_Wildlife_-_Freshwater_Impoundment.jpg",
+   "credit": "https://www.flickr.com/photos/nasakennedy/21052475172/"
+  },
+  {
+   "key": "place-whitetail-deer",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/01/NASA_Kennedy_Wildlife_-_Florida_whitetail_deer.jpg/1280px-NASA_Kennedy_Wildlife_-_Florida_whitetail_deer.jpg",
+   "sha256": "ea8e51ac229f8016dd04c009251908b87f6b567a39a5915f745199a1d182ff96",
+   "size": 230827,
+   "kind": "place",
+   "identities": [],
+   "year": 2016,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:NASA_Kennedy_Wildlife_-_Florida_whitetail_deer.jpg",
+   "credit": "https://www.flickr.com/photos/nasakennedy/28454037713/"
+  },
+  {
+   "key": "place-heron-and-wood-storks",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/da/NASA_Kennedy_Wildlife_-_Great_White_Heron_and_Wood_Storks.jpg/1280px-NASA_Kennedy_Wildlife_-_Great_White_Heron_and_Wood_Storks.jpg",
+   "sha256": "490a44448b590248261eaf503d21f4d2c680ac8a592be7249bfc6768649f8317",
+   "size": 509416,
+   "kind": "place",
+   "identities": [],
+   "year": 2016,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:NASA_Kennedy_Wildlife_-_Great_White_Heron_and_Wood_Storks.jpg",
+   "credit": "https://www.flickr.com/photos/nasakennedy/24558375742/"
+  },
+  {
+   "key": "place-great-blue-heron",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b0/NASA_Kennedy_Wildlife_-_Great_Blue_Heron.jpg/1280px-NASA_Kennedy_Wildlife_-_Great_Blue_Heron.jpg",
+   "sha256": "7229750d3bc76376ad6d86645015c2925d4c5a028e2f17e64d3bc32a19d69094",
+   "size": 204140,
+   "kind": "place",
+   "identities": [],
+   "year": 2016,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:NASA_Kennedy_Wildlife_-_Great_Blue_Heron.jpg",
+   "credit": "https://www.flickr.com/photos/nasakennedy/24582628151/"
+  }
+ ]
+}

@@ -91,6 +91,33 @@ The stub holds a synthetic library, and the app starts in dry run, so a merge ch
 `uv run python tests/stub_server.py --help` lists the other options.
 Never point a test or a review at a live Immich library, since the tool can merge people.
 
+### Refresh the README Screenshots
+
+The README shows WebP pictures from `docs/images/`, made from NASA photos on a disposable Immich.
+Take them again before a release when a page they show changed.
+
+On a Docker host of your own, build the frontend in `frontend/` with `npm ci` and `npm run build`.
+Install the browser there with `npx playwright install --with-deps chromium`.
+Then run this from the repository root, which writes the PNG and WebP files into the directory:
+
+```shell
+uv run python scripts/tier2.py --screenshots "<directory>"
+```
+
+Look at each picture.
+Then copy the WebP files into `docs/images/` and commit them through a pull request.
+
+Without a Docker host, push a feature branch and have the workflow make them there:
+
+```shell
+gh workflow run test-immich-tier2.yml --ref "<branch>" -f screenshots_only=true
+```
+
+It commits the WebP files to `docs/images/` on that branch.
+Pull the branch and look at each picture.
+That commit starts no checks, so open the pull request after it, or push another commit.
+On `main` or `develop` the run makes the pictures and commits nothing.
+
 ### Add a Tested Immich Version
 
 The "Running the harness" list in `ARCHITECTURE.md` section 8 names the files a new version's entry touches.

@@ -676,10 +676,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const [arrived, setArrived] = useState<boolean | null>(null);
   if (counts !== null && arrived === null) setArrived(counts.status.pending === 0);
   const panelOpen = panel ?? arrived === true;
-  // The Pipeline page's link asks for the panel, which counts as a press. It is read before the address is rewritten.
-  useLayoutEffect(() => {
+  // A link from the Pipeline page or the guide asks for the panel, which counts as a press. It is read before the address is rewritten.
+  const openAsked = useCallback(() => {
     if (/[?&]find\b/.test(window.location.hash)) setPanel(true);
   }, [setPanel]);
+  useLayoutEffect(openAsked, [openAsked]);
+  useLocationChange(openAsked);
   useLayoutEffect(followAddress, [followAddress]);
   useLocationChange(followAddress);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
@@ -1334,7 +1336,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         saved(id, "unpair");
         if (stored === null) say(suspect, "Unpaired.");
         else if (stored.status === "dismissed") say(suspect, `Unpaired. It is still dismissed. ${nextStep}`);
-        else say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+        else say(suspect, "Unpaired. This photo shows pending now, so it can be turned.");
       };
       const readBack = async () => {
         const stored = await readUnpaired();

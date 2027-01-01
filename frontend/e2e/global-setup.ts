@@ -1,4 +1,4 @@
-import { LARGE, MERGE, MERGE_FAIL, SMALL } from "./env";
+import { LARGE, MERGE, MERGE_FAIL, README, SMALL } from "./env";
 
 // Bounded: the loop ends in a report after the deadline instead of waiting forever.
 async function waitReady(base: string, seconds: number): Promise<void> {
@@ -19,6 +19,8 @@ async function waitReady(base: string, seconds: number): Promise<void> {
 }
 
 export default async function globalSetup(): Promise<void> {
+  // The screenshot run has no stub.
+  if (README !== "") return waitReady(README, 240);
   await waitReady(SMALL, 120);
   if (LARGE !== "") await waitReady(LARGE, 240);
   if (MERGE !== "") await waitReady(MERGE, 120);

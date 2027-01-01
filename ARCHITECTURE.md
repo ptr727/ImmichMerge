@@ -3111,6 +3111,44 @@ An undo reads the journal and Immich as it is now, which leaves these cases.
   The newer merge counts as the one that took the person.
 - A loose face that an earlier run of an undo released, and a later merge then listed, can read `not_merged` in place of `moved_since`.
 
+### Getting Started Guide
+
+A **Getting started** button in the header opens a dialog with the steps of the README's Getting Started section.
+A window under 1024 px wide shows it as **?**, with the same accessible name.
+Each step links to its page, and following a link closes the dialog.
+The dialog adds no route.
+It reads `/api/pipeline`, `/api/merges`, `/api/orientation/suspects` to choose the step 3 link, and the status the page already polls.
+To decide whether to open by itself, it reads the decision record alone.
+
+| Step | Marked Done where |
+| --- | --- |
+| Check the setup | The pipeline's `setup` step is `ready` |
+| Simulate a first merge | `/api/merges` holds a dry-run merge that merged a person or a face |
+| Turn sideways photos upright | Never, since nothing says when a library is finished. It shows the pipeline step's `work` line. |
+| Turn dry run off | The settings in `/api/status` say `dry_run` is false |
+| Merge for real | `/api/merges` holds a live merge that merged a person or a face |
+
+A step whose read failed or has not answered shows no status, rather than **Not done yet**.
+Steps 2 and 5 also show none where `/api/merges` answers its 500 newest runs and none of them marks the step.
+Step 2 also shows none where a live merge is listed and no simulation is.
+
+The dialog opens by itself on a page load where every one of these holds:
+
+- The browser does not store that it was closed.
+- `/api/decisions` holds no record (Decision Record, section 5).
+  Every merge, Orientation answer, duplicate answer, and dismissal writes one.
+  A failed read or an answer of another shape keeps it closed.
+  So a tool whose state cannot be read opens it only by the button.
+- The user has not pressed or typed anything in the tool since it appeared, and no other dialog is open.
+  The listeners start after sign-in, so signing in does not count.
+
+Closing it in any way stores the key `immichmerge.guideClosed` in the browser's local storage.
+The key is kept in the browser because the guide is an introduction to one person, not a fact about the library.
+So it needs no route or setting, and another browser shows the guide again only while the tool is still unused.
+Where storage is refused, the guide still opens by itself at most once per page load.
+
+While it is open, its keys do not reach the page behind it.
+
 ### Quality Bar
 
 - **States:** loading (a spinner with Cancel), empty (with a hint to raise the cap), and error (with retry).
@@ -3272,6 +3310,22 @@ It is torn down after the run.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
   The weekly run finds a break that a changed image brings within a week.
   It does not notice a photo removed from Wikimedia while a cache still holds it.
+
+**README screenshots:**
+
+- `uv run python scripts/tier2.py --screenshots "<directory>"` prepares one library on the highest tested version at minimum faces 1.
+  It runs no test, starts the tool, and runs `frontend/e2e/readme.e2e.ts`, which writes a PNG of each picture.
+  The driver writes a WebP copy beside each, and the README shows those from `docs/images/`.
+- `tests/tier2/screenshots.json` is a manifest of its own, so the suite's corpus does not change.
+  Its portraits are corpus entries that show no name tag and no large NASA logo, and its people have neutral names.
+  Its places are NASA photos with no person in them.
+  It names the place that is uploaded turned, and the one that is uploaded a second time as an edited copy.
+  It also sets a stricter recognition distance than the suite's, so that a named person has several candidates.
+- The driver refuses to start a container without `frontend/dist` and a browser that starts.
+  It takes the rotation model by its row in `scripts/rotation_bench_files.jsonl`.
+- The `screenshots` job of `.github/workflows/test-immich-tier2.yml` runs the same.
+  A dispatch with `screenshots_only` skips the suite.
+  On a feature branch, the `commit-screenshots` job then commits the WebP files to that branch and deletes the artifact that carried them.
 
 ### Tier 3: A Disposable Copy of a Real Library, Dry-Run
 
@@ -3580,7 +3634,7 @@ The README explains the settings below, what each does to the data, and the reas
   Document the key permissions it adds, and that the tool starts a face detection job only for assets it fixed.
 - **Scripts:** one full pass over the HTTP API with `curl`, each command run against the stub server before it is committed.
   Document `openapi.json` and its version, how to turn `dry_run` and the scheduled scan off, and what the API asks for with sign-in off and on.
-- **Screenshots** from the synthetic corpus only.
+- **Screenshots** from the synthetic corpus and from public-domain NASA photos only.
 
 ## 14. Orientation Tab
 
@@ -3868,7 +3922,7 @@ From top to bottom it holds the **Find photos** panel, the review row, the photo
 The panel chooses open or closed once, on arrival at the tab, when the first counts are read.
 It opens while no pending suspect waits under any filter, and after that only a press on **Find photos** changes it.
 So no read moves the cards under the pointer.
-The address `#/orientation?find` opens it, and the Pipeline page links there while no source has queued a photo.
+The address `#/orientation?find` opens it, and the Pipeline page and the Getting Started guide link there while no source has queued a photo.
 The review row holds the view, the layout, the status, **Filters**, the card size in the grid, the count, and Refresh.
 **Filters** is a dialog with the source, the face count, and "Select visible".
 A choice with no photo is disabled, unless it is the one in force.
