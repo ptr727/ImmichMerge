@@ -700,11 +700,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-bad-fg" data-testid="unsaved">
             <span>
               {photoLabel({ asset_id: unsaved[0][0] })}
-              {unsaved[0][1].text.startsWith("Not known ") ? ": " : " was not saved. "}
+              {unsaved[0][1].unknown ? ": " : " was not saved. "}
               {failureNow(unsaved[0][1], walk.trail.find((item) => item.suspect.asset_id === unsaved[0][0])?.suspect.status)}
               {unsaved.length > 1 && ` (${unsaved.length - 1} more)`}
             </span>
-            <button type="button" className={buttonClass} title={unsaved[0][1].text.startsWith("Not known ") ? "Go to the photo whose answer is not known to be saved" : "Go to the photo whose answer was not saved"} onClick={pressed(() => setWalk((previous) => showSeen(previous, unsaved[0][0])))}>
+            <button type="button" className={buttonClass} title={unsaved[0][1].unknown ? "Go to the photo whose answer is not known to be saved" : "Go to the photo whose answer was not saved"} onClick={pressed(() => setWalk((previous) => showSeen(previous, unsaved[0][0])))}>
               Show that photo
             </button>
           </div>

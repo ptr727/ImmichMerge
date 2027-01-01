@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { failureText, grantKeyPermissions, immichLink } from "./api";
+import { failureText, getJson, grantKeyPermissions, immichLink, isLostAnswer } from "./api";
 import { field } from "./controls";
+import { grants } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { PipelineCheck, Pipeline, Status } from "./types";
 import type { PolledState } from "./usePolled";
@@ -54,7 +55,16 @@ function GrantDialog({ groups, editUrl, onEnd, onClose }: DialogProps) {
     grantKeyPermissions(email.trim(), password, names)
       .then(
         () => setGranted(names),
-        (failure: unknown) => setError(failureText(failure, "to be saved")),
+        async (failure: unknown) => {
+          // After a lost answer only a read says what the key holds.
+          const held =
+            isLostAnswer(failure) &&
+            (await getJson<Status>("/api/status")
+              .then((status) => names.every((name) => grants(status.key.permissions, name)))
+              .catch(() => false));
+          if (held) setGranted(names);
+          else setError(failureText(failure, "to be saved"));
+        },
       )
       .finally(() => {
         setBusy(false);

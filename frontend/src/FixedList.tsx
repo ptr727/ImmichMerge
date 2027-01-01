@@ -205,7 +205,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
   const store = useStore();
   const reread = useCallback(() => setVersion((previous) => previous + 1), []);
-  const [refreshFailure, setRefreshFailure] = useState<string | null>(null);
+  const [refreshFailure, setRefreshFailure] = useState<{ text: string; lost: boolean } | null>(null);
   const refresh = () => {
     setRefreshFailure(null);
     if (!RESTARTABLE.includes(store.data?.state)) {
@@ -213,12 +213,16 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       return;
     }
     void store.refresh().then((result) => {
-      setRefreshFailure(result.status?.state === "loading" ? null : result.error);
+      setRefreshFailure(result.status?.state === "loading" || result.error === null ? null : { text: result.error, lost: result.lost });
       reread();
     });
   };
   const storeProblem =
-    refreshFailure !== null ? afterLead("The face store could not be refreshed", refreshFailure) : store.error !== null ? `The face store could not be read: ${store.error}` : null;
+    refreshFailure !== null
+      ? afterLead("The face store could not be refreshed", refreshFailure.text, refreshFailure.lost)
+      : store.error !== null
+        ? afterLead("The face store could not be read", store.error, store.errorLost)
+        : null;
 
   useEffect(() => {
     const controller = new AbortController();

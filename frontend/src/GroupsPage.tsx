@@ -338,6 +338,8 @@ export default function GroupsPage({ status, session }: { status: Status | null;
         cancelling={store.cancelling}
         onRetry={store.refresh}
         onCancelRefresh={store.cancelRefresh}
+        fetchLost={store.errorLost}
+        cancelError={store.cancelError}
         onCancelLoad={store.cancelLoad}
       />
     );

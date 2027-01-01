@@ -34,6 +34,8 @@ function Elapsed() {
 interface Props {
   store: StoreStatus | null;
   fetchError: string | null;
+  fetchLost?: boolean;
+  cancelError?: string | null;
   refreshing?: boolean;
   cancelling?: boolean;
   onRetry: () => void;
@@ -46,6 +48,8 @@ const nothing = () => undefined;
 export default function StorePanel({
   store,
   fetchError,
+  fetchLost = false,
+  cancelError = null,
   refreshing = false,
   cancelling = false,
   onRetry,
@@ -111,7 +115,7 @@ export default function StorePanel({
         <p>No faces were loaded, so the workbench has nothing to show. Loading starts over from the source and reads every face again.</p>
         {fetchError !== null && (
           <p role="alert" className="text-bad-fg" data-testid="refresh-error">
-            {afterLead("The load could not start", fetchError)}
+            {afterLead("The load could not start", fetchError, fetchLost)}
           </p>
         )}
         <button
@@ -135,7 +139,7 @@ export default function StorePanel({
         <p>Retrying starts the load again and re-reads every face from the source.</p>
         {fetchError !== null && (
           <p role="alert" className="text-bad-fg" data-testid="refresh-error">
-            {afterLead("The retry failed", fetchError)}
+            {afterLead("The retry failed", fetchError, fetchLost)}
           </p>
         )}
         {retry}
@@ -151,6 +155,11 @@ export default function StorePanel({
         the index is complete.
       </p>
       <Busy label="Indexing faces" onCancel={onCancelLoad} cancelTitle="Cancel the load. No faces are loaded, and the load can be started again." cancelling={cancelling} />
+      {cancelError !== null && (
+        <p role="alert" className="text-bad-fg" data-testid="cancel-error">
+          {cancelError}
+        </p>
+      )}
       <p>
         Elapsed <Elapsed />
       </p>

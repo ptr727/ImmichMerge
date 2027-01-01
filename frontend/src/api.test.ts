@@ -103,8 +103,8 @@ describe("a reply without the app's header", () => {
     expect(isLostAnswer(new DOMException("aborted", "AbortError"))).toBe(false);
     expect(notKnown("to be saved", new ProxyError(504))).toBe("Not known to be saved: something between this page and the tool answered HTTP 504.");
     expect(notKnown("whether the stop arrived", new SyntaxError("bad"))).toBe("Not known whether the stop arrived: its answer could not be read.");
-    expect(afterLead("The retry failed", "Not known whether the refresh started: the server did not answer.")).toBe("Not known whether the refresh started: the server did not answer.");
-    expect(afterLead("The retry failed", "Disk full")).toBe("The retry failed: Disk full");
+    expect(afterLead("The retry failed", "Not known whether the refresh started: the server did not answer.", true)).toBe("Not known whether the refresh started: the server did not answer.");
+    expect(afterLead("The retry failed", "Disk full", false)).toBe("The retry failed: Disk full");
   });
 });
 

@@ -1803,14 +1803,24 @@ A failed read of Immich's database answers 502 with its reason on every route th
 Every response of the app carries `ImmichMerge-Answer: app`, those of errors and of sign-in included.
 So the page can tell the app's own reply from that of a proxy in front of it, whatever its status or body.
 The page takes a reply without the header as a proxy's, for a read and a write alike.
-A write refused by the app started and stored nothing.
+The app's own reply to a write is shown in its own words.
+Only some of those replies mean that nothing started or was stored.
+A 502 after a change was sent to Immich does not, and neither does a 500.
 A write's answer is lost where a proxy replies, no answer comes, or the body cannot be read.
 Its outcome is then not known.
 The page says that it is not known, and reads the current run or the stored state again where it has a read.
+Where that read shows a stored change was made, the page says nothing.
 A start whose answer was lost follows the current run where that is the run asked for.
-The run's kind and its person, merge, move, or photos all have to match.
+Everything the start sent has to match, as far as the run's document holds it.
+A merge matches by its anchor, its people and faces, the name, the hiding, and the mode.
+How the candidates were found is not in the document, and is not compared.
+A move matches by its person, its faces, its target or new name, and the mode.
+An apply matches by each photo's turn and edits, an orientation undo by its photos, and both by the mode.
+An undo of a merge or a move matches by the run it undoes.
 Otherwise the page says that it is not known whether the run started, and names any other active run.
-It also says to check the recent runs before another try.
+It also says where to check before another try.
+That is the recent runs, and for an apply or orientation undo the Fixed photos list, which the page reads again.
+Fixed photos never lists a dry run.
 
 | Route | Answer |
 | --- | --- |
@@ -2339,6 +2349,8 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   X stores the dismissal for the anchor, and X on a shown dismissed card clears it.
   The card changes at once, and a refused request puts it back and shows the error above the grid.
   After a lost answer the card shows what a read of the dismissals finds stored, and stays as pressed where that read fails too.
+  Nothing is said where the read shows the change made, and otherwise it is not known to be made.
+  A lost clear of all goes the same way.
   A dismissal that answers after another result is on screen changes nothing there.
   Hiding a card moves the focus to its neighbor.
   "Clear all" sits beside the chip and is enabled while the count is above 0.
@@ -2367,6 +2379,7 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   `loading` shows `Busy` ("Indexing faces") with the store's `expected_faces` and the elapsed time, or "every face" until the load has counted them.
   `error` shows the message with a retry that posts `/api/refresh`, which restarts the load and re-reads every face.
   Cancel on the loading panel posts `/api/store/cancel` and waits, as "Cancelling...", until the store reports `cancelled`.
+  A cancel that fails, or whose answer is lost, is said on the loading panel until the load ends or Cancel is pressed again.
   `cancelled` shows "Loading was cancelled" with a "Load" button that posts `/api/refresh` and so restarts the load.
   A refresh request in flight shows `Busy` whose Cancel aborts the fetch.
   A failed retry shows its own error inside the panel.
@@ -2406,8 +2419,8 @@ The page is the workbench's second view of the open person, "This person's faces
   `C` on the focused face hands the focus to its neighbor.
 - **"This is them"** (`C`) acts on the selected faces in view, else on the focused face.
   The faces change at once, and a refused request puts them back, selected again, with the error above the grid.
-  A lost answer does the same, and says that the answer is not known to be saved.
-  The faces then show what the next read finds.
+  A lost answer is followed by a read, and where that shows the answer stored, the faces stay changed and nothing is said.
+  Otherwise the same happens as for a refusal, and the page says that the answer is not known to be saved.
   The answers are sent one after another, so taking one back never overtakes it.
   An answer on its way is kept across a switch of view or of person.
   What is pending and what was refused are held for each person, and the refusals of one add up until dismissed.

@@ -142,9 +142,9 @@ function serve(queue: Suspect[]): Server {
   return server;
 }
 
-function Harness({ onApply = () => {}, onUndo = () => {}, shown = true, confirming = false }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean; confirming?: boolean }) {
+function Harness({ onApply = () => {}, onUndo = () => {}, shown = true, confirming = false, lostStarts = 0 }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean; confirming?: boolean; lostStarts?: number }) {
   const session = useOrientationSession();
-  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} confirming={confirming} /> : <p>elsewhere</p>;
+  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} confirming={confirming} lostStarts={lostStarts} /> : <p>elsewhere</p>;
 }
 
 function Toggle() {
@@ -1279,6 +1279,21 @@ describe("OrientationPage", () => {
     expect(card(2).dataset.shownTurn).toBe("0");
   });
 
+  it("reads the queue again after a run start lost its answer", async () => {
+    serve([suspect(1)]);
+    const app = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/orientation/suspects")) reads += 1;
+      return app(url, init);
+    });
+    const view = render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    const before = reads;
+    view.rerender(<Harness lostStarts={1} />);
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+  });
+
   it.each(PROXY_REPLIES)("says after %s that a turn is not known to be saved", async (_name, reply, reason) => {
     serve([suspect(1)]);
     render(<Harness />);
@@ -1286,7 +1301,8 @@ describe("OrientationPage", () => {
     proxied((url, init) => url.startsWith("/api/orientation/turns") && init?.method === "POST", reply);
     press(1, "2");
     press(1, "Enter");
-    expect((await screen.findByTestId("turns-failed")).textContent).toContain(`Not known to be saved: ${reason}.`);
+    await screen.findByTestId("turns-failed");
+    expect(within(screen.getByTestId("turns-failed")).getByRole("alert").textContent).toBe(`What shows for the turn of Photo 000001 is the server's last answer. Not known to be saved: ${reason}.`);
   });
 
   it("says a turn could not be saved, un-accepts its card, and gives the focus back when the message is dismissed", async () => {
@@ -2003,7 +2019,7 @@ describe("one photo at a time", () => {
       await waitFor(() => expect(screen.queryByTestId("unsaved")).toBeNull());
       expect(server.queue[0].status).toBe("dismissed");
     } else {
-      await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Not known to be saved"));
+      await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Photo 000001: Not known to be saved: something between this page and the tool answered HTTP 504."));
       expect(server.queue[0].status).toBe("pending");
     }
   });

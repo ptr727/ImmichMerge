@@ -415,6 +415,8 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
             });
           }
           const done = wanted ? "saved" : "cleared";
+          // The read shows the change made, so there is nothing to say.
+          if (stored !== null && stored.has(candidate.id) === wanted) return;
           setDismissError({ anchorId: owner.anchor_id, text: failureText(failure, `to be ${done}`, `The dismissal could not be ${done}: ${messageOf(failure)}`, "The dismissal is not known") });
         }
       });
@@ -453,6 +455,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
         const stored = isLostAnswer(failure) ? await readDismissed(owner.anchor_id) : null;
         setClearAsk(null);
         if (stored !== null) show(stored);
+        if (stored?.size === 0) return;
         setDismissError({ anchorId: owner.anchor_id, text: failureText(failure, "to be cleared", `The dismissals could not be cleared: ${messageOf(failure)}`, "The dismissals are not known") });
       }
     });
@@ -548,10 +551,10 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
     setCarry({ anchorId: keepFor, ids: kept, base: data, owner: null, view: keptView });
     setBanner({ anchorId, run, note: null });
     if (run.mode === "live") onMerged();
-    void refresh().then(({ status: store, error: problem }) => {
+    void refresh().then(({ status: store, error: problem, lost }) => {
       if (store !== null && store.state !== "ready") return;
       clearJsonCache();
-      if (problem !== null) setBanner((previous) => (previous === null ? previous : { ...previous, note: afterLead("Candidates were not refreshed", problem) }));
+      if (problem !== null) setBanner((previous) => (previous === null ? previous : { ...previous, note: afterLead("Candidates were not refreshed", problem, lost) }));
       retry();
     });
   };
@@ -1053,11 +1056,11 @@ function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces,
     ended.forEach(settle);
     if (!moved) return;
     invalidate();
-    void refresh().then(({ status: store, error }) => {
+    void refresh().then(({ status: store, error, lost }) => {
       if (store !== null && store.state !== "ready") return;
       clearJsonCache();
       invalidate();
-      setFailure(error === null ? null : afterLead("The faces and candidates were not refreshed", error));
+      setFailure(error === null ? null : afterLead("The faces and candidates were not refreshed", error, lost));
       setRevision((previous) => previous + 1);
     });
   }, [ended, moved, settle, invalidate, refresh]);
@@ -1143,6 +1146,8 @@ export default function Workbench({ status }: { status: Status | null }) {
         cancelling={store.cancelling}
         onRetry={store.refresh}
         onCancelRefresh={store.cancelRefresh}
+        fetchLost={store.errorLost}
+        cancelError={store.cancelError}
         onCancelLoad={store.cancelLoad}
       />
     );

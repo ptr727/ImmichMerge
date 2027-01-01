@@ -1815,6 +1815,21 @@ describe("a confirmation whose answer is lost", () => {
     expect(document.body.textContent).not.toContain("were not refreshed");
   });
 
+  it.each(PROXY_REPLIES)("says nothing after %s where the read shows the confirmation stored", async (_name, reply) => {
+    await open({ faces: FACES() });
+    const app = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/confirmations") return app(url, init).then(reply);
+      if (url.includes("/outliers?")) reads += 1;
+      return app(url, init);
+    });
+    await act(async () => void press("c"));
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    await act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+    expect(document.body.textContent).not.toContain("not known");
+  });
+
   it.each(PROXY_REPLIES)("says after %s that the answer is not known to be saved", async (_name, reply, reason) => {
     await open({ faces: FACES() });
     proxied((url) => url === "/api/confirmations", reply);
@@ -1845,8 +1860,22 @@ describe("a start whose answer is lost", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
   };
 
+  // The run of what the dialog sends.
+  const asked = (patch: Partial<FaceMoveRun> = {}): FaceMoveRun => ({ ...running(), unsent: [{ id: "f1", kind: "face" }], ...patch });
+
+  it.each<[string, Partial<FaceMoveRun>]>([
+    ["other faces", { unsent: [{ id: "f2", kind: "face" }] }],
+    ["one more face", { unsent: [{ id: "f1", kind: "face" }, { id: "f2", kind: "face" }] }],
+    ["the other mode", { mode: "dry_run" }],
+    ["no target person", { unassign: true }],
+    ["a new person", { new_person: { name: null } }],
+  ])("does not follow a move of the same person with %s", async (_name, other) => {
+    await startMove(asked(other), PROXY_REPLIES[0][1]);
+    await waitFor(() => expect(screen.getByTestId("move-refusal").textContent).toContain("Not known whether the move started"));
+  });
+
   it.each(PROXY_REPLIES)("follows the move asked for after %s", async (_name, reply) => {
-    await startMove(running(), reply);
+    await startMove(asked(), reply);
     await waitFor(() => expect(dialog().textContent).toContain("Moving faces"));
     expect(screen.queryByTestId("move-refusal")).toBeNull();
   });
@@ -1857,9 +1886,14 @@ describe("a start whose answer is lost", () => {
   });
 
   it("does not take a move to another person for the one asked for", async () => {
-    await startMove({ ...running(), target_id: "somebody else" } as FaceMoveRun, PROXY_REPLIES[0][1]);
+    await startMove(asked({ target_id: "somebody else" }), PROXY_REPLIES[0][1]);
     await waitFor(() => expect(screen.getByTestId("move-refusal").textContent).toContain("Not known whether the move started"));
     expect(screen.getByTestId("move-refusal").textContent).toContain("is active, so no faces can move until it ends.");
+  });
+
+  it("does not follow the undo of another move", async () => {
+    await startUndo({ ...undoRun, state: "running", outcome: null, move_id: 99 }, PROXY_REPLIES[0][1]);
+    await waitFor(() => expect(screen.getByTestId("move-undo-refusal").textContent).toContain("Not known whether the undo started"));
   });
 
   it.each(PROXY_REPLIES)("follows the undo asked for after %s", async (_name, reply) => {

@@ -351,6 +351,58 @@ describe("Settings page", () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 
+  // The server takes the write, and a proxy answers in its place.
+  const answeredByProxy = (method: string, path: string, reply: () => Response, took: () => void) => {
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url !== path || init?.method !== method) return app(url, init);
+      took();
+      return Promise.resolve(reply());
+    });
+  };
+
+  it.each(PROXY_REPLIES)("says nothing after %s where the write switch reads as sent", async (_name, reply) => {
+    let on = false;
+    const calls = stub(document_(), { "GET /api/settings": () => ({ body: { ...status.settings, allow_immich_config_writes: on } }) });
+    answeredByProxy("PUT", "/api/settings", reply, () => (on = !status.settings.allow_immich_config_writes));
+    openSettings();
+    fireEvent.click(await screen.findByLabelText("Allow this tool to change Immich settings"));
+    await waitFor(() => expect(calls.filter((c) => c.key === "GET /api/face-settings").length).toBeGreaterThan(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("counts this tool's edits as saved after %s where they read as sent", async (_name, reply) => {
+    let chunk = status.settings.merge_chunk_size;
+    stub(document_(), { "GET /api/settings": () => ({ body: { ...status.settings, merge_chunk_size: chunk } }) });
+    answeredByProxy("PUT", "/api/settings", reply, () => (chunk = 100));
+    openSettings();
+    await screen.findByRole("heading", { name: "Merge chunk size" });
+    edit("Merge chunk size", "100");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(await screen.findByText("This tool's settings were saved.")).toBeTruthy();
+    expect(screen.queryByText(/not known/i)).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("says nothing after %s where Immich reads as an apply sent", async (_name, reply) => {
+    let applied = false;
+    const doc = document_();
+    const written = { ...doc, settings: doc.settings.map((setting) => (setting.key === FACES ? { ...setting, value: 5 } : setting)) };
+    const calls = stub(doc, {
+      "GET /api/face-settings": () => ({ body: applied ? written : doc }),
+      "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]),
+    });
+    answeredByProxy("POST", "/api/face-settings/apply", reply, () => (applied = true));
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "5");
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Apply" }));
+    fireEvent.click(await within(bar).findByRole("button", { name: "Confirm and apply" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Discard" })).toBeNull());
+    expect(calls.filter((c) => c.key === "GET /api/face-settings").length).toBeGreaterThan(1);
+    expect(screen.queryByText(/not known/i)).toBeNull();
+  });
+
   it.each(PROXY_REPLIES)("says after %s that this tool's edits are not known to be saved", async (_name, reply, reason) => {
     stub(document_());
     proxied((_url, init) => init?.method === "PUT", reply);

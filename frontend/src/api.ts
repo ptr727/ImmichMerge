@@ -187,7 +187,8 @@ export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// The app's own refusal says nothing was done, and an abort is the user's own.
+// The app's reply is shown in its own words, which need not mean that nothing was stored.
+// An abort is the user's own.
 export const isLostAnswer = (error: unknown): boolean => !(error instanceof ApiError) && !isAbort(error);
 
 function lostReason(error: unknown): string {
@@ -197,8 +198,8 @@ function lostReason(error: unknown): string {
 
 export const notKnown = (question: string, error: unknown, lead = "Not known"): string => `${lead} ${question}: ${lostReason(error)}.`;
 
-// Puts what failed before a failure's text, but not before one that says the outcome is not known, which the lead would deny.
-export const afterLead = (lead: string, text: string): string => (text.startsWith("Not known ") ? text : `${lead}: ${text}`);
+// Puts what failed before a failure's text, but not before a lost answer's, which the lead would deny.
+export const afterLead = (lead: string, text: string, lost: boolean): string => (lost ? text : `${lead}: ${text}`);
 
 export const failureText = (error: unknown, question: string, refused: string = messageOf(error), lead?: string): string =>
   isLostAnswer(error) ? notKnown(question, error, lead) : refused;

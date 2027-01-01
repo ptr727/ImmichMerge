@@ -123,7 +123,7 @@ describe("useAcceptedTurns", () => {
     accept(at, a, 90);
     expect(shown(at.current)).toHaveLength(1);
     await settle(at);
-    await waitFor(() => expect(at.current.failed.get("a")).toBe("it changed"));
+    await waitFor(() => expect(at.current.failed.get("a")?.text).toBe("it changed"));
     expect(at.current.review.get("a")).toMatchObject({ turn: 90, accepted: false });
     server.refuse = null;
     toggle(at, a);
@@ -199,16 +199,16 @@ describe("useAcceptedTurns", () => {
     server.failReads = "away";
     accept(at, a, 90);
     await settle(at);
-    await waitFor(() => expect(at.current.failed.get("a")).toBe("away"));
+    await waitFor(() => expect(at.current.failed.get("a")?.text).toBe("away"));
     await act(async () => {
       open();
       await reading;
     });
-    expect(at.current.failed.get("a")).toBe("away");
+    expect(at.current.failed.get("a")?.text).toBe("away");
     server.failReads = null;
     server.held = [{ asset_id: "a", turn: 180, edits_fingerprint: a.edits_fingerprint }];
     await read(at);
-    expect(at.current.failed.get("a")).toBe("away");
+    expect(at.current.failed.get("a")?.text).toBe("away");
     server.held = [{ asset_id: "a", turn: 90, edits_fingerprint: a.edits_fingerprint }];
     await read(at);
     expect(at.current.failed.size).toBe(0);

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import type { BatchResult, ChangeRecord, FaceSetting, FaceSettingsDocument, Settings } from "./types";
 import { failureText, isLostAnswer, putJson } from "./api";
+import { toolHolds } from "./settingsReads";
 import {
   blockers,
   type Draft,
@@ -465,7 +466,9 @@ function WritesPanel({
       refetch();
       onChanged();
     } catch (e) {
-      setPutError(failureText(e, "to be saved"));
+      // After a lost answer only a read says what is stored.
+      const stored = isLostAnswer(e) && (await toolHolds({ allow_immich_config_writes: value }));
+      if (!stored) setPutError(failureText(e, "to be saved"));
       if (isLostAnswer(e)) {
         refetch();
         onChanged();

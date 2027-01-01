@@ -155,8 +155,11 @@ describe("MergeDialog", () => {
       await act(async () => fireEvent.click(button));
     };
 
+    // The run of what the dialog sends.
+    const asked: MergeRun = { ...running, unsent: [{ id: "p1", kind: "person" }] };
+
     it.each(PROXY_REPLIES)("follows the merge asked for after %s", async (_name, reply) => {
-      current(running);
+      current(asked);
       await start(reply);
       await waitFor(() => expect(screen.getByTestId("merge-progress-text").textContent).toContain("Merging chunk 2 of 3"));
       expect(screen.queryByTestId("merge-refusal")).toBeNull();
@@ -168,8 +171,21 @@ describe("MergeDialog", () => {
       await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe(`Not known whether the merge started: ${reason}. Check the recent runs before you try again.`));
     });
 
+    it.each<[string, Partial<MergeRun>]>([
+      ["other people", { unsent: [{ id: "p2", kind: "person" }] }],
+      ["one more face", { unsent: [{ id: "p1", kind: "person" }, { id: "f9", kind: "face" }] }],
+      ["the other mode", { mode: "dry_run" }],
+      ["a name that was not sent", { anchor_update: { name: "Somebody", hide: false, status: "pending", sent: null, dropped: [] } }],
+      ["a hiding that was not sent", { anchor_update: { name: null, hide: true, status: "pending", sent: null, dropped: [] } }],
+    ])("does not follow a merge of the same person with %s", async (_name, other) => {
+      current({ ...asked, ...other });
+      await start(PROXY_REPLIES[0][1]);
+      await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toContain("Not known whether the merge started"));
+      expect(screen.queryByTestId("merge-progress-text")).toBeNull();
+    });
+
     it("does not take another anchor's merge for the one asked for", async () => {
-      current({ ...running, anchor_id: "somebody else" });
+      current({ ...asked, anchor_id: "somebody else" });
       await start(PROXY_REPLIES[0][1]);
       await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toContain("Not known whether the merge started"));
       expect(screen.getByTestId("merge-refusal").textContent).toContain("A workbench merge is active, so no merge can start until it ends.");

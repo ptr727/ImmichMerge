@@ -226,7 +226,7 @@ describe("useStore cancel and refresh", () => {
     expect(signal?.aborted).toBe(true);
     expect(result.current.refreshing).toBe(false);
     expect(result.current.error).toBeNull();
-    await expect(outcome).resolves.toEqual({ status: null, error: null });
+    await expect(outcome).resolves.toEqual({ status: null, error: null, lost: false });
   });
 
   it("polls again after a refresh that answers loading, until the store is ready", async () => {
@@ -549,7 +549,7 @@ describe("useStore after a write whose answer is lost", () => {
     const result = await loading();
     proxied((url) => url === "/api/store/cancel", reply);
     act(() => result.current.cancelLoad());
-    await waitFor(() => expect(result.current.error).toBe(`Not known whether the stop arrived: ${reason}.`));
+    await waitFor(() => expect(result.current.cancelError).toBe(`Not known whether the stop arrived: ${reason}.`));
     expect(result.current.cancelling).toBe(false);
   });
 });

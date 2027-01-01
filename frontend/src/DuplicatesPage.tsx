@@ -886,9 +886,9 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     notice !== undefined ? (
       <div className="flex min-w-0 items-center gap-2" data-testid="unsaved">
         <span role="alert" className="line-clamp-3 min-w-0 text-xs leading-4 text-bad-fg sm:line-clamp-2 sm:text-sm" title={`Photos ${shortId(notice[1].pair.first)} and ${shortId(notice[1].pair.second)}: ${told(...notice)}`}>
-          {untold.length > 1 && `${namedAt + 1} of ${untold.length} not saved. `}Photos {shortId(notice[1].pair.first)} and {shortId(notice[1].pair.second)}: {told(...notice)}
+          {untold.length > 1 && `${namedAt + 1} of ${untold.length} to check. `}Photos {shortId(notice[1].pair.first)} and {shortId(notice[1].pair.second)}: {told(...notice)}
         </span>
-        <button type="button" className={`${buttonClass} shrink-0`} title="Go to this pair, and from it to the next one not saved" onClick={showNext}>
+        <button type="button" className={`${buttonClass} shrink-0`} title="Go to this pair, and from it to the next one to check" onClick={showNext}>
           Show that pair
         </button>
         <button type="button" className={`${buttonClass} shrink-0`} title="Hide this message" onClick={() => dismiss(...notice)}>

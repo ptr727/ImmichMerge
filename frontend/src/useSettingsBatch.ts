@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ApiError, failureText, messageOf, postJson, putJson } from "./api";
+import { ApiError, failureText, isLostAnswer, messageOf, postJson, putJson } from "./api";
+import { immichHolds, toolHolds } from "./settingsReads";
 import { type Draft, initialDraft, isChanged, parseDraft, TOOL_FIELDS, toolValue } from "./settingsDrafts";
 import type { BatchApplied, BatchPreview, BatchResult, FaceSetting, Settings } from "./types";
 
@@ -122,6 +123,8 @@ export function useSettingsBatch(
     setBusy(true);
     setError(null);
     const written: BatchResult[] = [];
+    // The keys a read shows as written although their answer was lost.
+    let held: string[] = [];
     try {
       if (confirmed !== null) {
         try {
@@ -132,10 +135,14 @@ export function useSettingsBatch(
           written.push(...applied.results);
         } catch (e) {
           setReview(null);
-          setError(failureText(e, "to be saved", e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was written. Review the changes again.` : messageOf(e)));
-          // A lost answer may still have written, so the page reads Immich again before the next Apply.
-          onWritten();
-          return;
+          // A lost answer may still have written, which only a read can tell.
+          if (isLostAnswer(e) && (await immichHolds(confirmed.requests))) held = confirmed.requests.map((request) => request.key);
+          else {
+            setError(failureText(e, "to be saved", e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was written. Review the changes again.` : messageOf(e)));
+            // The page reads Immich again before the next Apply.
+            onWritten();
+            return;
+          }
         }
       }
       let toolApplied = false;
@@ -147,7 +154,8 @@ export function useSettingsBatch(
           await putJson<Settings>("/api/settings", body);
           toolApplied = true;
         } catch (e) {
-          toolError = failureText(e, "to be saved", `This tool's settings were not saved: ${messageOf(e)}`, "This tool's settings are not known");
+          if (isLostAnswer(e) && (await toolHolds(body))) toolApplied = true;
+          else toolError = failureText(e, "to be saved", `This tool's settings were not saved: ${messageOf(e)}`, "This tool's settings are not known");
         }
       }
       // A change that verified is done.
@@ -155,6 +163,7 @@ export function useSettingsBatch(
       // One that failed or was not attempted stays pending, with its reason.
       setDrafts((previous) => {
         const next = { ...previous };
+        for (const key of held) delete next[key];
         for (const result of written) if (result.status === "verified" || result.status === "unverified") delete next[result.key];
         if (toolApplied) for (const key of Object.keys(next)) if (TOOL_KEYS.has(key)) delete next[key];
         return next;

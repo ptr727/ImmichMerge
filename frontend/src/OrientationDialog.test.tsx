@@ -280,16 +280,19 @@ describe("EditConfirm", () => {
   });
 
   describe("after a start whose answer is lost", () => {
+    const onLost = vi.fn();
+    beforeEach(() => onLost.mockClear());
     const start = async (current: OrientationRun | null, reply: () => Response) => {
       serve((url) => (url === "/api/merge/current" && current !== null ? answer(200, current) : null));
       proxied((url) => url === "/api/orientation/apply", reply);
       const onStarted = vi.fn();
-      render(<EditConfirm request={applying(suspect(1), suspect(2))} status={status()} turns={turns} onStarted={onStarted} onCancel={vi.fn()} />);
+      render(<EditConfirm request={applying(suspect(1), suspect(2))} status={status()} turns={turns} onStarted={onStarted} onLost={onLost} onCancel={vi.fn()} />);
       const apply = await screen.findByRole("button", { name: "Apply 2 turns" });
       await act(async () => fireEvent.click(apply));
       return onStarted;
     };
-    const going = (patch: Partial<OrientationRun> = {}) => run({ state: "running", outcome: null, ...patch });
+    const sent = (n: number, patch: Partial<OrientationRunItem> = {}): OrientationRunItem => ({ ...item(n, null), turn: 90, edits_fingerprint: `fp-${n}`, ...patch });
+    const going = (patch: Partial<OrientationRun> = {}) => run({ state: "running", outcome: null, items: [sent(1), sent(2)], ...patch });
 
     it.each(PROXY_REPLIES)("follows the run asked for after %s", async (_name, reply) => {
       const onStarted = await start(going(), reply);
@@ -299,12 +302,24 @@ describe("EditConfirm", () => {
 
     it.each(PROXY_REPLIES)("says after %s that it is not known whether the run started", async (_name, reply, reason) => {
       const onStarted = await start(null, reply);
-      await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe(`Not known whether the apply run started: ${reason}. Check the recent runs before you try again.`));
+      await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe(`Not known whether the apply run started: ${reason}. Check Fixed photos before you try again.`));
+      expect(onStarted).not.toHaveBeenCalled();
+      expect(onLost).toHaveBeenCalledOnce();
+    });
+
+    it.each<[string, Partial<OrientationRun>]>([
+      ["another turn", { items: [sent(1), sent(2, { turn: 180 })] }],
+      ["other edits", { items: [sent(1), sent(2, { edits_fingerprint: "fp-other" })] }],
+      ["one photo less", { items: [sent(1)] }],
+      ["the other mode", { mode: "dry_run" }],
+    ])("does not follow a run of the same kind with %s", async (_name, other) => {
+      const onStarted = await start(going(other), PROXY_REPLIES[0][1]);
+      await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toContain("Not known whether the apply run started"));
       expect(onStarted).not.toHaveBeenCalled();
     });
 
     it("does not take a run of other photos for the one asked for", async () => {
-      const onStarted = await start(going({ items: [item(1, null), item(3, null)] }), PROXY_REPLIES[0][1]);
+      const onStarted = await start(going({ items: [sent(1), sent(3)] }), PROXY_REPLIES[0][1]);
       await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toContain("Not known whether the apply run started"));
       expect(onStarted).not.toHaveBeenCalled();
     });

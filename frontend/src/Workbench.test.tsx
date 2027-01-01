@@ -260,6 +260,31 @@ async function mismatch(server: Omit<Server, "people" | "candidates">): Promise<
 }
 
 describe("Workbench while the store loads", () => {
+  it.each(PROXY_REPLIES)("keeps the word of a stop that %s answered on the loading panel until the load ends", async (_name, reply, reason) => {
+    const loading: StoreStatus = { ...store, state: "loading", faces: 0, expected_faces: 321 };
+    serve({ people: {}, candidates: {} });
+    const app = globalThis.fetch;
+    let now = loading;
+    let reads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/store/cancel") return Promise.resolve(reply());
+      if (url !== "/api/store") return app(url, init);
+      reads += 1;
+      return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(now), text: () => Promise.resolve(JSON.stringify(now)) });
+    });
+    render(<Workbench status={status} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    const said = `Not known whether the stop arrived: ${reason}.`;
+    expect((await screen.findByTestId("cancel-error")).textContent).toBe(said);
+    const before = reads;
+    await waitFor(() => expect(reads).toBeGreaterThan(before), { timeout: 5000 });
+    expect(screen.getByTestId("cancel-error").textContent).toBe(said);
+    now = { ...loading, state: "cancelled" };
+    await waitFor(() => expect(screen.getByTestId("store-panel").textContent).toContain("Loading was cancelled"), { timeout: 5000 });
+    expect(screen.queryByTestId("cancel-error")).toBeNull();
+    expect(screen.getByTestId("store-panel").textContent).not.toContain("stop arrived");
+  });
+
   it("estimates the faces from the load's own count, not the Status page's face count", async () => {
     const loading: StoreStatus = { ...store, state: "loading", faces: 0, expected_faces: 321 };
     serve({ people: {}, candidates: {}, stores: [loading, loading] });
@@ -830,20 +855,33 @@ describe("Stored dismissals", () => {
     expect(chipLabel()).toBe("0 dismissed");
   });
 
+  let afterRead = async () => {};
   const lost = async (before: string[], stored: string[] | null, reply: () => Response) => {
     const server: Server = { people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], before) } };
     await open(server);
     if (stored === null) delete server.candidates["anchor-a"];
     else server.candidates["anchor-a"] = result("anchor-a", ["c0", "c1"], stored);
+    const app = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/candidates")) reads += 1;
+      return app(url, init);
+    });
+    // Waits for the read that follows a lost answer, and for what the page does with it.
+    afterRead = async () => {
+      await waitFor(() => expect(reads).toBe(1));
+      await act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+    };
     proxied((url) => url.startsWith("/api/dismissals") || (stored === null && url.startsWith("/api/candidates")), reply);
   };
   const dismissNote = async () => (await screen.findByTestId("dismiss-note")).textContent;
 
-  it.each(PROXY_REPLIES)("shows what is stored after %s answers a dismissal", async (_name, reply, reason) => {
+  it.each(PROXY_REPLIES)("says nothing after %s where the read shows the dismissal stored", async (_name, reply) => {
     await lost([], ["c0"], reply);
     press("ArrowRight");
     press("x");
-    expect(await dismissNote()).toContain(`The dismissal is not known to be saved: ${reason}.`);
+    await afterRead();
+    expect(screen.queryByTestId("dismiss-note")).toBeNull();
     counted("1 candidate");
     expect(chipLabel()).toBe("1 dismissed");
   });
@@ -852,7 +890,7 @@ describe("Stored dismissals", () => {
     await lost([], [], PROXY_REPLIES[0][1]);
     press("ArrowRight");
     press("x");
-    expect(await dismissNote()).toContain("is not known to be saved");
+    expect(await dismissNote()).toContain("The dismissal is not known to be saved: something between this page and the tool answered HTTP 504.");
     counted("2 candidates");
     expect(chipLabel()).toBe("0 dismissed");
   });
@@ -867,25 +905,29 @@ describe("Stored dismissals", () => {
   });
 
   it.each([
-    ["cleared", [] as string[], "0 dismissed"],
-    ["kept", ["c0"], "1 dismissed"],
-  ])("shows the dismissal the server %s after a lost clear", async (_name, stored, chip) => {
+    ["cleared", [] as string[], "0 dismissed", null],
+    ["kept", ["c0"], "1 dismissed", "The dismissal is not known to be cleared"],
+  ])("shows the dismissal the server %s after a lost clear", async (_name, stored, chip, said) => {
     await lost(["c0"], stored, PROXY_REPLIES[1][1]);
     showChip();
     press("ArrowRight");
     press("x");
-    expect(await dismissNote()).toContain("The dismissal is not known to be cleared");
+    await afterRead();
+    if (said === null) expect(screen.queryByTestId("dismiss-note")).toBeNull();
+    else expect(await dismissNote()).toContain(said);
     expect(chipLabel()).toBe(chip);
   });
 
   it.each([
-    ["cleared", [] as string[], "0 dismissed"],
-    ["kept", ["c0"], "1 dismissed"],
-  ])("shows what the server %s after a lost clear of them all", async (_name, stored, chip) => {
+    ["cleared", [] as string[], "0 dismissed", null],
+    ["kept", ["c0"], "1 dismissed", "The dismissals are not known to be cleared"],
+  ])("shows what the server %s after a lost clear of them all", async (_name, stored, chip, said) => {
     await lost(["c0"], stored, PROXY_REPLIES[0][1]);
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
-    expect(await dismissNote()).toContain("The dismissals are not known to be cleared");
+    await afterRead();
+    if (said === null) expect(screen.queryByTestId("dismiss-note")).toBeNull();
+    else expect(await dismissNote()).toContain(said);
     expect(chipLabel()).toBe(chip);
     expect(screen.queryByRole("dialog")).toBeNull();
   });

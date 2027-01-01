@@ -1,6 +1,6 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { ApiError, faceUrl, getJson, isLostAnswer, messageOf, postJson, readCurrentRun } from "./api";
-import { followStart } from "./lostStart";
+import { followStart, inMode, sameItems } from "./lostStart";
 import { TILE, TileSheet } from "./ContactSheet";
 import { FaceRunProgress, Headline, HoldingMayExist, MoveTarget, RunError, RunName, UnnamedPerson, unnamed, useRunName, WriteList } from "./faceRunParts";
 import { useDebounced, useHere, useJson } from "./hooks";
@@ -111,9 +111,12 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
       ...(target.kind === "person" ? { target_id: target.id } : target.kind === "new" ? { new_person: { name: newName.trim() === "" ? null : newName.trim() } } : { unassign: true }),
     };
     const asked = (run: ActiveRun): boolean => {
-      if (run.kind !== "face_move" || run.person_id !== person.id) return false;
-      if (target.kind === "person") return run.target_id === target.id;
-      return target.kind === "none" ? run.unassign === true : run.new_person != null;
+      if (run.kind !== "face_move" || run.person_id !== body.person_id || !inMode(run, mode?.dryRun === true)) return false;
+      if (!sameItems([run.moved, run.failed, run.not_attempted, run.in_flight, run.unsent], body.face_ids)) return false;
+      if (target.kind === "none") return run.unassign === true;
+      if (run.unassign === true) return false;
+      if (target.kind === "person") return run.new_person == null && run.target_id === target.id;
+      return run.new_person != null && run.new_person.name === (newName.trim() === "" ? null : newName.trim());
     };
     const sent = followStart(postJson<FaceMoveRun>("/api/face-moves", body), "the move", asked, holdsOffMoves);
     owner?.send(sent);

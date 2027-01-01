@@ -105,6 +105,22 @@ describe("KeyGrant", () => {
     expect(onGranted).toHaveBeenCalledOnce();
   });
 
+  it.each(PROXY_REPLIES)("says after %s that the permissions are held where the status shows them", async (_name, reply) => {
+    serve(() => answer(200, {}));
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/status") return Promise.resolve(answer(200, status(["user.read", "face.update", "person.create"])));
+      return url === "/api/key/permissions" ? Promise.resolve(reply()) : app(url, init);
+    });
+    render(<KeyGrant pipeline={pipeline} status={status(["user.read"])} onGranted={() => {}} />);
+    await open();
+    type("Immich email", "owner@example.invalid");
+    type("Immich password", "constructed-password");
+    fireEvent.click(grantButton());
+    expect((await screen.findByTestId("grant-result")).textContent).toBe("The API key now holds face.update, person.create.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows a refusal, clears the password, and reads the status again", async () => {
     serve(() => answer(401, { detail: "Immich refused the sign-in (HTTP 401): Password login has been disabled" }));
     const onGranted = vi.fn();

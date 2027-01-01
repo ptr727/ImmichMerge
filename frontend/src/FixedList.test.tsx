@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import FixedList, { detectionNote, errorText, faceCounts, readinessText, reconcileSelection } from "./FixedList";
 import { useRunWatch } from "./runWatch";
-import { FROM_APP, IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver, PROXY_REPLIES } from "./testStubs";
 import type { FixedAsset, FixedPage, JobRequest, Status, StoreState, StoreStatus } from "./types";
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -282,6 +282,21 @@ describe("FixedList", () => {
     await waitFor(() => expect(reads.length).toBeGreaterThan(before));
     expect(calls.some(([url]) => url === "/api/refresh")).toBe(false);
     expect(screen.queryByTestId("store-error")).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("claims no failed read while the store is read again after %s answers a refresh", async (_name, reply, reason) => {
+    serve(() => answer(200, page));
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
+    await screen.findByRole("article", { name: "Photo 000001" });
+    const fetchMock = vi.mocked(fetch);
+    const original = fetchMock.getMockImplementation()!;
+    // The store read that follows the lost answer never ends.
+    fetchMock.mockImplementation((url, init) => {
+      if (url === "/api/refresh") return Promise.resolve(reply());
+      return url === "/api/store" ? new Promise(() => {}) : original(url, init);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect((await screen.findByTestId("store-error")).textContent).toBe(`Not known whether the refresh started: ${reason}.`);
   });
 
   it("shows a failed store refresh and holds the button while it runs", async () => {
