@@ -31,9 +31,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import types
 from collections import Counter
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -652,7 +651,7 @@ def run_child(
     process: subprocess.Popen[bytes] | None = None
     try:
         # A raise inside Popen would leave a child that no Ctrl-C reaches, in its session of its own.
-        with signal_guard():
+        with tier2_support.signal_guard():
             process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
         return process.wait(timeout)
     finally:
@@ -668,7 +667,7 @@ def stop_child(process: subprocess.Popen[bytes], grace: float) -> None:
     """Send one SIGINT, wait out the cleanup, then kill what is left of the child's process group."""
     if process.returncode is not None:
         return
-    with signal_guard():
+    with tier2_support.signal_guard():
         try:
             process.send_signal(signal.SIGINT)
             with contextlib.suppress(subprocess.TimeoutExpired):
@@ -976,7 +975,7 @@ def one_run(
         log(note)
     finally:
         try:
-            with signal_guard():
+            with tier2_support.signal_guard():
                 try:
                     stack.down()
                 except (HarnessError, subprocess.TimeoutExpired) as error:
@@ -988,34 +987,6 @@ def one_run(
                 results.append(RunResult(spec.name, what, time.monotonic() - started, code, note))
             raise
     return RunResult(spec.name, what, time.monotonic() - started, code, note)
-
-
-@contextlib.contextmanager
-def signal_guard() -> Generator[None]:
-    """Hold signals while teardown runs, then raise the first one that arrived during it.
-
-    A second Ctrl-C then cannot leave the project behind, and a first one is not lost.
-    """
-    arrived: list[int] = []
-
-    def hold(signum: int, _frame: types.FrameType | None) -> None:
-        if not arrived:
-            arrived.append(signum)
-
-    previous = {
-        sig: signal.signal(sig, hold)
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-        if signal.getsignal(sig) is not signal.SIG_IGN
-    }
-    try:
-        yield
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-        # Raised here so that an error from the block does not swallow the signal.
-        if arrived and not interrupt.received:
-            interrupt.received.append(arrived[0])
-            raise KeyboardInterrupt
 
 
 def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
