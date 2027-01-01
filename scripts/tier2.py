@@ -666,7 +666,7 @@ def run_child(
 
 def stop_child(process: subprocess.Popen[bytes], grace: float) -> None:
     """Send one SIGINT, wait out the cleanup, then kill what is left of the child's process group."""
-    if sys.platform == "win32" or process.returncode is not None:
+    if process.returncode is not None:
         return
     with signal_guard():
         try:
