@@ -784,8 +784,10 @@ def test_a_dismissal_of_the_turned_picture_waits_for_the_turn_of_its_photo(tmp_p
     [
         ([], ROTATE, {("dismissed_turn", "edits_differ"): [["p"]]}),
         (ROTATE, [], {("dismissed_turn", "edits_differ"): [["p"]], ("photo", "dismissed_here"): [["p"]]}),
+        # The photo has the file's edits by now, and the answer stored here was given of the picture before them.
+        (ROTATE, ROTATE, {("dismissed_turn", "edits_differ"): [["p"]]}),
     ],
-    ids=["edited here since", "edited in the file, so also asked to turn"],
+    ids=["edited here since", "edited in the file, so also asked to turn", "edited here to the file's edits since"],
 )
 def test_the_same_answer_about_another_picture_is_listed(
     tmp_path: Path,
@@ -810,6 +812,27 @@ def test_the_same_answer_about_another_picture_is_listed(
 
     assert plan["requests"] == [] and plan["waiting"] == 0
     assert listed(plan) == reported
+
+
+def test_a_stored_dismissal_that_names_no_edits_stays_matched(tmp_path: Path) -> None:
+    client, stub = world(tmp_path, {}, {}, ["p"])
+    asset = uid("here p")
+    ok(client, "POST", "/api/orientation/flags", json={"asset_id": asset})
+    item = {"asset_id": asset, "edits_fingerprint": UNTURNED}
+    ok(client, "POST", "/api/orientation/dismiss", json={"items": [item]})
+    with closing(sqlite3.connect(tmp_path / "cfg" / "state.db")) as conn, conn:
+        conn.execute("UPDATE decisions SET detail_json = json_remove(detail_json, '$.edits_fingerprint')")
+    stub.assets[asset].edits = list(ROTATE)
+    export = document(
+        {},
+        {},
+        edits={"p": ROTATE},
+        dismissed_turns=[{"asset_id": "p", "answer": "upright", "edits_fingerprint": edits_fingerprint(ROTATE)}],
+    )
+
+    plan = plan_of(client, export)
+
+    assert plan["requests"] == [] and listed(plan) == {}
 
 
 def test_a_planned_dismissal_names_the_edits_its_photo_has_here(tmp_path: Path) -> None:

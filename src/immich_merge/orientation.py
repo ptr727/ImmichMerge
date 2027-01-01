@@ -694,7 +694,7 @@ class Orientation:
                     ),
                     "paired": row.asset_id in partners,
                     "undo": undo.get(row.asset_id),
-                    "dismiss_answer": answered.get(row.asset_id),
+                    "dismiss_answer": answered[row.asset_id].answer if row.asset_id in answered else None,
                 }
                 for row in window
             ],

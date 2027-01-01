@@ -891,7 +891,7 @@ Nothing is asked where the answer is already stored here, either way round for a
 | `photo` | `not_in_library` | No photo here has both |
 | `photo`, `dismissed_turn` | `conflicting_edits` | Photos of one group want different edits, so none is applied |
 | `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
-| `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, or than this photo has |
+| `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, than this photo has, or than the dismissal here was said of |
 | `accepted_turn` | `edits_differ` | The turn was accepted of other edits than the file's photo has |
 | `photo` | `cannot_turn` | The photo cannot be turned: it is not admitted, it or its partner shows fixed, or the plan turns its partner |
 | `dismissed_turn` | `cannot_turn` | The dismissal cannot be asked: the photo or its partner shows fixed, or it is neither queued nor admitted |

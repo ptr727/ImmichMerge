@@ -1326,14 +1326,17 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     (suspect: Suspect) => {
       if (refusedWhileBusy(suspect)) return;
       const id = suspect.asset_id;
-      const unpaired = (change: Partial<Suspect>) => {
-        onWalk((previous) => patchSeen(previous, id, change));
+      // Without its link a photo shows pending, or dismissed where it was dismissed before, which only a read tells.
+      const readUnpaired = async () => (await readRow(suspect, "pending")) ?? (await readRow(suspect, "dismissed"));
+      const unpaired = (stored: Suspect | null) => {
+        onWalk((previous) => patchSeen(previous, id, stored ?? { paired: false, pair_asset_id: null }));
         saved(id, "unpair");
-        say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+        if (stored === null) say(suspect, "Unpaired.");
+        else if (stored.status === "dismissed") say(suspect, `Unpaired. It is still dismissed. ${nextStep}`);
+        else say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
       };
-      // Without its link a photo shows pending, or dismissed where it was dismissed before.
       const readBack = async () => {
-        const stored = (await readRow(suspect, "pending")) ?? (await readRow(suspect, "dismissed"));
+        const stored = await readUnpaired();
         if (stored !== null && !stored.paired) unpaired(stored);
       };
       sendForCard<UnpairResult>(
@@ -1341,8 +1344,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         suspect.status,
         "/api/orientation/unpair",
         "Unpair",
-        (result) => {
-          if (result.changed.includes(id)) unpaired({ status: "pending", paired: false, pair_asset_id: null });
+        async (result) => {
+          if (result.changed.includes(id)) unpaired(await readUnpaired());
           else say(suspect, "Not changed: it has no pair link now.");
         },
         undefined,
@@ -1350,7 +1353,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         readBack,
       );
     },
-    [refusedWhileBusy, sendForCard, onWalk, say, saved, readRow],
+    [refusedWhileBusy, sendForCard, onWalk, say, saved, readRow, nextStep],
   );
 
   const moveTo = useCallback(

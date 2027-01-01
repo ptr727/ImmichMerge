@@ -502,6 +502,8 @@ describe("OrientationPage", () => {
     const server = serve([suspect(1), suspect(2)]);
     if (outcome === "stored") answeredByProxy("/api/orientation/dismiss");
     else proxied((url) => url === "/api/orientation/dismiss", PROXY_REPLIES[0][1]);
+    const sends = vi.spyOn(globalThis, "fetch");
+    const dismisses = () => sends.mock.calls.filter(([url]) => url === "/api/orientation/dismiss").length;
     render(<Harness />);
     await waitFor(() => expect(card(1)).toBeTruthy());
     if (outcome === "unread") server.failReads = "Bad gateway";
@@ -513,6 +515,10 @@ describe("OrientationPage", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(document.activeElement).toBe(card(focused));
     expect(screen.queryByTestId("answer-failure") === null).toBe(outcome === "stored");
+    // A card that stayed takes a key again, which a busy one refuses.
+    if (outcome === "stored") return;
+    press(1, "d");
+    await waitFor(() => expect(dismisses()).toBe(2));
   });
 
   it.each([
@@ -538,6 +544,30 @@ describe("OrientationPage", () => {
     if (!stored) return expect(failureText()).toContain("Not known to be saved");
     expect(screen.queryByTestId("answer-failure")).toBeNull();
     expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+  });
+
+  it.each([
+    ["answered", false],
+    ["lost", true],
+  ])("says that a photo dismissed before stays dismissed where its unpair was %s", async (_name, lost) => {
+    const server = serve([suspect(1, { status: "fixed", undo: { change_id: 4 } }), suspect(3, { status: "partner fixed", paired: true, pair_asset_id: suspect(1).asset_id })]);
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url !== "/api/orientation/unpair") return app(url, init);
+      // Without its link the photo shows the answer it had before its partner was fixed.
+      const answered = app(url, init).then((response) => {
+        server.queue = server.queue.map((item, n) => (n === 1 ? { ...item, status: "dismissed", paired: false, dismiss_answer: "upright" } : item));
+        return response;
+      });
+      return lost ? answered.then(PROXY_REPLIES[0][1]) : answered;
+    });
+    render(<Harness />);
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    fireEvent.click(within(card(3)).getByRole("button", { name: "Unpair" }));
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. It is still dismissed. Enter or D restores it first."));
+    expect(card(3).dataset.status).toBe("dismissed");
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
   });
 
   it("counts a restore as made where the row read back after a lost answer shows it", async () => {

@@ -25,6 +25,7 @@ from immich_merge.orientation import (
 )
 from immich_merge.postgres_source import asset_edits_from_rows
 from immich_merge.state import (
+    DismissRecord,
     Photo,
     UserState,
     all_confirmations,
@@ -117,7 +118,7 @@ class _Library:
     """The photos the tab shows fixed, or whose pair partner it shows fixed, which it takes no turn or dismissal of."""
     partners: Mapping[str, set[str]]
     """Each photo's pair partners in the Orientation tab's queue."""
-    dismiss_answers: Mapping[str, str]
+    dismiss_answers: Mapping[str, DismissRecord]
     dismissals: set[tuple[str, str, str]]
     confirmations: set[tuple[str, str]]
 
@@ -508,10 +509,11 @@ def _plan_dismissed_turns(
             here = edits_fingerprint(library.edits.get(here_id, []))
             reason: Reason | None = None
             if status == "dismissed":
-                if library.dismiss_answers.get(here_id) != answer:
+                stored = library.dismiss_answers.get(here_id)
+                if stored is None or stored.answer != answer:
                     reason = "dismissed_here"
-                elif here not in fingerprints:
-                    # The same answer, said of another picture.
+                elif {here, stored.edits_fingerprint or here} - fingerprints:
+                    # The same answer, said of another picture than the file's, as it was stored here or as it is now.
                     # A photo dismissed here is never asked to turn, so no turn will bring it there.
                     reason = "edits_differ"
             elif here not in fingerprints:
