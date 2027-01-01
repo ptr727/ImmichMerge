@@ -3118,7 +3118,7 @@ A window under 1024 px wide shows it as **?**, with the same accessible name.
 Each step links to its page, and following a link closes the dialog.
 The dialog adds no route.
 It reads `/api/pipeline`, `/api/merges`, `/api/orientation/suspects` to choose the step 3 link, and the status the page already polls.
-To decide whether to open by itself, it also reads the stored turns, the duplicates, and the decision record.
+To decide whether to open by itself, it reads the decision record alone.
 
 | Step | Marked Done where |
 | --- | --- |
@@ -3135,10 +3135,10 @@ Step 2 also shows none where a live merge is listed and no simulation is.
 The dialog opens by itself on a page load where every one of these holds:
 
 - The browser does not store that it was closed.
-- `/api/merges` is empty, no suspect is dismissed or fixed, and no duplicate pair was answered.
-- `/api/orientation/turns` holds no accepted turn, and `/api/decisions` holds no record.
-  The record covers answers the other reads do not show, such as a dismissed suggestion or a confirmed face.
-  A failed read keeps it closed, so a tool whose database cannot be read opens it only by the button.
+- `/api/decisions` holds no record (Decision Record, section 5).
+  Every merge, Orientation answer, duplicate answer, and dismissal writes one.
+  A failed read or an answer of another shape keeps it closed.
+  So a tool whose state cannot be read opens it only by the button.
 - The user has not pressed or typed anything in the tool since it appeared, and no other dialog is open.
   The listeners start after sign-in, so signing in does not count.
 

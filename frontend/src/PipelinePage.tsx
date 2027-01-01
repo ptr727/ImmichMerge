@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EVERY_SUSPECT, getJson, suspectsUrl } from "./api";
+import { getJson, suspectsUrl } from "./api";
 import { linkClass } from "./controls";
 import { formatCount } from "./merge";
 import { QUEUE_LABELS } from "./pipeline";
@@ -53,6 +53,8 @@ function Queues({ pipeline }: { pipeline: Pipeline }) {
     </table>
   );
 }
+
+const EVERY_SUSPECT = { source: null, status: null, faces: "any" } as const;
 
 // Whether no scan has put a photo in the queue, when a link to the Orientation tab also opens the Find photos panel.
 export function useNothingFound(): boolean {

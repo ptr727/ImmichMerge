@@ -16,13 +16,11 @@ const pipelineWith = (setup: "ready" | "attention", work: string | null = null):
   ],
 });
 
-const suspects = (counts: Partial<Record<"pending" | "dismissed" | "fixed" | "partner fixed", number>> = {}) => ({
+const suspects = () => ({
   total: 0,
-  counts: { source: { duplicate: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0, ...counts } },
+  counts: { source: { duplicate: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } },
   suspects: [],
 });
-
-const answered = (same = 0, different = 0, skip = 0) => ({ same, different, skip });
 
 // A journal row as the recent list draws it, with the fields the guide reads set by the caller.
 const run = (mode: "live" | "dry_run", people_merged: number, faces_assigned = 0) => ({
@@ -55,7 +53,8 @@ function serve(answers: Record<string, unknown>, dryRun = true) {
   return fetch;
 }
 
-const UNUSED = { "/api/merges": [], "/api/orientation/suspects": suspects(), "/api/duplicates": answered(), "/api/orientation/turns": { turns: [] }, "/api/decisions": { decisions: [], newest: 0 } };
+const record = (newest: number) => ({ decisions: [], newest });
+const UNUSED = { "/api/decisions": record(0) };
 
 const guide = () => screen.queryByRole("dialog", { name: "Getting started" });
 const button = () => screen.getByRole("button", { name: "Getting started" });
@@ -166,22 +165,11 @@ describe("opening by itself", () => {
   });
 
   it.each([
-    ["a merge was run", { "/api/merges": [run("dry_run", 1)] }],
-    ["a suspect was dismissed", { "/api/orientation/suspects": suspects({ dismissed: 1 }) }],
-    ["a suspect was fixed", { "/api/orientation/suspects": suspects({ fixed: 1 }) }],
-    ["a suspect's partner was fixed", { "/api/orientation/suspects": suspects({ "partner fixed": 1 }) }],
-    ["a pair was the same", { "/api/duplicates": answered(1) }],
-    ["a pair was different", { "/api/duplicates": answered(0, 1) }],
-    ["a pair was skipped", { "/api/duplicates": answered(0, 0, 1) }],
-    ["a turn was accepted", { "/api/orientation/turns": { turns: [{ turn: 90, suspect: {} }] } }],
-    ["a decision was recorded", { "/api/decisions": { decisions: [], newest: 7 } }],
-    ["the turns read failed", { "/api/orientation/turns": undefined }],
-    ["the decisions read failed", { "/api/decisions": undefined }],
-    ["the merges read failed", { "/api/merges": undefined }],
-    ["the suspects read failed", { "/api/orientation/suspects": undefined }],
-    ["the duplicates read failed", { "/api/duplicates": undefined }],
-  ])("stays closed where %s", async (_name, answers) => {
-    await load({ ...UNUSED, ...answers });
+    ["the record holds a decision", record(7)],
+    ["the record's read failed", undefined],
+    ["the answer is not a record", {}],
+  ])("stays closed where %s", async (_name, answer) => {
+    await load({ "/api/decisions": answer });
     expect(guide()).toBeNull();
   });
 
@@ -189,7 +177,7 @@ describe("opening by itself", () => {
     window.localStorage.setItem(KEY, "1");
     const fetch = await load(UNUSED);
     expect(guide()).toBeNull();
-    expect(fetch.mock.calls.filter(([url]) => url.startsWith("/api/duplicates"))).toEqual([]);
+    expect(fetch.mock.calls.filter(([url]) => url.startsWith("/api/decisions"))).toEqual([]);
   });
 
   it.each([
