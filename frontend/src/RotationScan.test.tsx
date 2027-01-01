@@ -104,6 +104,27 @@ describe("RotationScan", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["takes the message of a lost start away where the next read shows that the scan ran and ended", "lost", "ran", false],
+    ["keeps the message of a lost start where the next read shows nothing new", "lost", "unchanged", true],
+    ["keeps the message of a refused start where the next read shows that a scan ran and ended", "refused", "ran", true],
+  ])("%s", async (_name, start, after, kept) => {
+    const server = serve(ROTATION_IDLE);
+    const changed = vi.fn();
+    render(<RotationScan onChanged={changed} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Idle"));
+    if (start === "lost") server.faults.startLost = true;
+    else server.refuse(503, "The model file is missing");
+    if (after === "ran") server.set({ ...ROTATION_IDLE, run: "one", state: "finished", done: 2, total: 2, added: 1 });
+    const reads = () => server.calls.filter((call) => call.startsWith("GET")).length;
+    const before = reads();
+    fireEvent.click(button("Start rotation scan"));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => {});
+    expect(changed.mock.calls.length).toBe(after === "ran" ? 1 : 0);
+    expect(screen.queryByTestId("rotation-request-error") !== null).toBe(kept);
+  });
+
   describe("where Start is clicked before any read has succeeded", () => {
     const FINISHED: RotationScanState = { ...ROTATION_IDLE, run: "one", state: "finished", done: 2, total: 2, added: 1 };
 
@@ -136,6 +157,8 @@ describe("RotationScan", () => {
       fireEvent.click(button("Start rotation scan"));
       await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
       expect(changed).toHaveBeenCalledTimes(1);
+      // With no read before the press, this one cannot show that the scan it names is the one sent.
+      if (kind === "lost") expect(screen.getByTestId("rotation-request-error").textContent).toContain("Not known whether the rotation scan started");
     });
 
     it("reports no end where the start was refused", async () => {

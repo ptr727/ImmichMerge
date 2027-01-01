@@ -1810,7 +1810,8 @@ A write's answer is lost where a proxy replies, no answer comes, or the body can
 Its outcome is then not known.
 The page says that it is not known, and reads the current run or the stored state again where it has a read.
 Where that read shows a stored change was made, the page says nothing.
-An Immich apply read as written is the exception, and shows the lines of an answered apply with what to run afterwards.
+Apply on the settings page is the exception, and says what an answered apply says.
+Immich's settings read as written show its lines with what to run afterwards, and this tool's settings show that they were saved.
 A start whose answer was lost follows the current run where that is the run asked for.
 Everything the start sent has to match, as far as the run's document holds it.
 A merge matches by its anchor, its people and faces, the name, the hiding, and the mode.

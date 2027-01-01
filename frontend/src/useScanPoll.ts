@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, failureText, messageOf } from "./api";
+import { ApiError, failureText, isLostAnswer, messageOf } from "./api";
 import { usePollLoop } from "./hooks";
 import { sampled, secondsLeft, type Reading, type Samples } from "./timeLeft";
 
@@ -77,6 +77,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
   const errorEnds = useRef(false);
+  const lostStart = useRef(false);
   const noteStands = useRef<((next: T) => boolean) | undefined>(undefined);
   const startTaken = useRef(false);
   const latest = useRef(options);
@@ -90,7 +91,9 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     const over = previous.current === null ? startTaken.current && !running : ended(previous.current, next);
     if (over) onChanged("ended");
     else if (running) onChanged("running");
-    if (running === errorEnds.current) setActionError(null);
+    // A run that ended since the read before answers a lost start, which a first read cannot show.
+    const answered = lostStart.current && previous.current !== null && over;
+    if (running === errorEnds.current || answered) setActionError(null);
     if (noteStands.current?.(next) !== true) setNote(null);
     previous.current = next;
     runningSeen.current = running;
@@ -146,6 +149,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
             return null;
           }
           errorEnds.current = starts;
+          lostStart.current = starts && isLostAnswer(failure);
           setActionError(failureText(failure, starts ? `whether ${thing} started` : "whether the stop arrived", `${label} failed: ${messageOf(failure)}`));
           return failure;
         },

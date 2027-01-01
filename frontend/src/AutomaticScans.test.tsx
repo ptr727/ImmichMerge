@@ -166,6 +166,25 @@ describe("AutomaticScans", () => {
     expect(server.posts).toEqual(["/api/orientation/schedule/run"]);
   });
 
+  it("takes the message of a lost Scan now away where the next read shows that the run ended", async () => {
+    const server = serve(schedule());
+    render(<AutomaticScans onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy());
+    await waitFor(() => expect(server.gets()).toBe(1));
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return app(url, init);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Not known whether the scan started"));
+    server.set(schedule({ last: TICK }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows a Scan now failure and a later poll failure together, and clears the first once a scan runs", async () => {
     const server = serve(schedule());
     render(<AutomaticScans onChanged={vi.fn()} />);
