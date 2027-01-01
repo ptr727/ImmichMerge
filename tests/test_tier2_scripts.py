@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, cast
@@ -472,3 +473,59 @@ def test_the_replay_proof_follows_the_run_that_wrote_an_export(
     output = capsys.readouterr().out
     assert ("it needs the run with minimum recognized faces 1" in output) == (arguments != [])
     assert ("the answers step wrote no export" in output) == (not exported)
+
+
+def test_screenshot_manifest_names_a_turned_and_a_copied_place_and_neutral_people() -> None:
+    shots = tier2.load_screenshots()
+    by_key = {image.key: image for image in shots.corpus.images}
+    assert {by_key[shots.turned].kind, by_key[shots.copied].kind} == {"place"}
+    assert shots.turned != shots.copied
+    assert list(shots.corpus.identities.values()) == [f"Person {letter}" for letter in "ABCD"]
+    portraits = Counter(image.identities[0] for image in shots.corpus.images if image.is_portrait)
+    assert set(portraits) == set(shots.corpus.identities)
+    assert min(portraits.values()) >= 3
+    known = {image.sha256 for image in tier2_corpus.load_manifest().images}
+    assert all(image.sha256 in known for image in shots.corpus.images if image.is_portrait)
+
+
+def test_screenshot_uploads_are_turned_copied_and_neutrally_named(tmp_path: Path) -> None:
+    shots = tier2.load_screenshots()
+    source = tmp_path / "source.jpg"
+    Image.new("RGB", (200, 100), (200, 200, 200)).save(source)
+    paths = {image.key: source for image in shots.corpus.images}
+    corpus, files, names = tier2.stage_screenshots(shots, paths, tmp_path)
+    assert list(names.values()) == [f"photo-{number:02d}.jpg" for number in range(1, len(corpus.images) + 1)]
+    assert len(corpus.images) == len(shots.corpus.images) + 1
+    with Image.open(files[shots.turned]) as turned:
+        assert turned.size == (100, 200)
+    with Image.open(files[shots.copy_key]) as copy:
+        assert copy.width < 200 and copy.height < 100
+        assert cast("tuple[int, int, int]", copy.getpixel((10, 10)))[0] < 180
+
+
+def test_screenshots_take_the_highest_version_and_not_its_database_twin() -> None:
+    versions = tier2.load_versions()
+    twin = tier2.highest_version(versions)
+    assert twin.name == twin.reported
+    assert all(
+        tuple(map(int, twin.reported.split("."))) >= tuple(map(int, v.reported.split("."))) for v in versions.values()
+    )
+
+
+def test_screenshots_without_a_built_frontend_start_no_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(tier2, "FRONTEND", tmp_path)
+
+    def up(_self: tier2.Stack) -> None:
+        pytest.fail("a container was started")
+
+    monkeypatch.setattr(tier2.Stack, "up", up)
+    assert tier2.main(["--screenshots", str(tmp_path / "out")]) == 2
+    assert "frontend/dist is missing" in capsys.readouterr().err
+
+
+def test_screenshots_refuse_the_suite_options(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as refused:
+        tier2.main(["--screenshots", str(tmp_path), "--min-faces", "3"])
+    assert refused.value.code == 2
