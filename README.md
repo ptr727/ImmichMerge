@@ -471,7 +471,7 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
   Each gets a proposed turn and a confidence, from comparing its thumbnail with the other copy's.
   Where both turns score the same, or a thumbnail cannot be fetched, a copy gets no proposed turn.
   A copy whose pair partner has a fix shows as "Partner fixed" until you undo that fix.
-  Where both copies are wrong, clearing the pair link on the partner's card lets you turn it too.
+  Where both copies are wrong, clearing the pair link on the partner's card lets you turn it too, once restored if you dismissed it.
 - **Smart search.**
   Type a prompt, or pick "a photo rotated sideways" or "an upside-down photo", with up to 1000 results.
   It proposes no turn, so you pick one on each card.

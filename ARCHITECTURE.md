@@ -3737,7 +3737,7 @@ A schedule also runs the duplicate scan, the two smart search presets, and the r
   A pair where neither copy could take a proposed turn fetches no thumbnail.
   One scan runs at a time, and a second answers 409.
   While one copy has a fix, its partner shows as `partner fixed`, another status read rather than stored, and cannot be accepted.
-  Undoing that fix returns the partner to `pending`, since nothing was written to its row.
+  Undoing that fix returns the partner to the status its own row holds, `pending` or `dismissed`, since nothing was written to its row.
   Where both copies are wrong, the partner's card offers Unpair, which clears the pair link on both rows.
   It also clears a turn the duplicate scan proposed, since that turn was the one that matched the partner before its fix.
   The partner then shows `pending` and can be accepted, or `dismissed` where it was dismissed before, and is then restored first.
