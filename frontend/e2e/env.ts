@@ -6,3 +6,5 @@ export const BASE = LARGE !== "" ? LARGE : SMALL;
 // The two live stubs of the merge specs, which each start real runs against a library of their own.
 export const MERGE = process.env.E2E_MERGE_URL ?? "";
 export const MERGE_FAIL = process.env.E2E_MERGE_FAIL_URL ?? "";
+// The real tool on the screenshot library of scripts/tier2.py --screenshots.
+export const README = process.env.E2E_README_URL ?? "";
