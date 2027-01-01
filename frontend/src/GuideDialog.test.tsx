@@ -84,7 +84,7 @@ describe("the guide's steps", () => {
   };
 
   it("says Done where a step's read shows it", async () => {
-    serve({ "/api/pipeline": pipelineWith("ready", "12 photos wait for an answer."), "/api/merges": [run("live", 1)] }, false);
+    serve({ "/api/pipeline": pipelineWith("ready", "12 photos wait for an answer."), "/api/merges": [run("live", 1), run("dry_run", 1)] }, false);
     await openByButton();
     for (const number of [1, 2, 4, 5]) await waitFor(() => expect(within(step(number)).getByText("Done")).toBeTruthy());
     expect(within(step(3)).getByTestId("guide-work").textContent).toBe("12 photos wait for an answer.");
@@ -98,20 +98,19 @@ describe("the guide's steps", () => {
     expect(within(step(3)).queryByTestId("guide-work")).toBeNull();
   });
 
-  it.each([
-    ["a dry run", run("dry_run", 3)],
-    ["a live run that merged nothing", run("live", 0)],
-  ])("counts %s as a first merge and not as a real one", async (_name, held) => {
-    serve({ "/api/merges": [held] });
-    await openByButton();
-    await waitFor(() => expect(within(step(2)).getByText("Done")).toBeTruthy());
-    expect(within(step(5)).getByText("Not done yet")).toBeTruthy();
-  });
+  const mark = (number: number) => within(step(number)).queryByText(/^(Done|Not done yet)$/)?.textContent ?? null;
 
-  it("counts a live run that only moved faces as a real merge", async () => {
-    serve({ "/api/merges": [run("live", 0, 2)] });
+  it.each([
+    ["a simulation", [run("dry_run", 3)], "Done", "Not done yet"],
+    ["a simulation that only moved faces", [run("dry_run", 0, 2)], "Done", "Not done yet"],
+    ["a simulation that merged nothing", [run("dry_run", 0)], "Not done yet", "Not done yet"],
+    ["a live run that merged nothing", [run("live", 0)], "Not done yet", "Not done yet"],
+    ["a live merge and no simulation", [run("live", 1)], null, "Done"],
+    ["a live run that only moved faces", [run("live", 0, 2)], null, "Done"],
+  ])("marks the merge steps for %s", async (_name, held, second, fifth) => {
+    serve({ "/api/merges": held });
     await openByButton();
-    await waitFor(() => expect(within(step(5)).getByText("Done")).toBeTruthy());
+    await waitFor(() => expect([mark(2), mark(5)]).toEqual([second, fifth]));
   });
 
   it("shows no status for a step whose read failed", async () => {
@@ -123,7 +122,7 @@ describe("the guide's steps", () => {
   it("takes a step's status away once a later read of it fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      serve({ "/api/pipeline": pipelineWith("ready"), "/api/merges": [run("live", 1)] }, false);
+      serve({ "/api/pipeline": pipelineWith("ready"), "/api/merges": [run("live", 1), run("dry_run", 1)] }, false);
       await openByButton();
       for (const number of [1, 2, 4, 5]) await waitFor(() => expect(within(step(number)).getByText("Done")).toBeTruthy());
       serve({ "/api/pipeline": undefined, "/api/status": undefined, "/api/merges": undefined });

@@ -9,7 +9,12 @@ import { usePolled } from "./usePolled";
 // Null while a step's read has not answered or failed.
 type Done = boolean | null;
 
-const mergedLive = (run: MergeRun) => run.mode === "live" && run.done.people_merged + run.done.faces_assigned > 0;
+const merged = (run: MergeRun) => run.done.people_merged + run.done.faces_assigned > 0;
+const mergedLive = (run: MergeRun) => run.mode === "live" && merged(run);
+const simulated = (run: MergeRun) => run.mode === "dry_run" && merged(run);
+
+// A live merge leaves no simulation to ask for.
+const simulatedDone = (runs: MergeRun[]): Done => (runs.some(simulated) ? true : runs.some(mergedLive) ? null : false);
 
 function Mark({ done }: { done: Done }) {
   if (done === null) return null;
@@ -94,7 +99,7 @@ export default function GuideDialog({ status, onClose }: Props) {
         <Step number={1} title="Check the setup" done={setup === undefined ? null : setup.state === "ready"} href="#/" link="Open Pipeline" onLeave={onClose}>
           <p className="text-muted">Under Check setup, fix each item marked Fail.</p>
         </Step>
-        <Step number={2} title="Simulate a first merge" done={runs === null ? null : runs.length > 0} href="#/workbench" link="Open Workbench" onLeave={onClose}>
+        <Step number={2} title="Simulate a first merge" done={runs === null ? null : simulatedDone(runs)} href="#/workbench" link="Open Workbench" onLeave={onClose}>
           <p className="text-muted">Press a person's card and each candidate that is the same person. Then press Merge, choose Simulate merge, and read the Merge report.</p>
         </Step>
         <Step number={3} title="Turn sideways photos upright" href={nothingFound ? "#/orientation?find" : "#/orientation"} link="Open Orientation" onLeave={onClose}>
