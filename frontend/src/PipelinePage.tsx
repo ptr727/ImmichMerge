@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { getJson, suspectsUrl } from "./api";
+import { EVERY_SUSPECT, getJson, suspectsUrl } from "./api";
+import { linkClass } from "./controls";
 import { formatCount } from "./merge";
 import { QUEUE_LABELS } from "./pipeline";
 import SetupList, { FixLink } from "./SetupList";
@@ -14,8 +15,6 @@ const STEP_BADGES: Record<StepState, { word: string; color: string }> = {
   unknown: { word: "Unknown", color: "bg-raised" },
   not_built: { word: "Not built yet", color: "bg-raised text-muted" },
 };
-
-const linkClass = "text-accent underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 
 function Queues({ pipeline }: { pipeline: Pipeline }) {
   if (pipeline.queues === null || pipeline.queues.length === 0) return null;
@@ -55,10 +54,8 @@ function Queues({ pipeline }: { pipeline: Pipeline }) {
   );
 }
 
-const EVERY_SUSPECT = { source: null, status: null, faces: "any" } as const;
-
-// The Orientation step's link, which opens the Find photos panel while no scan has put a photo in the queue.
-function OrientationLink({ link }: { link: NonNullable<PipelineStep["link"]> }) {
+// Whether no scan has put a photo in the queue, when a link to the Orientation tab also opens the Find photos panel.
+export function useNothingFound(): boolean {
   const [nothingFound, setNothingFound] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -69,6 +66,11 @@ function OrientationLink({ link }: { link: NonNullable<PipelineStep["link"]> }) 
     );
     return () => controller.abort();
   }, []);
+  return nothingFound;
+}
+
+function OrientationLink({ link }: { link: NonNullable<PipelineStep["link"]> }) {
+  const nothingFound = useNothingFound();
   return <FixLink link={nothingFound ? { ...link, href: `${link.href}?find` } : link} />;
 }
 

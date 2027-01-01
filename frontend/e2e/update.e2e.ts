@@ -8,6 +8,14 @@ const SIZES = [
   { width: 390, height: 844 },
 ];
 const NAME = "Constructed Admin";
+const LONG_NAME = "Constructed Administrator With A Very Long Display Name";
+const NARROW = [
+  { width: 360, height: 667 },
+  { width: 375, height: 667 },
+  { width: 640, height: 720 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
+];
 
 const BUILT = "998.0.0";
 const NEWER = "999.0.0";
@@ -26,11 +34,11 @@ const buildAs = (page: Page, version: string) =>
     document.addEventListener("readystatechange", () => document.head.prepend(Object.assign(document.createElement("meta"), { name: "immichmerge-version", content })), { once: true });
   }, version);
 
-async function serve(page: Page): Promise<Server> {
+async function serve(page: Page, name = NAME): Promise<Server> {
   const server: Server = { version: BUILT };
   await page.clock.install();
   await buildAs(page, BUILT);
-  await page.route("**/api/session", (route) => route.fulfill({ headers: APP, json: { required: true, signed_in: true, name: NAME } }));
+  await page.route("**/api/session", (route) => route.fulfill({ headers: APP, json: { required: true, signed_in: true, name } }));
   await page.route("**/api/status", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { tool: { version: string }; settings: { theme: string } };
@@ -96,6 +104,56 @@ for (const size of SIZES) {
         await page.screenshot({ path: `${OUT}/update-${name}-${size.width}-${theme}.png` });
       });
     }
+  }
+}
+
+for (const size of NARROW) {
+  for (const [kind, name] of [
+    ["short", "Ada"],
+    ["long", LONG_NAME],
+  ]) {
+    test(`the header keeps its controls apart and in the window at ${size.width}x${size.height} with a ${kind} name and an update`, async ({ page }) => {
+      await page.setViewportSize(size);
+      const server = await serve(page, name);
+      await page.goto(`${SMALL}/#/`);
+      await expect(page.getByTestId("pipeline-page")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+      await statusDrawn(page);
+      const height = (await boxOf(page, "header")).height;
+      server.version = NEWER;
+      await nextPoll(page);
+      await expect(notice(page)).toBeVisible();
+      await page.screenshot({ path: `${OUT}/header-${size.width}-${kind}.png`, clip: { x: 0, y: 0, width: size.width, height: 100 } });
+
+      const header = page.locator("header");
+      const parts = [
+        ["title", header.locator("h1")],
+        ["page links", header.locator("nav")],
+        ["Reload", header.getByRole("button", { name: "Reload" })],
+        ["guide", header.getByRole("button", { name: "Getting started" })],
+        ["account name", header.getByText(name, { exact: true })],
+        ["Sign out", header.getByRole("button", { name: "Sign out" })],
+      ] as const;
+      const boxes: { part: string; x: number; y: number; width: number; height: number }[] = [];
+      for (const [part, locator] of parts) {
+        const box = await locator.boundingBox();
+        // The account name may give up all its room.
+        if (part === "account name" && (box === null || box.width === 0)) continue;
+        expect(box, part).not.toBeNull();
+        boxes.push({ part, ...box! });
+      }
+      for (const [index, one] of boxes.entries()) {
+        expect(one.x, one.part).toBeGreaterThanOrEqual(0);
+        expect(one.x + one.width, one.part).toBeLessThanOrEqual(size.width);
+        for (const other of boxes.slice(index + 1)) {
+          const across = Math.min(one.x + one.width, other.x + other.width) - Math.max(one.x, other.x);
+          const down = Math.min(one.y + one.height, other.y + other.height) - Math.max(one.y, other.y);
+          expect(Math.min(across, down), `${one.part} over ${other.part}`).toBeLessThanOrEqual(0.5);
+        }
+      }
+      expect((await boxOf(page, "header")).height).toBe(height);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    });
   }
 }
 

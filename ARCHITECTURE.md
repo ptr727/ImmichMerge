@@ -3111,6 +3111,39 @@ An undo reads the journal and Immich as it is now, which leaves these cases.
   The newer merge counts as the one that took the person.
 - A loose face that an earlier run of an undo released, and a later merge then listed, can read `not_merged` in place of `moved_since`.
 
+### Getting Started Guide
+
+A **Getting started** button in the header opens a dialog with the steps of the README's Getting Started section.
+A window under 1024 px wide shows it as **?**, with the same accessible name.
+Each step links to its page, and following a link closes the dialog.
+The dialog adds no route.
+It reads `/api/pipeline`, `/api/merges`, `/api/orientation/suspects` to choose the step 3 link, and the status the page already polls.
+
+| Step | Marked Done where |
+| --- | --- |
+| Check the setup | The pipeline's `setup` step is `ready` |
+| Simulate a first merge | `/api/merges` holds a merge run, dry or live |
+| Turn sideways photos upright | Never, since nothing says when a library is finished. It shows the pipeline step's `work` line. |
+| Turn dry run off | The settings in `/api/status` say `dry_run` is false |
+| Merge for real | `/api/merges` holds a live merge that merged a person or a face |
+
+A step whose read failed or has not answered shows no status, rather than **Not done yet**.
+
+The dialog opens by itself on a page load where every one of these holds:
+
+- The browser does not store that it was closed.
+- `/api/merges` is empty, no suspect is dismissed or fixed, and no duplicate pair was answered.
+  A failed read keeps it closed, so a tool whose database cannot be read opens it only by the button.
+- The user has not pressed or typed anything in the tool since it appeared, and no other dialog is open.
+  The listeners start after sign-in, so signing in does not count.
+
+Closing it in any way stores the key `immichmerge.guideClosed` in the browser's local storage.
+The key is kept in the browser because the guide is an introduction to one person, not a fact about the library.
+So it needs no route or setting, and another browser shows the guide again only while the tool is still unused.
+Where storage is refused, the guide still opens by itself at most once per page load.
+
+While it is open, its keys do not reach the page behind it.
+
 ### Quality Bar
 
 - **States:** loading (a spinner with Cancel), empty (with a hint to raise the cap), and error (with retry).
@@ -3883,7 +3916,7 @@ From top to bottom it holds the **Find photos** panel, the review row, the photo
 The panel chooses open or closed once, on arrival at the tab, when the first counts are read.
 It opens while no pending suspect waits under any filter, and after that only a press on **Find photos** changes it.
 So no read moves the cards under the pointer.
-The address `#/orientation?find` opens it, and the Pipeline page links there while no source has queued a photo.
+The address `#/orientation?find` opens it, and the Pipeline page and the Getting Started guide link there while no source has queued a photo.
 The review row holds the view, the layout, the status, **Filters**, the card size in the grid, the count, and Refresh.
 **Filters** is a dialog with the source, the face count, and "Select visible".
 A choice with no photo is disabled, unless it is the one in force.
