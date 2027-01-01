@@ -3740,7 +3740,7 @@ A schedule also runs the duplicate scan, the two smart search presets, and the r
   Undoing that fix returns the partner to `pending`, since nothing was written to its row.
   Where both copies are wrong, the partner's card offers Unpair, which clears the pair link on both rows.
   It also clears a turn the duplicate scan proposed, since that turn was the one that matched the partner before its fix.
-  The partner then shows `pending` and can be accepted.
+  The partner then shows `pending` and can be accepted, or `dismissed` where it was dismissed before, and is then restored first.
   A later scan links the two again only where their recorded sizes are still swapped.
 - **Smart search.**
   The user enters a prompt, or picks one of the presets "a photo rotated sideways" and "an upside-down photo", with a result limit up to 1000.

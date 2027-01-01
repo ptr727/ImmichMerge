@@ -1329,7 +1329,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       // Without its link a photo shows pending, or dismissed where it was dismissed before, which only a read tells.
       const readUnpaired = async () => (await readRow(suspect, "pending")) ?? (await readRow(suspect, "dismissed"));
       const unpaired = (stored: Suspect | null) => {
-        onWalk((previous) => patchSeen(previous, id, stored ?? { paired: false, pair_asset_id: null }));
+        // Pending is a guess where the row cannot be read, and the server refuses a turn for a photo still dismissed.
+        onWalk((previous) => patchSeen(previous, id, stored ?? { status: "pending", paired: false, pair_asset_id: null }));
         saved(id, "unpair");
         if (stored === null) say(suspect, "Unpaired.");
         else if (stored.status === "dismissed") say(suspect, `Unpaired. It is still dismissed. ${nextStep}`);

@@ -2456,6 +2456,23 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(photo()?.dataset.status).toBe("pending"));
   });
 
+  it("shows an answered unpair on the photo it holds where its row cannot be read", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    serve([suspect(1, { status: "partner fixed", pair_asset_id: id(2), paired: true })]);
+    const app = globalThis.fetch;
+    // The read of the row fails, while the queue under the filter is read and no longer lists the photo.
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      /[?&]status=(pending|dismissed)\b/.test(url) ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"The database is away"}') }) : app(url, init),
+    );
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("radio", { name: /^Partner fixed/ }));
+    await waitFor(() => expect(photo()?.dataset.status).toBe("partner fixed"));
+    fireEvent.click(button(/^Unpair/));
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Unpaired."));
+    expect(photo()?.dataset.status).toBe("pending");
+    expect(screen.queryByRole("button", { name: /^Unpair/ })).toBeNull();
+  });
+
   describe("after a live run", () => {
     const applied = (n: number, outcome: string, kind: "apply" | "undo"): OrientationRun =>
       ({
