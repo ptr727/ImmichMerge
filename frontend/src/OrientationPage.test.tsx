@@ -543,7 +543,7 @@ describe("OrientationPage", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     if (!stored) return expect(failureText()).toContain("Not known to be saved");
     expect(screen.queryByTestId("answer-failure")).toBeNull();
-    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. This photo shows pending now, so it can be turned.");
   });
 
   it.each([
@@ -1236,7 +1236,7 @@ describe("OrientationPage", () => {
     fireEvent.click(within(card(3)).getByRole("button", { name: "Unpair" }));
     // The button turns disabled while the unpair is out, so its card takes the focus.
     expect(document.activeElement).toBe(card(3));
-    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. Both copies show pending unless one has a fix, so this one can be turned."));
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000003: Unpaired. This photo shows pending now, so it can be turned."));
     expect(server.posts).toEqual([{ url: "/api/orientation/unpair", body: { asset_ids: [suspect(3).asset_id] } }]);
     await waitFor(() => expect(card(3).dataset.status).toBe("pending"));
   });

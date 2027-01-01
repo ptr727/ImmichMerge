@@ -299,7 +299,7 @@ export function suspectActions(suspect: Suspect, entry: ReviewEntry | undefined,
           run: () => on.onUndo(suspect),
         }
       : suspect.status === "partner fixed"
-        ? { kind: "unpair", label: "Unpair", title: busy ? SETTLING_TITLE : "Clear the pair link, so this copy can be turned too", disabled: busy, run: () => on.onUnpair(suspect) }
+        ? { kind: "unpair", label: "Unpair", title: busy ? SETTLING_TITLE : "Clear the link between this photo and its other copy", disabled: busy, run: () => on.onUnpair(suspect) }
         : {
             kind: "accept",
             label: plan.label,

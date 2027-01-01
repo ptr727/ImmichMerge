@@ -553,7 +553,7 @@ test.describe("Orientation tab", () => {
 
     await orientationFilter(page, "Status", /^Partner fixed/);
     await suspectCard(page, 10).getByRole("button", { name: "Unpair" }).click();
-    await expect(page.getByTestId("orientation-note")).toContainText("Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+    await expect(page.getByTestId("orientation-note")).toContainText("Unpaired. This photo shows pending now, so it can be turned.");
     await expect(suspectCard(page, 10)).toHaveCount(0);
     await orientationFilter(page, "Status", /^Pending/);
     await expect(suspectCard(page, 10)).toHaveAttribute("data-status", "pending");
