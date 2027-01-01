@@ -4,6 +4,7 @@ import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImage
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
+import { followStart, inMode, UnknownStart } from "./lostStart";
 import { DETECTION_UNREAD, DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, readsQueue, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { useStoppableRun } from "./RunParts";
@@ -196,10 +197,12 @@ interface ConfirmProps {
   turns: Pick<AcceptedTurns, "settled" | "read">;
   // The run to follow: the one the request started, or an Orientation tab run that already held the slot.
   onStarted: (run: OrientationRun) => void;
+  // Called where a start's answer is lost, so the page reads again what a run may have changed.
+  onLost?: () => void;
   onCancel: () => void;
 }
 
-export function EditConfirm({ request, status, turns, onStarted, onCancel }: ConfirmProps) {
+export function EditConfirm({ request, status, turns, onStarted, onLost, onCancel }: ConfirmProps) {
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<SlotRefusal | null>(null);
   const onCurrent = useCallback((run: ActiveRun | null) => setRefusal(slotRefusal(run, onStarted)), [onStarted]);
@@ -219,7 +222,20 @@ export function EditConfirm({ request, status, turns, onStarted, onCancel }: Con
   const send = () => {
     setSending(true);
     setRefusal(null);
-    const started = turns.settled().then(() => postJson<OrientationRun>(`/api/orientation/${request.kind}`, requestBody(request)));
+    const sentItems = new Map(request.kind === "apply" ? request.entries.map(turnItem).map((item) => [item.asset_id, item]) : requestIds(request).map((id) => [id, null]));
+    const asked = (run: ActiveRun): boolean =>
+      isOrientationRun(run) &&
+      run.kind === request.kind &&
+      inMode(run, mode?.dryRun === true) &&
+      run.items.length === sentItems.size &&
+      run.items.every((item) => {
+        const sent = sentItems.get(item.asset_id);
+        return sent === null || (sent !== undefined && item.turn === sent.turn && item.edits_fingerprint === sent.edits_fingerprint);
+      });
+    const check = mode?.dryRun === true ? "This was a dry run, which changes nothing in Immich, so it can be started again." : "Check Fixed photos before you try again.";
+    const started = turns
+      .settled()
+      .then(() => followStart(postJson<OrientationRun>(`/api/orientation/${request.kind}`, requestBody(request)), `the ${request.kind} run`, asked, (run) => slotRefusal(run, onStarted).text, check));
     started.then(onStarted, (error: unknown) => {
       void turns.read();
       if (error instanceof ApiError && error.status === 409) {
@@ -230,7 +246,9 @@ export function EditConfirm({ request, status, turns, onStarted, onCancel }: Con
         return;
       }
       setSending(false);
-      setRefusal({ text: messageOf(error), attach: null, held: false });
+      if (error instanceof UnknownStart) onLost?.();
+      const active = error instanceof UnknownStart ? error.active : null;
+      setRefusal({ text: messageOf(error), attach: active === null ? null : slotRefusal(active, onStarted).attach, held: false });
     });
   };
   const sheet: { suspect: Suspect; turn: 0 | Turn }[] = apply

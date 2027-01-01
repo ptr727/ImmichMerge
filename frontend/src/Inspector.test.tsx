@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearJsonCache } from "./hooks";
 import Inspector from "./Inspector";
-import { serveFlag, sizedObserver } from "./testStubs";
+import { FROM_APP, PROXY_REPLIES, proxied, serveFlag, sizedObserver } from "./testStubs";
 import type { AssetFace, AssetFaces, Box, Candidate } from "./types";
 
 let frameSize = { width: 0, height: 0 };
@@ -14,11 +14,11 @@ function serve(asset: AssetFaces | null): void {
       if (url.startsWith("/api/assets/")) {
         return Promise.resolve(
           asset === null
-            ? { ok: false, status: 500, text: () => Promise.resolve('{"detail":"Down"}') }
-            : { ok: true, status: 200, json: () => Promise.resolve(structuredClone(asset)) },
+            ? { headers: FROM_APP, ok: false, status: 500, text: () => Promise.resolve('{"detail":"Down"}') }
+            : { headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(structuredClone(asset)) },
         );
       }
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ person_id: "anchor", total: 0, faces: [] }) });
+      return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve({ person_id: "anchor", total: 0, faces: [] }) });
     }),
   );
 }
@@ -160,6 +160,16 @@ describe("Inspector flag", () => {
     await waitFor(() => expect(served.posts).toHaveLength(2));
   });
 
+  it.each(PROXY_REPLIES)("says after %s that the flag is not known to be saved", async (_name, reply, reason) => {
+    frameSize = { width: 400, height: 300 };
+    serveFlag(plain, ok);
+    proxied((url) => url === "/api/orientation/flags", reply);
+    show("plain");
+    fireEvent.click(flagButton());
+    expect((await screen.findByRole("alert")).textContent).toBe(`Not known to be saved: ${reason}.`);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("ignores a second click while the flag is in flight and keeps focus on the button", async () => {
     frameSize = { width: 400, height: 300 };
     const served = serveFlag(plain, ok, true);
@@ -220,8 +230,8 @@ describe("Inspector face rows", () => {
       vi.fn((url: string) =>
         Promise.resolve(
           down() && url.startsWith("/api/people/")
-            ? { ok: false, status: 404, text: () => Promise.resolve('{"detail":"Not found"}') }
-            : { ok: true, status: 200, json: () => Promise.resolve({ person_id: "p", total: 0, faces: [], asset_id: "photo", edited: false }) },
+            ? { headers: FROM_APP, ok: false, status: 404, text: () => Promise.resolve('{"detail":"Not found"}') }
+            : { headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve({ person_id: "p", total: 0, faces: [], asset_id: "photo", edited: false }) },
         ),
       ),
     );

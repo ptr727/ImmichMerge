@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useState, type ReactNode } from "react";
-import { faceUrl, messageOf, postJson } from "./api";
+import { faceUrl, failureText, postJson } from "./api";
 import { useMergePolling } from "./hooks";
 import { CheckIcon, DismissIcon, WarnIcon } from "./icons";
 import { formatCount } from "./merge";
@@ -76,7 +76,7 @@ export function useStoppableRun<T extends { state: string }>(run: { state: strin
       },
       (error: unknown) => {
         setStopping(false);
-        setStopError(messageOf(error));
+        setStopError(failureText(error, "whether the stop arrived"));
       },
     );
   };

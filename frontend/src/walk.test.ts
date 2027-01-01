@@ -56,7 +56,7 @@ const listing = (...suspects: Suspect[]): Pages => new Map([[0, suspects]]);
 const open = (item: Suspect) => item.status === "pending";
 const ids = (walk: Walk) => walk.trail.map((entry) => entry.suspect.asset_id);
 
-const no: Failure = { text: "no", from: "pending", save: false };
+const no: Failure = { text: "no", from: "pending", save: false, unknown: false };
 const next = (walk: Walk, mode: "open" | "any" = "open") => stepNext(walk, open, mode);
 const fixed = () => ({ patch: { status: "fixed" as const }, turn: 90 as const, text: "ran" });
 

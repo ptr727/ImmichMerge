@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { pageFromHash } from "./App";
-import { IdleObserver, TurnsServer, fetchAnswering, quietPipeline, sizedObserver } from "./testStubs";
+import { FROM_APP, IdleObserver, TurnsServer, fetchAnswering, quietPipeline, sizedObserver } from "./testStubs";
 import type { Status, Suspect } from "./types";
 
 const status: Status = {
@@ -142,7 +142,7 @@ describe("Status page", () => {
 
   it("shows an error banner when the request fails", async () => {
     window.location.hash = "#/status";
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 502, text: () => Promise.resolve("{}") }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve("{}") }));
     render(<App />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("HTTP 502"));
   });
@@ -169,8 +169,8 @@ describe("Routing", () => {
       vi.fn((url: string) =>
         Promise.resolve(
           url.startsWith("/api/orientation/")
-            ? { ok: false, status: 503, text: () => Promise.resolve('{"detail":"IMMICHMERGE_DATABASE_URL is not set"}') }
-            : { ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/pipeline") ? quietPipeline : status) },
+            ? { headers: FROM_APP, ok: false, status: 503, text: () => Promise.resolve('{"detail":"IMMICHMERGE_DATABASE_URL is not set"}') }
+            : { headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/pipeline") ? quietPipeline : status) },
         ),
       ),
     );
@@ -227,7 +227,7 @@ describe("Routing", () => {
     const posts: { url: string; body: unknown }[] = [];
     const turns = new TurnsServer(() => [pending]);
     const reply = (code: number, body: unknown) =>
-      Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+      Promise.resolve({ headers: FROM_APP, ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
@@ -305,6 +305,7 @@ describe("Routing", () => {
       "fetch",
       vi.fn((url: string) =>
         Promise.resolve({
+          headers: FROM_APP,
           ok: true,
           status: 200,
           json: () =>
@@ -348,7 +349,7 @@ describe("Routing", () => {
     const system = { ...status, settings: { ...status.settings, theme: "system" as const } };
     vi.stubGlobal(
       "fetch",
-      vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/pipeline") ? quietPipeline : system) })),
+      vi.fn((url: string) => Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/pipeline") ? quietPipeline : system) })),
     );
     window.location.hash = "#/";
     const view = render(<App />);
@@ -380,7 +381,7 @@ describe("Routing", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) =>
-        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/store" ? unconfigured : url.startsWith("/api/pipeline") ? quietPipeline : status) }),
+        Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(url === "/api/store" ? unconfigured : url.startsWith("/api/pipeline") ? quietPipeline : status) }),
       ),
     );
     render(<App />);

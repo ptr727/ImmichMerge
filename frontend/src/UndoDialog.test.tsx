@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MergeDialog from "./MergeDialog";
-import { IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver, PROXY_REPLIES, proxied } from "./testStubs";
 import type { MergeRun, UndoRun } from "./types";
 import UndoDialog from "./UndoDialog";
 
@@ -68,7 +68,7 @@ const done: UndoRun = {
   finished_at: "2026-01-01T00:03:00+00:00",
 };
 
-const answer = (body: unknown, status = 200) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+const answer = (body: unknown, status = 200) => Promise.resolve({ headers: FROM_APP, ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 describe("the merge report", () => {
   const person = (name: string) => vi.fn((url: string) => (url.startsWith("/api/people/") ? answer({ id: "anchor", name }) : new Promise(() => {})));
@@ -507,5 +507,32 @@ describe("UndoDialog", () => {
     const cancel = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
     expect(cancel.disabled).toBe(true);
     expect(cancel.getAttribute("title")).toBe("The undo is being started, so this dialog cannot be closed");
+  });
+});
+
+describe("an undo whose answer is lost", () => {
+  const start = async (current: UndoRun | null, reply: () => Response) => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => (url !== "/api/merge/current" ? new Promise(() => {}) : current === null ? answer({ detail: "No run" }, 404) : answer(current))));
+    proxied((url) => url === `/api/merge/${merge.run_id}/undo`, reply);
+    render(<UndoDialog merge={merge} initialRun={null} onClose={vi.fn()} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo merge" })));
+  };
+  const running = (merge_id: number): UndoRun => ({ ...done, state: "running", outcome: null, merge_id });
+
+  it.each(PROXY_REPLIES)("follows the undo asked for after %s", async (_name, reply) => {
+    await start(running(merge.journal_id), reply);
+    await waitFor(() => expect(screen.getByTestId("undo-progress-text")).toBeTruthy());
+    expect(screen.queryByTestId("undo-refusal")).toBeNull();
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that it is not known whether the undo started", async (_name, reply, reason) => {
+    await start(null, reply);
+    await waitFor(() => expect(screen.getByTestId("undo-refusal").textContent).toBe(`Not known whether the undo started: ${reason}. Check the recent runs before you try again.`));
+  });
+
+  it("does not take the undo of another merge for the one asked for", async () => {
+    await start(running(merge.journal_id + 100), PROXY_REPLIES[0][1]);
+    await waitFor(() => expect(screen.getByTestId("undo-refusal").textContent).toContain("Not known whether the undo started"));
+    expect(screen.queryByTestId("undo-progress-text")).toBeNull();
   });
 });

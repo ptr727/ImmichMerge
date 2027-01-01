@@ -41,7 +41,7 @@ export default function PhotoAnalysis({ className }: { className?: string }) {
       }}
       scan={scan}
       className={className}
-      onStart={() => scan.start(startAnalysis, "Starting the photo analysis")}
+      onStart={() => scan.start(startAnalysis, "Starting the photo analysis", "the photo analysis")}
       phase={analysisPhase}
       counts={analysisCounts}
     />

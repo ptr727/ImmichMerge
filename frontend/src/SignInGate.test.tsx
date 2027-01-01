@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getJson } from "./api";
 import App from "./App";
 import SignInGate from "./SignInGate";
-import { quietPipeline } from "./testStubs";
+import { FROM_APP, quietPipeline } from "./testStubs";
 import type { Session } from "./types";
 
 const signedOut: Session = { required: true, signed_in: false, name: null };
@@ -13,7 +13,7 @@ const open: Session = { required: false, signed_in: false, name: null };
 const password = "constructed-password";
 
 const reply = (status: number, body: unknown) =>
-  Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 interface SessionServer {
   session: Session;
@@ -34,7 +34,7 @@ function serve(session: Session): SessionServer {
       const path = url.split("?")[0];
       const post = init?.method === "POST";
       server.requests.push(`${post ? "POST" : "GET"} ${path}`);
-      if (path === "/api/session" && !post && server.proxied) return reply(401, { detail: "Proxy login required" });
+      if (path === "/api/session" && !post && server.proxied) return Promise.resolve(new Response("<html>Sign in</html>", { status: 401 }));
       if (path === "/api/session" && !post) return server.down ? reply(502, { detail: "Bad gateway" }) : reply(200, server.session);
       if (path === "/api/session") {
         const body = JSON.parse(String(init?.body)) as { password: string };
@@ -155,6 +155,29 @@ describe("sign-in", () => {
     expect(server.requests).toEqual(["GET /api/status", "GET /api/session"]);
     expect(screen.getByText("A tool that sends no request")).toBeTruthy();
     expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+
+  it("shows the status of a proxy's reply to a sign-in, and keeps the form", async () => {
+    serve(signedOut);
+    show();
+    await screen.findByLabelText("Email");
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { status: 200 }))));
+    await submit(password);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("answered HTTP 200"));
+    expect(pages()).toBeNull();
+  });
+
+  it("does not take a proxy's 401 for a sign-in that ended", async () => {
+    const server = serve(signedIn);
+    show();
+    await waitFor(() => expect(pages()).toBeTruthy());
+    const asked = server.requests.length;
+    const served = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html>Sign in</html>", { status: 401 }))));
+    await act(() => getJson("/api/status").catch(() => undefined));
+    vi.stubGlobal("fetch", served);
+    expect(server.requests.length).toBe(asked);
+    expect(pages()).toBeTruthy();
   });
 
   it("signs out to the form", async () => {

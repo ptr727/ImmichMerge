@@ -3,7 +3,7 @@ import { cloneElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearJsonCache } from "./hooks";
 import Lightbox from "./Lightbox";
-import { serveFlag, sizeImage, sizedObserver } from "./testStubs";
+import { FROM_APP, serveFlag, sizeImage, sizedObserver } from "./testStubs";
 import type { AssetFace, AssetFaces, Box, Candidate } from "./types";
 
 let stageSize = { width: 0, height: 0 };
@@ -14,8 +14,8 @@ function serve(asset: AssetFaces | null): void {
     vi.fn(() =>
       Promise.resolve(
         asset === null
-          ? { ok: false, status: 500, text: () => Promise.resolve('{"detail":"Down"}') }
-          : { ok: true, status: 200, json: () => Promise.resolve(structuredClone(asset)) },
+          ? { headers: FROM_APP, ok: false, status: 500, text: () => Promise.resolve('{"detail":"Down"}') }
+          : { headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(structuredClone(asset)) },
       ),
     ),
   );

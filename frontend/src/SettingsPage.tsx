@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { BatchResult, ChangeRecord, FaceSetting, FaceSettingsDocument, Settings } from "./types";
-import { messageOf, putJson } from "./api";
+import { failureText, isLostAnswer, putJson } from "./api";
+import { toolHolds } from "./settingsReads";
 import {
   blockers,
   type Draft,
@@ -437,7 +438,7 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
           {result.path}: {resultText(result)}
         </Alert>
       ))}
-      {outcome?.toolError != null && <Alert>This tool&apos;s settings were not saved: {outcome.toolError}</Alert>}
+      {outcome?.toolError != null && <Alert>{outcome.toolError}</Alert>}
     </section>
   );
 }
@@ -465,7 +466,13 @@ function WritesPanel({
       refetch();
       onChanged();
     } catch (e) {
-      setPutError(messageOf(e));
+      // After a lost answer only a read says what is stored.
+      const stored = isLostAnswer(e) && (await toolHolds({ allow_immich_config_writes: value }));
+      if (!stored) setPutError(failureText(e, "to be saved"));
+      if (isLostAnswer(e)) {
+        refetch();
+        onChanged();
+      }
     } finally {
       setBusy(false);
     }

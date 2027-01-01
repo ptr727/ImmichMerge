@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, messageOf } from "./api";
+import { ApiError, failureText, isLostAnswer, messageOf } from "./api";
 import { usePollLoop } from "./hooks";
 import { sampled, secondsLeft, type Reading, type Samples } from "./timeLeft";
 
@@ -51,6 +51,8 @@ interface Action<T> {
   limitMs?: number;
   // Whether a later read still shows what a 409 named, else the note goes with that read.
   stands?: (next: T) => boolean;
+  // What a start starts, named where its answer is lost.
+  thing?: string;
 }
 
 export interface ScanPoll<T> {
@@ -75,6 +77,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
   const errorEnds = useRef(false);
+  const lostStart = useRef(false);
   const noteStands = useRef<((next: T) => boolean) | undefined>(undefined);
   const startTaken = useRef(false);
   const latest = useRef(options);
@@ -88,7 +91,9 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     const over = previous.current === null ? startTaken.current && !running : ended(previous.current, next);
     if (over) onChanged("ended");
     else if (running) onChanged("running");
-    if (running === errorEnds.current) setActionError(null);
+    // A run that ended since the read before answers a lost start, which a first read cannot show.
+    const answered = lostStart.current && previous.current !== null && over;
+    if (running === errorEnds.current || answered) setActionError(null);
     if (noteStands.current?.(next) !== true) setNote(null);
     previous.current = next;
     runningSeen.current = running;
@@ -116,7 +121,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const error = usePollLoop(pending > 0 ? null : `scan-${round}-${options.eager === true}`, { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
 
   const act = useCallback(
-    (call: Call<T>, label: string, starts: boolean, { conflict, limitMs = ACTION_TIMEOUT_MS, stands }: Action<T> = {}): Promise<unknown> => {
+    (call: Call<T>, label: string, starts: boolean, { conflict, limitMs = ACTION_TIMEOUT_MS, stands, thing = "it" }: Action<T> = {}): Promise<unknown> => {
       setActionError(null);
       setNote(null);
       setPending((count) => count + 1);
@@ -144,7 +149,8 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
             return null;
           }
           errorEnds.current = starts;
-          setActionError(`${label} failed: ${messageOf(failure)}`);
+          lostStart.current = starts && isLostAnswer(failure);
+          setActionError(failureText(failure, starts ? `whether ${thing} started` : "whether the stop arrived", `${label} failed: ${messageOf(failure)}`));
           return failure;
         },
       );
@@ -171,7 +177,7 @@ export interface ScanRun<T> extends Omit<ScanPoll<T>, "act" | "acting"> {
   running: boolean;
   starting: boolean;
   stopping: boolean;
-  start: (call: Call<T>, label: string) => void;
+  start: (call: Call<T>, label: string, thing: string) => void;
   stop: () => void;
   secondsLeft: number | null;
 }
@@ -198,9 +204,9 @@ export function useScanRun<T extends { state: string; run: string | null }>({ re
     onChanged,
   });
   const running = poll.data?.state === "running";
-  const start = (call: Call<T>, label: string) => {
+  const start = (call: Call<T>, label: string, thing: string) => {
     setStopSent(false);
-    void act(call, label, true, { limitMs: START_TIMEOUT_MS });
+    void act(call, label, true, { limitMs: START_TIMEOUT_MS, thing });
   };
   const stop = () => {
     setStopSent(true);

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { scanNote } from "./merge";
 import { OrientationSources } from "./OrientationPage";
+import { FROM_APP, PROXY_REPLIES, proxied } from "./testStubs";
 
 function serve(answers: Record<string, { status: number; body: unknown }>): { url: string; body: unknown }[] {
   const posts: { url: string; body: unknown }[] = [];
@@ -10,7 +11,7 @@ function serve(answers: Record<string, { status: number; body: unknown }>): { ur
     vi.fn((url: string, init?: RequestInit) => {
       posts.push({ url, body: JSON.parse(String(init?.body)) });
       const { status, body } = answers[url];
-      return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+      return Promise.resolve({ headers: FROM_APP, ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     }),
   );
   return posts;
@@ -31,6 +32,16 @@ describe("OrientationSources", () => {
       "Duplicate scan: 2 pairs, 4 added, 0 updated, 0 kept. Not scored, so no proposed turn: 1 pair. First failure: a and b: timed out",
     ));
     expect(posts).toEqual([{ url: "/api/orientation/scan", body: { source: "duplicates" } }]);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that it is not known whether the scan started, and asks for a fresh read", async (_name, reply, reason) => {
+    serve({});
+    proxied((url) => url === "/api/orientation/scan", reply);
+    const onChanged = vi.fn();
+    render(<OrientationSources onChanged={onChanged} />);
+    fireEvent.click(screen.getByRole("button", { name: "Scan duplicates" }));
+    await waitFor(() => expect(screen.getByTestId("source-note").textContent).toBe(`Not known whether the duplicate scan started: ${reason}.`));
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 

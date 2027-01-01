@@ -19,7 +19,7 @@ import {
   type EditRequest,
 } from "./OrientationDialog";
 import { MERGE_POLL_MS } from "./hooks";
-import { IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver, PROXY_REPLIES, proxied } from "./testStubs";
 import type { OrientationRun, OrientationRunItem, Status, Suspect } from "./types";
 
 const EDITS = ["asset.edit.get", "asset.edit.create", "asset.edit.delete"];
@@ -89,7 +89,7 @@ function run(patch: Partial<OrientationRun> = {}): OrientationRun {
 }
 
 const answer = (status: number, body: unknown) =>
-  Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  Promise.resolve({ headers: FROM_APP, ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", IdleObserver);
@@ -276,6 +276,61 @@ describe("EditConfirm", () => {
         { asset_id: id(1), turn: 90, edits_fingerprint: "fp-1" },
         { asset_id: id(2), turn: 90, edits_fingerprint: "fp-2" },
       ],
+    });
+  });
+
+  describe("after a start whose answer is lost", () => {
+    const onLost = vi.fn();
+    beforeEach(() => onLost.mockClear());
+    const start = async (current: OrientationRun | null, reply: () => Response) => {
+      serve((url) => (url === "/api/merge/current" && current !== null ? answer(200, current) : null));
+      proxied((url) => url === "/api/orientation/apply", reply);
+      const onStarted = vi.fn();
+      render(<EditConfirm request={applying(suspect(1), suspect(2))} status={status()} turns={turns} onStarted={onStarted} onLost={onLost} onCancel={vi.fn()} />);
+      const apply = await screen.findByRole("button", { name: "Apply 2 turns" });
+      await act(async () => fireEvent.click(apply));
+      return onStarted;
+    };
+    const sent = (n: number, patch: Partial<OrientationRunItem> = {}): OrientationRunItem => ({ ...item(n, null), turn: 90, edits_fingerprint: `fp-${n}`, ...patch });
+    const going = (patch: Partial<OrientationRun> = {}) => run({ state: "running", outcome: null, items: [sent(1), sent(2)], ...patch });
+
+    it.each(PROXY_REPLIES)("follows the run asked for after %s", async (_name, reply) => {
+      const onStarted = await start(going(), reply);
+      await waitFor(() => expect(onStarted).toHaveBeenCalledWith(going()));
+      expect(screen.queryByTestId("edit-refusal")).toBeNull();
+    });
+
+    it.each(PROXY_REPLIES)("says after %s that it is not known whether the run started", async (_name, reply, reason) => {
+      const onStarted = await start(null, reply);
+      await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe(`Not known whether the apply run started: ${reason}. Check Fixed photos before you try again.`));
+      expect(onStarted).not.toHaveBeenCalled();
+      expect(onLost).toHaveBeenCalledOnce();
+    });
+
+    it.each(PROXY_REPLIES)("says after %s that a lost dry run can be started again", async (_name, reply, reason) => {
+      serve(() => null);
+      proxied((url) => url === "/api/orientation/apply", reply);
+      render(<EditConfirm request={applying(suspect(1), suspect(2))} status={status({ dryRun: true })} turns={turns} onStarted={vi.fn()} onCancel={vi.fn()} />);
+      const simulate = await screen.findByRole("button", { name: "Simulate 2 turns" });
+      await act(async () => fireEvent.click(simulate));
+      await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe(`Not known whether the apply run started: ${reason}. This was a dry run, which changes nothing in Immich, so it can be started again.`));
+    });
+
+    it.each<[string, Partial<OrientationRun>]>([
+      ["another turn", { items: [sent(1), sent(2, { turn: 180 })] }],
+      ["other edits", { items: [sent(1), sent(2, { edits_fingerprint: "fp-other" })] }],
+      ["one photo less", { items: [sent(1)] }],
+      ["the other mode", { mode: "dry_run" }],
+    ])("does not follow a run of the same kind with %s", async (_name, other) => {
+      const onStarted = await start(going(other), PROXY_REPLIES[0][1]);
+      await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toContain("Not known whether the apply run started"));
+      expect(onStarted).not.toHaveBeenCalled();
+    });
+
+    it("does not take a run of other photos for the one asked for", async () => {
+      const onStarted = await start(going({ items: [sent(1), sent(3)] }), PROXY_REPLIES[0][1]);
+      await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toContain("Not known whether the apply run started"));
+      expect(onStarted).not.toHaveBeenCalled();
     });
   });
 

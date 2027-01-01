@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RecentMerges from "./RecentMerges";
-import { IdleObserver } from "./testStubs";
+import { FROM_APP, IdleObserver } from "./testStubs";
 import type { FaceMoveRun, FaceMoveUndoRun, MergeRun, UndoRun } from "./types";
 
 beforeEach(() => {
@@ -117,7 +117,7 @@ const moveUndo: FaceMoveUndoRun = {
   finished_at: "2026-01-01T00:07:00+00:00",
 };
 
-const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+const answer = (body: unknown) => Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 function serve(): ReturnType<typeof vi.fn> {
   const mock = vi.fn((url: string) => {
@@ -220,7 +220,7 @@ describe("RecentMerges", () => {
     const { unmount } = render(<RecentMerges />);
     await waitFor(() => expect(screen.getByText("No merge has run yet.")).toBeTruthy());
     unmount();
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(JSON.stringify({ detail: "Immich is down" })) })));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ headers: FROM_APP, ok: false, status: 500, text: () => Promise.resolve(JSON.stringify({ detail: "Immich is down" })) })));
     render(<RecentMerges />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Immich is down"));
   });

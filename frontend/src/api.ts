@@ -96,8 +96,20 @@ export function onSignedOut(handler: () => void): () => void {
   };
 }
 
+// The app puts this on every response, so a reply without it comes from a proxy in front of it.
+export const APP_HEADER = "ImmichMerge-Answer";
+
+// A reply that did not come from the app, so it says nothing of what the app stored.
+export class ProxyError extends Error {
+  constructor(readonly status: number) {
+    super(`Something between this page and the tool answered HTTP ${status}`);
+  }
+}
+
 // A JSON answer, or an ApiError carrying the server's own words for a non-2xx one.
 async function readAnswer<T>(response: Response): Promise<T> {
+  // A proxy's own page, such as its sign-in, can come with a 200 and as JSON.
+  if (!response.headers.has(APP_HEADER)) throw new ProxyError(response.status);
   if (response.ok) return (await response.json()) as T;
   if (response.status === 401) signedOutHandlers.forEach((handler) => handler());
   const text = await response.text();
@@ -113,10 +125,8 @@ async function readAnswer<T>(response: Response): Promise<T> {
 // The server's decision record says who sent each decision, and takes a request without this for a script's.
 const SEND_HEADERS = { "Content-Type": "application/json", "ImmichMerge-Client": "page" };
 
-const requestJson = (method: "POST" | "PUT", url: string, body: unknown, signal?: AbortSignal): Promise<Response> => fetch(url, { method, headers: SEND_HEADERS, body: JSON.stringify(body), signal });
-
 async function sendJson<T>(method: "POST" | "PUT", url: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  return readAnswer<T>(await requestJson(method, url, body, signal));
+  return readAnswer<T>(await fetch(url, { method, headers: SEND_HEADERS, body: JSON.stringify(body), signal }));
 }
 
 export const postJson = <T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> => sendJson<T>("POST", url, body, signal);
@@ -177,6 +187,23 @@ export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// The app's reply is shown in its own words, which need not mean that nothing was stored.
+// An abort is the user's own.
+export const isLostAnswer = (error: unknown): boolean => !(error instanceof ApiError) && !isAbort(error);
+
+function lostReason(error: unknown): string {
+  if (error instanceof ProxyError) return `something between this page and the tool answered HTTP ${error.status}`;
+  return error instanceof SyntaxError ? "its answer could not be read" : "the server did not answer";
+}
+
+export const notKnown = (question: string, error: unknown, lead = "Not known"): string => `${lead} ${question}: ${lostReason(error)}.`;
+
+// Puts what failed before a failure's text, but not before a lost answer's, which the lead would deny.
+export const afterLead = (lead: string, text: string, lost: boolean): string => (lost ? text : `${lead}: ${text}`);
+
+export const failureText = (error: unknown, question: string, refused: string = messageOf(error), lead?: string): string =>
+  isLostAnswer(error) ? notKnown(question, error, lead) : refused;
+
 export function immichLink(base: string | null, path: string): string | null {
   if (base === null || base === "") return null;
   return `${base.replace(/\/+$/, "")}${path}`;
@@ -228,24 +255,10 @@ export const stopDuplicates = (signal?: AbortSignal, run?: string): Promise<Dupl
 export const readDuplicateQueue = (limit: number, signal?: AbortSignal): Promise<{ pairs: DuplicatePair[] }> =>
   getJson<{ pairs: DuplicatePair[] }>(`${DUPLICATES_URL}/queue?limit=${limit}`, signal);
 
-// The app puts this on every response, so a reply without it comes from a proxy in front of it.
-export const APP_HEADER = "ImmichMerge-Answer";
-
 // Names this load of the page, within which the server keeps the answers in the order of their presses.
 // `randomUUID` is missing over plain HTTP.
 const PAGE_ID = crypto.getRandomValues(new Uint32Array(4)).join("-");
 
-// A reply that did not come from the app, so it says nothing of what the app stored.
-export class ProxyError extends Error {
-  constructor(readonly status: number) {
-    super(`Something between this page and the tool answered HTTP ${status}`);
-  }
-}
-
 // Fails with an ApiError only where the app itself refused the answer, which then stored nothing.
-export async function answerDuplicate(pair: DuplicatePair, answer: DuplicateChoice, press: number, signal?: AbortSignal): Promise<DuplicateResult> {
-  const response = await requestJson("POST", `${DUPLICATES_URL}/answers`, { first: pair.first, second: pair.second, answer, page: PAGE_ID, press }, signal);
-  // A proxy's own page, such as its sign-in, can come with a 200 and as JSON.
-  if (!response.headers.has(APP_HEADER)) throw new ProxyError(response.status);
-  return readAnswer<DuplicateResult>(response);
-}
+export const answerDuplicate = (pair: DuplicatePair, answer: DuplicateChoice, press: number, signal?: AbortSignal): Promise<DuplicateResult> =>
+  postJson<DuplicateResult>(`${DUPLICATES_URL}/answers`, { first: pair.first, second: pair.second, answer, page: PAGE_ID, press }, signal);

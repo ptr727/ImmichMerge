@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getJson, messageOf, postJson } from "./api";
+import { failureText, getJson, isLostAnswer, messageOf, postJson } from "./api";
 import Busy from "./Busy";
 import { DENSITIES, type Density } from "./CandidateGrid";
 import { Chip, chip } from "./controls";
@@ -21,7 +21,7 @@ import PersonIdentity, { ViewSwitch } from "./PersonIdentity";
 import type { WorkbenchView } from "./people";
 import { readNow, useRunWatch } from "./runWatch";
 import ShortcutHelp from "./ShortcutHelp";
-import type { FaceMoveRun, FaceMoveUndoRun, OutlierFace, OutlierOrder, Status } from "./types";
+import type { FaceMoveRun, FaceMoveUndoRun, OutlierFace, OutlierOrder, OutliersAnswer, Status } from "./types";
 import { useOutliers } from "./useOutliers";
 import { GAP, PAD } from "./VirtualGrid";
 
@@ -219,6 +219,14 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       if (moving && neighbor !== undefined) doReveal(visible.filter((face) => !gone.has(face.id)).indexOf(neighbor), true);
     }
     const url = value ? "/api/confirmations" : "/api/confirmations/clear";
+    // Whether the person's faces, the confirmed ones included, show each of these with the answer sent.
+    const confirmedAs = (faceIds: readonly string[], wanted: boolean): Promise<boolean> =>
+      getJson<OutliersAnswer>(outliersUrl(personId, order, OUTLIER_MAX, true))
+        .then((read) => {
+          const held = new Map(read.faces.map((face) => [face.id, face.confirmed]));
+          return faceIds.every((id) => held.get(id) === wanted);
+        })
+        .catch(() => false);
     session.send(async () => {
       for (let start = 0; start < ids.length; start += CONFIRM_CHUNK) {
         const chunk = ids.slice(start, start + CONFIRM_CHUNK);
@@ -227,11 +235,21 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
           const storedAt = sent();
           setOverrides((previous) => new Map([...previous, ...chunk.filter((id) => generations.get(id) === taken.get(id)).map((id) => [id, { value, storedAt, personId }] as const)]));
         } catch (failure) {
-          const rest = ids.slice(start).filter((id) => generations.get(id) === taken.get(id));
+          // The faces no later press has taken over, worked out again after the read, which such a press can overtake.
+          const standing = () => ids.slice(start).filter((id) => generations.get(id) === taken.get(id));
+          const asked = standing();
+          // After a lost answer only a read says what is stored.
+          const held = isLostAnswer(failure) && asked.length > 0 && (await confirmedAs(asked, value));
+          const rest = standing();
+          if (held) {
+            const storedAt = sent();
+            setOverrides((previous) => new Map([...previous, ...rest.map((id) => [id, { value, storedAt, personId }] as const)]));
+            break;
+          }
           setOverrides((previous) => new Map([...previous].filter(([id]) => !rest.includes(id))));
           const again = rest.filter((id) => wasSelected.includes(id));
           session.select(personId, again);
-          refuse(personId, `${value ? "The answer could not be stored" : "The answer could not be taken back"}: ${messageOf(failure)}`);
+          refuse(personId, failureText(failure, "to be saved", `${value ? "The answer could not be stored" : "The answer could not be taken back"}: ${messageOf(failure)}`, "The answer is not known"));
           break;
         }
       }

@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { MERGE, SMALL } from "./env";
 import {
+  APP,
   acceptTurn,
   cards,
   chooseLayout,
@@ -584,7 +585,7 @@ test.describe("Orientation tab", () => {
     await expect(page.getByTestId("selected-fixed")).toHaveText("0 photos selected");
 
     const detail = `Face detection is sent only for fixed photos whose new edited preview Immich has drawn, and these are not: ${orientationAsset(8)} (pending redraw)`;
-    await page.route("**/api/orientation/refresh-faces", (route) => route.fulfill({ status: 409, json: { detail } }));
+    await page.route("**/api/orientation/refresh-faces", (route) => route.fulfill({ headers: APP, status: 409, json: { detail } }));
     await interceptionReady(page);
     await fixedCard(page, 8).getByRole("checkbox").check();
     await page.getByRole("button", { name: "Detect faces again" }).click();
@@ -598,7 +599,7 @@ test.describe("Orientation tab", () => {
   test("holds off a merge while a face detection request holds the slot, and warns while a detection may run", async ({ page }) => {
     const anchor = await firstPersonId(SMALL);
     let held = true;
-    await page.route("**/api/merge/current", (route) => (held ? route.fulfill({ json: heldDetection }) : route.continue()));
+    await page.route("**/api/merge/current", (route) => (held ? route.fulfill({ headers: APP, json: heldDetection }) : route.continue()));
     await openWorkbench(page, SMALL, anchor);
     const note = "A face detection request is active, so no merge can start until it ends.";
     await expect(page.getByTestId("other-run-note")).toHaveText(note);
@@ -613,7 +614,7 @@ test.describe("Orientation tab", () => {
     await expect(merge.locator('[data-warning="detection"]')).toHaveCount(0);
     await merge.getByRole("button", { name: "Cancel" }).click();
     await page.route("**/api/orientation/detection", (route) =>
-      route.fulfill({ json: { running: null, last_request_at: new Date().toISOString(), warn: true } }),
+      route.fulfill({ headers: APP, json: { running: null, last_request_at: new Date().toISOString(), warn: true } }),
     );
     await interceptionReady(page);
     await page.keyboard.press("m");
@@ -647,7 +648,7 @@ test.describe("Orientation tab", () => {
       if (viewport !== null) await page.setViewportSize(viewport);
       await openWorkbench(page, SMALL, await firstPersonId(SMALL));
       await cards(page).first().click();
-      const warn = (route: Route) => route.fulfill({ json: { running: null, last_request_at: new Date().toISOString(), warn: true } });
+      const warn = (route: Route) => route.fulfill({ headers: APP, json: { running: null, last_request_at: new Date().toISOString(), warn: true } });
       await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm merge" }), "**/api/orientation/detection", warn, () => page.keyboard.press("m"), "Simulate merge");
 
       await openOrientation(page, SMALL);
@@ -701,7 +702,7 @@ test.describe("Orientation tab", () => {
     const apply = page.getByRole("button", { name: "Apply 1 accepted" });
     await expect(apply).toBeEnabled();
     let held = true;
-    await page.route("**/api/merge/current", (route) => (held ? route.fulfill({ json: heldDetection }) : route.continue()));
+    await page.route("**/api/merge/current", (route) => (held ? route.fulfill({ headers: APP, json: heldDetection }) : route.continue()));
     const note = page.getByTestId("other-run-note");
     await expect(note).toHaveText("A face detection request is active, so no photo can be turned until it ends.");
     await expect(apply).toBeDisabled();
@@ -995,7 +996,7 @@ test.describe("Orientation tab", () => {
     await page.route("**/api/orientation/turns", async (route) => {
       if (accepted === 0 || route.request().method() !== "GET") return route.continue();
       const turns = Array.from({ length: accepted }, (_, n) => ({ turn: 90, suspect: { ...suspects.suspects[0], asset_id: `not-listed-${n}` } }));
-      await route.fulfill({ json: { turns } });
+      await route.fulfill({ headers: APP, json: { turns } });
     });
     const places = () =>
       page.locator('[data-testid="turn-tile"], [data-testid="answer-bar"] button[aria-keyshortcuts]').evaluateAll((elements) =>
@@ -1206,9 +1207,9 @@ test.describe("Orientation tab", () => {
 
   test("keeps a scan's failure readable on the closed line at every width, whatever else runs", async ({ page }) => {
     const run = { run: "1", state: "running", done: 4200, total: 100000, added: 0, updated: 0, kept: 0, unscored: 0, error: null, started_at: "2026-01-01T00:00:00+00:00", ended_at: null };
-    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ json: { ...run, phase: "library", started_by: "schedule", unavailable: null } }));
+    await page.route("**/api/orientation/rotation", (route) => route.fulfill({ headers: APP, json: { ...run, phase: "library", started_by: "schedule", unavailable: null } }));
     const last = { started_at: run.started_at, finished_at: run.started_at, outcome: "failed", reason: "Starting the machine learning service failed", busy_check: null, steps: {} };
-    await page.route("**/api/orientation/schedule", (route) => route.fulfill({ json: { interval_hours: 6, next_run_at: null, running: true, last } }));
+    await page.route("**/api/orientation/schedule", (route) => route.fulfill({ headers: APP, json: { interval_hours: 6, next_run_at: null, running: true, last } }));
     await openOrientation(page, SMALL);
     const failure = page.getByTestId("find-failure");
     for (const width of [640, 700, 768, 900, 1024, 1280]) {

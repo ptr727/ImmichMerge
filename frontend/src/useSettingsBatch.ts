@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ApiError, messageOf, postJson, putJson } from "./api";
+import { ApiError, failureText, isLostAnswer, messageOf, postJson, putJson } from "./api";
+import { immichHolds, toolHolds } from "./settingsReads";
 import { type Draft, initialDraft, isChanged, parseDraft, TOOL_FIELDS, toolValue } from "./settingsDrafts";
 import type { BatchApplied, BatchPreview, BatchResult, FaceSetting, Settings } from "./types";
 
@@ -132,10 +133,15 @@ export function useSettingsBatch(
           written.push(...applied.results);
         } catch (e) {
           setReview(null);
-          setError(e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was written. Review the changes again.` : messageOf(e));
-          // A lost answer may still have written, so the page reads Immich again before the next Apply.
-          onWritten();
-          return;
+          // A lost answer may still have written, which only a read can tell.
+          if (isLostAnswer(e) && (await immichHolds(confirmed.requests))) {
+            written.push(...confirmed.preview.changes.map((change): BatchResult => ({ ...change, change_id: null, status: "verified", error: null })));
+          } else {
+            setError(failureText(e, "to be saved", e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was written. Review the changes again.` : messageOf(e)));
+            // The page reads Immich again before the next Apply.
+            onWritten();
+            return;
+          }
         }
       }
       let toolApplied = false;
@@ -147,7 +153,8 @@ export function useSettingsBatch(
           await putJson<Settings>("/api/settings", body);
           toolApplied = true;
         } catch (e) {
-          toolError = messageOf(e);
+          if (isLostAnswer(e) && (await toolHolds(body))) toolApplied = true;
+          else toolError = failureText(e, "to be saved", `This tool's settings were not saved: ${messageOf(e)}`, "This tool's settings are not known");
         }
       }
       // A change that verified is done.

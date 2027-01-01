@@ -3,6 +3,7 @@ import { ApiError, messageOf, postJson } from "./api";
 import { CheckIcon, WarnIcon } from "./icons";
 import { HoldingMayExist } from "./faceRunParts";
 import { usePersonName } from "./hooks";
+import { followStart } from "./lostStart";
 import { formatCount, isUpdateOnly, plural, shortId } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { holdingState } from "./moves";
@@ -45,7 +46,8 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
   const send = () => {
     setSending(true);
     setRefusal(null);
-    postJson<UndoRun>(`/api/merge/${encodeURIComponent(merge.run_id)}/undo`, {}).then(onStarted, (error: unknown) => {
+    const sent = postJson<UndoRun>(`/api/merge/${encodeURIComponent(merge.run_id)}/undo`, {});
+    followStart(sent, "the undo", (run) => run.kind === "merge_undo" && run.merge_id === merge.journal_id).then(onStarted, (error: unknown) => {
       setSending(false);
       setRefusal(error instanceof ApiError ? error.detail : messageOf(error));
     });

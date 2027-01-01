@@ -72,7 +72,7 @@ export default function SignInGate({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [attempt]);
 
-  // A reverse proxy can answer 401 for a login of its own, so only the server's word brings back the form.
+  // Only the server's word brings back the form.
   // The re-read can itself answer 401, which `checking` keeps from starting another.
   const checking = useRef(false);
   useEffect(

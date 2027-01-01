@@ -9,7 +9,7 @@ import { isFaceRun } from "./moves";
 import { useMoveRuns, type MoveRuns } from "./moveRuns";
 import FacesView, { type FacesKept } from "./FacesView";
 import { Chip, Segmented, chip } from "./controls";
-import { clearDismissals, dismissCandidate, getJson, messageOf, restoreCandidate } from "./api";
+import { afterLead, clearDismissals, dismissCandidate, failureText, getJson, isLostAnswer, messageOf, restoreCandidate } from "./api";
 import { CardSizeControl, InspectorPanel, InspectorToggle } from "./gridControls";
 import Inspector from "./Inspector";
 import Lightbox from "./Lightbox";
@@ -95,9 +95,16 @@ interface Carry {
 
 interface OwnerRequests {
   cards: Map<string, { generation: number; confirmed: boolean; tail: Promise<void> }>;
-  // Set once a clear-all succeeded, after which no card is confirmed dismissed whatever the result listed.
-  cleared: boolean;
+  // The dismissed ids the tool was last known to hold, which the result listed until a clear-all or a read changed them.
+  known: ReadonlySet<string>;
 }
+
+// The dismissals the tool holds for a person, or null where they cannot be read.
+const readDismissed = (anchorId: string): Promise<ReadonlySet<string> | null> =>
+  getJson<CandidatesResponse>(`/api/candidates?anchor=${encodeURIComponent(anchorId)}`).then(
+    (answer) => new Set(answer.dismissed.map((entry) => entry.id)),
+    () => null,
+  );
 
 interface View {
   slider: number;
@@ -351,7 +358,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   const requestsOf = useCallback((owner: CandidatesResponse): OwnerRequests => {
     let held = requests.current.get(owner);
     if (held === undefined) {
-      held = { cards: new Map(), cleared: false };
+      held = { cards: new Map(), known: new Set(owner.dismissed.map((entry) => entry.id)) };
       requests.current.set(owner, held);
     }
     return held;
@@ -376,11 +383,11 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
         return showDismissed || neighbor === undefined ? { ...next, dismissed } : { ...next, dismissed, focusId: neighbor.id, last: neighbor, rangeId: neighbor.id };
       });
       const pair = { anchor_id: owner.anchor_id, kind: candidate.kind, id: candidate.id };
-      const { cards, cleared } = requestsOf(owner);
+      const { cards, known } = requestsOf(owner);
       const key = `${candidate.kind}|${candidate.id}`;
       let card = cards.get(key);
       if (card === undefined) {
-        card = { generation: 0, confirmed: !cleared && owner.dismissed.some((entry) => entry.id === candidate.id), tail: Promise.resolve() };
+        card = { generation: 0, confirmed: known.has(candidate.id), tail: Promise.resolve() };
         cards.set(key, card);
       }
       const entry = card;
@@ -392,16 +399,25 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
           await (wanted ? dismissCandidate(pair, { source: "candidates", cap: sliderValue }) : restoreCandidate(pair));
           entry.confirmed = wanted;
         } catch (failure) {
+          // After a lost answer only a read says what is stored, and without one the card stays as the press left it.
+          const lost = isLostAnswer(failure);
+          const stored = lost ? await readDismissed(owner.anchor_id) : null;
+          if (stored !== null) entry.confirmed = stored.has(candidate.id);
           if (entry.generation !== generation) return;
-          setSel((previous) => {
-            if (previous.owner !== owner) return previous;
-            const dismissed = new Set(previous.dismissed);
-            if (entry.confirmed) dismissed.add(candidate.id);
-            else dismissed.delete(candidate.id);
-            const reverted = { ...previous, dismissed };
-            return entry.confirmed ? withSelected(reverted, withoutIds(previous.selected, [candidate.id])) : reverted;
-          });
-          setDismissError({ anchorId: owner.anchor_id, text: `The dismissal could not be ${wanted ? "saved" : "cleared"}: ${messageOf(failure)}` });
+          if (!lost || stored !== null) {
+            setSel((previous) => {
+              if (previous.owner !== owner) return previous;
+              const dismissed = new Set(previous.dismissed);
+              if (entry.confirmed) dismissed.add(candidate.id);
+              else dismissed.delete(candidate.id);
+              const reverted = { ...previous, dismissed };
+              return entry.confirmed ? withSelected(reverted, withoutIds(previous.selected, [candidate.id])) : reverted;
+            });
+          }
+          const done = wanted ? "saved" : "cleared";
+          // The read shows the change made, so there is nothing to say.
+          if (stored !== null && stored.has(candidate.id) === wanted) return;
+          setDismissError({ anchorId: owner.anchor_id, text: failureText(failure, `to be ${done}`, `The dismissal could not be ${done}: ${messageOf(failure)}`, "The dismissal is not known") });
         }
       });
     },
@@ -421,20 +437,26 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
     setClearAsk({ ...clearAsk, busy: true });
     setDismissError(null);
     const held = requestsOf(owner);
+    // A result that arrived behind the question carries the server's own set, so only the result asked about is changed.
+    const show = (stored: ReadonlySet<string>) => {
+      held.known = stored;
+      for (const [key, card] of held.cards) card.confirmed = stored.has(key.slice(key.indexOf("|") + 1));
+      setSel((previous) => {
+        const shown = previous.owner === owner ? previous : latest.current.data === owner ? latest.current.seed(previous) : null;
+        return shown === null ? previous : withSelected({ ...shown, dismissed: new Set(stored) }, withoutIds(shown.selected, [...stored]));
+      });
+    };
     void Promise.all([...held.cards.values()].map((card) => card.tail)).then(async () => {
       try {
         await clearDismissals(owner.anchor_id);
-        held.cleared = true;
-        for (const card of held.cards.values()) card.confirmed = false;
         setClearAsk(null);
-        // A result that arrived behind the question carries the server's own set, so only the result asked about is emptied.
-        setSel((previous) => {
-          if (previous.owner === owner) return { ...previous, dismissed: new Set() };
-          return latest.current.data === owner ? { ...latest.current.seed(previous), dismissed: new Set() } : previous;
-        });
+        show(new Set());
       } catch (failure) {
+        const stored = isLostAnswer(failure) ? await readDismissed(owner.anchor_id) : null;
         setClearAsk(null);
-        setDismissError({ anchorId: owner.anchor_id, text: `The dismissals could not be cleared: ${messageOf(failure)}` });
+        if (stored !== null) show(stored);
+        if (stored?.size === 0) return;
+        setDismissError({ anchorId: owner.anchor_id, text: failureText(failure, "to be cleared", `The dismissals could not be cleared: ${messageOf(failure)}`, "The dismissals are not known") });
       }
     });
   }, [clearAsk, requestsOf]);
@@ -529,10 +551,10 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
     setCarry({ anchorId: keepFor, ids: kept, base: data, owner: null, view: keptView });
     setBanner({ anchorId, run, note: null });
     if (run.mode === "live") onMerged();
-    void refresh().then(({ status: store, error: problem }) => {
+    void refresh().then(({ status: store, error: problem, lost }) => {
       if (store !== null && store.state !== "ready") return;
       clearJsonCache();
-      if (problem !== null) setBanner((previous) => (previous === null ? previous : { ...previous, note: `Candidates were not refreshed: ${problem}` }));
+      if (problem !== null) setBanner((previous) => (previous === null ? previous : { ...previous, note: afterLead("Candidates were not refreshed", problem, lost) }));
       retry();
     });
   };
@@ -1034,11 +1056,11 @@ function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces,
     ended.forEach(settle);
     if (!moved) return;
     invalidate();
-    void refresh().then(({ status: store, error }) => {
+    void refresh().then(({ status: store, error, lost }) => {
       if (store !== null && store.state !== "ready") return;
       clearJsonCache();
       invalidate();
-      setFailure(error === null ? null : `The faces and candidates were not refreshed: ${error}`);
+      setFailure(error === null ? null : afterLead("The faces and candidates were not refreshed", error, lost));
       setRevision((previous) => previous + 1);
     });
   }, [ended, moved, settle, invalidate, refresh]);
@@ -1124,6 +1146,8 @@ export default function Workbench({ status }: { status: Status | null }) {
         cancelling={store.cancelling}
         onRetry={store.refresh}
         onCancelRefresh={store.cancelRefresh}
+        fetchLost={store.errorLost}
+        cancelError={store.cancelError}
         onCancelLoad={store.cancelLoad}
       />
     );

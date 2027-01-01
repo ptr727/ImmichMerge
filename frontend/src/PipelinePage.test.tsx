@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import PipelinePage from "./PipelinePage";
 import { blockerFor, sortedChecks } from "./pipeline";
-import { IdleObserver, quietPipeline } from "./testStubs";
+import { FROM_APP, IdleObserver, quietPipeline } from "./testStubs";
 import type { CheckState, Pipeline, PipelineCheck, PipelineQueue, StepId } from "./types";
 
 const check = (key: string, state: CheckState, neededBy: StepId[] = ["people"], requiredBy: StepId[] = neededBy): PipelineCheck => ({
@@ -42,7 +42,7 @@ function serve(answer: () => { ok: boolean; body: unknown }) {
     vi.fn((url: string) => {
       if (!url.startsWith("/api/pipeline")) return new Promise(() => {});
       const { ok, body } = answer();
-      return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+      return Promise.resolve({ headers: FROM_APP, ok, status: ok ? 200 : 500, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     }),
   );
 }
@@ -68,7 +68,7 @@ describe("the Orientation step's link", () => {
         const body = url.startsWith("/api/pipeline") ? pipeline : url.startsWith("/api/orientation/suspects") ? { total: 0, counts: counts(found), suspects: [] } : null;
         if (body === null) return new Promise(() => {});
         asked.push(url);
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+        return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
       }),
     );
     render(<PipelinePage />);

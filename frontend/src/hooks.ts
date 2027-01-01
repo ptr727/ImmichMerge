@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { ApiError, getJson, isAbort, isNotFound, messageOf, postJson } from "./api";
+import { ApiError, failureText, getJson, isAbort, isLostAnswer, isNotFound, messageOf, postJson } from "./api";
 import { isCurrentResponse } from "./logic";
 import { shortId } from "./merge";
 import { PEOPLE_PAGE, missingPages, pagesForRange, peopleUrl, queryKey } from "./people";
@@ -13,11 +13,16 @@ export const MERGE_POLL_MS = 500;
 export interface RefreshResult {
   status: StoreStatus | null;
   error: string | null;
+  // The answer to the refresh was lost, so `error` says it is not known whether it started.
+  lost: boolean;
 }
 
 export interface StoreState {
   data: StoreStatus | null;
   error: string | null;
+  errorLost: boolean;
+  // Why the last stop of the load did not go through, or that it is not known to have, until the load ends.
+  cancelError: string | null;
   // A refresh request is in flight.
   refreshing: boolean;
   // A cancel of the load was sent and the store has not reported cancelled yet.
@@ -30,7 +35,7 @@ export interface StoreState {
 
 // Polling stops once the store is ready, because a ready store only changes through an explicit refresh.
 export function useStore(): StoreState {
-  const [state, setState] = useState<{ data: StoreStatus | null; error: string | null; refreshError: string | null }>({ data: null, error: null, refreshError: null });
+  const [state, setState] = useState<{ data: StoreStatus | null; error: string | null; refreshError: { text: string; lost: boolean } | null }>({ data: null, error: null, refreshError: null });
   const [round, setRound] = useState(0);
   const settled = state.data?.state === "ready";
 
@@ -66,6 +71,7 @@ export function useStore(): StoreState {
 
   const [refreshing, setRefreshing] = useState(false);
   const [cancelSent, setCancelSent] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const refreshAbort = useRef<AbortController | null>(null);
 
   const reread = useCallback(
@@ -85,18 +91,20 @@ export function useStore(): StoreState {
     setRefreshing(true);
     setState((previous) => ({ ...previous, refreshError: null }));
     setCancelSent(false);
+    setCancelError(null);
     return postJson<StoreStatus>("/api/refresh", {}, controller.signal)
       .then(
         (data): RefreshResult => {
           setState({ data, error: null, refreshError: null });
           setRound((previous) => previous + 1);
-          return { status: data, error: null };
+          return { status: data, error: null, lost: false };
         },
         (error: unknown): RefreshResult | Promise<RefreshResult> => {
-          if (isAbort(error)) return { status: null, error: null };
-          const message = messageOf(error);
-          setState((previous) => ({ ...previous, refreshError: message }));
-          return reread().then((status) => ({ status, error: message }));
+          if (isAbort(error)) return { status: null, error: null, lost: false };
+          const message = failureText(error, "whether the refresh started");
+          const lost = isLostAnswer(error);
+          setState((previous) => ({ ...previous, refreshError: { text: message, lost } }));
+          return reread().then((status) => ({ status, error: message, lost }));
         },
       )
       .finally(() => {
@@ -113,19 +121,24 @@ export function useStore(): StoreState {
     setRound((previous) => previous + 1);
   }, []);
 
+  const loading = state.data?.state === "loading";
+  if (cancelError !== null && state.data !== null && !loading) setCancelError(null);
+
   const cancelLoad = useCallback(() => {
     setCancelSent(true);
+    setCancelError(null);
     setState((previous) => ({ ...previous, refreshError: null }));
     postJson("/api/store/cancel", {})
       .catch((error: unknown) => {
         // A 409 means the load already ended, which the poll shows.
         if (error instanceof ApiError && error.status === 409) return;
-        setState((previous) => ({ ...previous, error: messageOf(error) }));
+        setCancelSent(false);
+        setCancelError(failureText(error, "whether the stop arrived"));
       });
   }, []);
 
-  const cancelling = cancelSent && state.data?.state === "loading";
-  return { data: state.data, error: state.refreshError ?? state.error, refreshing, cancelling, refresh, recheck, cancelRefresh, cancelLoad };
+  const cancelling = cancelSent && loading;
+  return { data: state.data, error: state.refreshError?.text ?? state.error, errorLost: state.refreshError?.lost === true, cancelError, refreshing, cancelling, refresh, recheck, cancelRefresh, cancelLoad };
 }
 
 export interface CandidatesState {

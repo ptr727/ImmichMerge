@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUSPECT_QUERY, type ReviewEntry } from "./SuspectCard";
 import OrientationPage, { useOrientationSession, useSuspects } from "./OrientationPage";
 import { suspectAt } from "./walk";
-import { ROTATION_IDLE, TurnsServer, sizeImage, sizedObserver } from "./testStubs";
+import { FROM_APP, PROXY_REPLIES, ROTATION_IDLE, TurnsServer, proxied, sizeImage, sizedObserver } from "./testStubs";
 import type { ActiveRun, OrientationRun, Suspect, SuspectSource, SuspectStatus } from "./types";
 
 function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
@@ -62,7 +62,7 @@ const MOVED_ON = "The photo's answer was not changed, since the photo moved on."
 
 function serve(queue: Suspect[]): Server {
   const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, ended: null, rotation: ROTATION_IDLE, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
-  const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+  const answer = (body: unknown) => Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -77,7 +77,7 @@ function serve(queue: Suspect[]): Server {
             const sent = body as unknown as { asset_id: string; answer: "upright" | "unclear" | 90 | 180 | 270; edits_fingerprint: string };
             const { asset_id, answer: next, edits_fingerprint } = sent;
             if (server.queue.some((item) => item.asset_id === asset_id && item.edits_fingerprint !== edits_fingerprint)) {
-              return Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ detail: MOVED_ON }), text: () => Promise.resolve(JSON.stringify({ detail: MOVED_ON })) });
+              return Promise.resolve({ headers: FROM_APP, ok: false, status: 409, json: () => Promise.resolve({ detail: MOVED_ON }), text: () => Promise.resolve(JSON.stringify({ detail: MOVED_ON })) });
             }
             const status: SuspectStatus = typeof next === "number" ? "pending" : "dismissed";
             server.queue = server.queue.map((item) => (item.asset_id === asset_id ? { ...item, status, dismiss_answer: typeof next === "number" ? null : next } : item));
@@ -108,7 +108,7 @@ function serve(queue: Suspect[]): Server {
       }
       if (server.ended !== null && parsed.pathname === `/api/merge/${server.ended.run_id}`) return answer(server.ended);
       if (parsed.pathname.startsWith("/api/merge/")) {
-        return server.run === null ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
+        return server.run === null ? Promise.resolve({ headers: FROM_APP, ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
       }
       if (parsed.pathname === "/api/orientation/fixed") return answer({ total: 0, assets: [] });
       if (parsed.pathname === "/api/orientation/rotation") return answer(server.rotation);
@@ -122,7 +122,7 @@ function serve(queue: Suspect[]): Server {
     }),
   );
   const answerRead = (parsed: URL) => {
-    if (server.failReads !== null) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve(JSON.stringify({ detail: server.failReads })) });
+    if (server.failReads !== null) return Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve(JSON.stringify({ detail: server.failReads })) });
     const status = parsed.searchParams.get("status");
     const source = parsed.searchParams.get("source");
     const chosen = server.queue.filter((item) => (status === null || item.status === status) && (source === null || item.source === source));
@@ -142,9 +142,9 @@ function serve(queue: Suspect[]): Server {
   return server;
 }
 
-function Harness({ onApply = () => {}, onUndo = () => {}, shown = true, confirming = false }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean; confirming?: boolean }) {
+function Harness({ onApply = () => {}, onUndo = () => {}, shown = true, confirming = false, lostStarts = 0 }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean; confirming?: boolean; lostStarts?: number }) {
   const session = useOrientationSession();
-  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} confirming={confirming} /> : <p>elsewhere</p>;
+  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} confirming={confirming} lostStarts={lostStarts} /> : <p>elsewhere</p>;
 }
 
 function Toggle() {
@@ -266,7 +266,7 @@ describe("useSuspects reading again", () => {
     const { result, rerender } = renderHook(({ version }) => useSuspects(DEFAULT_SUSPECT_QUERY, version), { initialProps: { version: 0 } });
     await waitFor(() => expect(result.current.total).toBe(250));
     const real = globalThis.fetch;
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') })));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') })));
     rerender({ version: 1 });
     await waitFor(() => expect(result.current.error).toBe("Away"));
     vi.stubGlobal("fetch", real);
@@ -462,6 +462,48 @@ describe("OrientationPage", () => {
     fireEvent.click(within(card(2)).getByRole("button", { name: "Keep as is" }));
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
     expect(server.posts[1]).toEqual({ url: "/api/orientation/dismiss", body: carded(2) });
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a dismissal is not known to be saved, and reads the queue again", async (_name, reply, reason) => {
+    const server = serve([suspect(1), suspect(2)]);
+    proxied((url) => url === "/api/orientation/dismiss", reply);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    const reads = server.gets.length;
+    press(1, "1");
+    press(1, "Enter");
+    await waitFor(() => expect(failureText()).toContain(`Not known to be saved: ${reason}.`));
+    await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+  });
+
+  // The server takes the request, and a proxy answers in its place.
+  const answeredByProxy = (path: string) => {
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === path ? app(url, init).then(PROXY_REPLIES[0][1]) : app(url, init)));
+  };
+
+  it("counts a dismissal as made where the row read back after a lost answer shows it", async () => {
+    const server = serve([suspect(1), suspect(2)]);
+    answeredByProxy("/api/orientation/dismiss");
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    press(1, "1");
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it."));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    expect(server.queue[0].status).toBe("dismissed");
+  });
+
+  it("counts a restore as made where the row read back after a lost answer shows it", async () => {
+    const server = serve([suspect(1, { status: "dismissed", dismiss_answer: "upright" }), suspect(2)]);
+    answeredByProxy("/api/orientation/restore");
+    render(<Harness />);
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Restored to pending."));
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
+    expect(server.queue[0].status).toBe("pending");
   });
 
   it("has no Dismiss button, and a dismissed card offers Restore in place of Accept, naming Kept as is", async () => {
@@ -1237,6 +1279,32 @@ describe("OrientationPage", () => {
     expect(card(2).dataset.shownTurn).toBe("0");
   });
 
+  it("reads the queue again after a run start lost its answer", async () => {
+    serve([suspect(1)]);
+    const app = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/orientation/suspects")) reads += 1;
+      return app(url, init);
+    });
+    const view = render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    const before = reads;
+    view.rerender(<Harness lostStarts={1} />);
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a turn is not known to be saved", async (_name, reply, reason) => {
+    serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    proxied((url, init) => url.startsWith("/api/orientation/turns") && init?.method === "POST", reply);
+    press(1, "2");
+    press(1, "Enter");
+    await screen.findByTestId("turns-failed");
+    expect(within(screen.getByTestId("turns-failed")).getByRole("alert").textContent).toBe(`What shows for the turn of Photo 000001 is the server's last answer. Not known to be saved: ${reason}.`);
+  });
+
   it("says a turn could not be saved, un-accepts its card, and gives the focus back when the message is dismissed", async () => {
     const server = serve([suspect(1)]);
     render(<Harness />);
@@ -1605,7 +1673,7 @@ describe("a run started elsewhere while the Orientation page is open", () => {
       vi.stubGlobal(
         "fetch",
         vi.fn((url: string, init?: RequestInit) =>
-          away && url.endsWith("/api/merge/9") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"The database is away"}') }) : real(url, init),
+          away && url.endsWith("/api/merge/9") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"The database is away"}') }) : real(url, init),
         ),
       );
       end(server);
@@ -1932,13 +2000,37 @@ describe("one photo at a time", () => {
     expect(button(/^Accept/).getAttribute("aria-disabled")).toBe("true");
   });
 
+  it.each([
+    ["counts a dismissal whose answer was lost where the row shows it stored", true],
+    ["keeps a lost dismissal's message where the row shows none", false],
+  ])("%s", async (_name, stored) => {
+    const server = await open(queue(3));
+    const real = globalThis.fetch;
+    const sent = vi.fn();
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/dismiss")) return real(url, init);
+      sent();
+      return stored ? real(url, init).then(PROXY_REPLIES[0][1]) : Promise.resolve(PROXY_REPLIES[0][1]());
+    });
+    key("d");
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+    if (stored) {
+      await waitFor(() => expect(screen.getByTestId("answer-progress").textContent).toContain("1 of 3 answered"));
+      await waitFor(() => expect(screen.queryByTestId("unsaved")).toBeNull());
+      expect(server.queue[0].status).toBe("dismissed");
+    } else {
+      await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Photo 000001: Not known to be saved: something between this page and the tool answered HTTP 504."));
+      expect(server.queue[0].status).toBe("pending");
+    }
+  });
+
   it("stays on its photo when a dismiss fails, names the failed one, and offers it first after the next answer", async () => {
     const server = await open(queue(3));
     const real = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
-        url.endsWith("/dismiss") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init),
+        url.endsWith("/dismiss") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init),
       ),
     );
     key("d");
@@ -1964,7 +2056,7 @@ describe("one photo at a time", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
-        init?.method !== undefined && url.includes("/turns") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"The store is busy"}') }) : real(url, init),
+        init?.method !== undefined && url.includes("/turns") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"The store is busy"}') }) : real(url, init),
       ),
     );
     key("2");
@@ -2194,7 +2286,7 @@ describe("one photo at a time", () => {
       vi.fn((url: string, init?: RequestInit) => {
         if (!url.includes("offset=100")) return real(url, init);
         reads += 1;
-        return away ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init);
+        return away ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init);
       }),
     );
     for (let step = 0; step < 99; step += 1) key("ArrowRight");
@@ -2335,7 +2427,7 @@ describe("one photo at a time", () => {
       key("b");
       const real = globalThis.fetch;
       vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
-        url.endsWith("/turns/remove") ? Promise.resolve({ ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
+        url.endsWith("/turns/remove") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
       );
       fireEvent.click(screen.getByRole("button", { name: "Remove answer" }));
       await screen.findByTestId("turns-failed");
@@ -2422,7 +2514,7 @@ describe("one photo at a time", () => {
         vi.fn((url: string, init?: RequestInit) => {
           if (!away || !url.includes("/suspects?")) return real(url, init);
           reads += 1;
-          return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+          return Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
         }),
       );
       server.queue = server.queue.slice(1);
@@ -2475,7 +2567,7 @@ describe("one photo at a time", () => {
       vi.fn((url: string, init?: RequestInit) =>
         url.endsWith("/dismiss")
           ? new Promise((resolve) => {
-              fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+              fail = () => resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
             })
           : real(url, init),
       ),
@@ -2498,7 +2590,7 @@ describe("one photo at a time", () => {
       vi.fn((url: string, init?: RequestInit) =>
         url.endsWith("/dismiss")
           ? new Promise((resolve) => {
-              fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+              fail = () => resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
             })
           : real(url, init),
       ),
@@ -2571,7 +2663,7 @@ describe("one photo at a time", () => {
       vi.fn((url: string, init?: RequestInit) =>
         url.endsWith("/dismiss")
           ? new Promise((resolve) => {
-              fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+              fail = () => resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
             })
           : real(url, init),
       ),
@@ -2592,7 +2684,7 @@ describe("one photo at a time", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
-        const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+        const reply = (status: number, body: unknown) => Promise.resolve({ headers: FROM_APP, ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
         if (url.endsWith("/dismiss")) {
           sent += 1;
           return sent === 1 ? reply(502, { detail: "Lost" }) : gate.then(() => reply(200, { changed: [], skipped: [{ asset_id: id(1), status: "dismissed" }] }));
@@ -2653,7 +2745,7 @@ describe("one photo at a time", () => {
     const real = globalThis.fetch;
     let sent = 0;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      if (url.endsWith("/dismiss") && sent++ === 0) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') });
+      if (url.endsWith("/dismiss") && sent++ === 0) return Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') });
       return real(url, init);
     });
     key("ArrowRight");
@@ -2722,7 +2814,7 @@ describe("one photo at a time", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
-        url.endsWith("/dismiss") ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
+        url.endsWith("/dismiss") ? Promise.resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') }) : real(url, init),
       ),
     );
     key("d");
@@ -2760,7 +2852,7 @@ describe("one photo at a time", () => {
     let away = false;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       if (!url.startsWith("/api/orientation/turns")) return real(url, init);
-      if (init?.method !== "POST") return away ? { ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') } : real(url, init);
+      if (init?.method !== "POST") return away ? { headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') } : real(url, init);
       await real(url, init);
       away = true;
       throw new Error("lost");
@@ -3243,7 +3335,7 @@ describe("the Find photos panel", () => {
       if (url === "/api/orientation/schedule") scheduleReads += 1;
       if (url === "/api/orientation/rotation" && init?.method === "POST") {
         server.rotation = running;
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(running), text: () => Promise.resolve(JSON.stringify(running)) });
+        return Promise.resolve({ headers: FROM_APP, ok: true, status: 200, json: () => Promise.resolve(running), text: () => Promise.resolve(JSON.stringify(running)) });
       }
       return real(url, init);
     });
@@ -3453,7 +3545,7 @@ describe("what a read or a late reply may change", () => {
     status(name);
     refreshNow();
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(failureText()).toBe("Photo 000001: Dismiss failed: Lost. It shows fixed now.");
+    expect(failureText()).toBe("Photo 000001: Not known to be saved: the server did not answer. It shows fixed now.");
   });
 
   it("adds what a failed photo shows now to its message", async () => {
@@ -3468,7 +3560,7 @@ describe("what a read or a late reply may change", () => {
     refreshNow();
     await waitFor(() => expect(card(1).dataset.status).toBe("partner fixed"));
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(failureText()).toBe("Photo 000001: Dismiss failed: Lost. It shows partner fixed now.");
+    expect(failureText()).toBe("Photo 000001: Not known to be saved: the server did not answer. It shows partner fixed now.");
   });
 
   it("keeps a failed answer in place while it is tried again, and says so without a second alert", async () => {
@@ -3700,7 +3792,7 @@ describe("what a read or a late reply may change", () => {
   // The next write of a turn answers 502, at once or when the returned call releases it.
   function failNextTurn(store: boolean) {
     const real = globalThis.fetch;
-    const failure = { ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') };
+    const failure = { headers: FROM_APP, ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') };
     let release = () => {};
     let taken = false;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -3893,7 +3985,7 @@ describe("the photos that still wait, one at a time", () => {
     let sent = 0;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       if (!url.endsWith("/dismiss") || sent++ > 0) return real(url, init);
-      return new Promise((resolve) => (fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') })));
+      return new Promise((resolve) => (fail = () => resolve({ headers: FROM_APP, ok: false, status: 502, text: () => Promise.resolve('{"detail":"Lost"}') })));
     });
     for (const answered of [1, 2, 3]) {
       key("d");
@@ -4539,7 +4631,7 @@ describe("correcting an answer one at a time", () => {
   // Answers each correction with a failure, before the server stores it or after.
   const failing = (after: boolean, readsToo = false) => {
     const real = globalThis.fetch;
-    const lost = () => Promise.resolve({ ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') });
+    const lost = () => Promise.resolve({ headers: FROM_APP, ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') });
     let failed = false;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       if (url.endsWith("/correct")) {
@@ -4586,6 +4678,18 @@ describe("correcting an answer one at a time", () => {
     expect(facts()).toBe(to === "turn" ? "Turn 90° clockwise: queued for apply (1 queued)" : "Answered: Can't tell");
     expect(screen.queryByTestId("answer-error")).toBeNull();
     expect(server.posts.length).toBe(1);
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a correction is not known to be saved, and shows the stored answer", async (_name, reply, reason) => {
+    const server = await answeredAs("upright");
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/correct") ? Promise.resolve(reply()) : app(url, init)));
+    answer("unclear", "key", 2);
+    await waitFor(() => expect(unsaved()).toContain(`Photo 000001: Not known to be saved: ${reason}.`));
+    expect(unsaved()).not.toContain("Correction failed");
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    expect(facts()).toBe("Answered: 1 is upright");
+    expect(server.queue[0].dismiss_answer).toBe("upright");
   });
 
   it("claims no stored answer where the list cannot be read after a failure", async () => {
@@ -4814,7 +4918,7 @@ describe("correcting an answer one at a time", () => {
 
   const lose = (end: string) => {
     const real = globalThis.fetch;
-    const lost = () => Promise.resolve({ ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') });
+    const lost = () => Promise.resolve({ headers: FROM_APP, ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') });
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith(end) && init?.method === "POST" ? lost() : real(url, init)));
   };
 

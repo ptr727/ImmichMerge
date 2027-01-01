@@ -67,6 +67,8 @@ export default function App() {
   const onApply = useCallback((accepted: AcceptedEntry[], compact = false) => setEdit({ kind: "apply", entries: accepted, compact }), []);
   const onUndo = useCallback((suspect: Suspect) => setEdit({ kind: "undo", suspects: [suspect] }), []);
   const closeEdit = useCallback(() => setEdit(null), []);
+  const [lostStarts, setLostStarts] = useState(0);
+  const onLost = useCallback(() => setLostStarts((previous) => previous + 1), []);
   const onAttach = useCallback(
     (run: OrientationRun) => {
       setRun(run);
@@ -145,8 +147,9 @@ export default function App() {
                 onApply={onApply}
                 onUndo={onUndo}
                 confirming={edit !== null}
+                lostStarts={lostStarts}
               />
-              {edit !== null && <EditConfirm request={edit} status={status.data ?? null} turns={orientation.turns} onStarted={onAttach} onCancel={closeEdit} />}
+              {edit !== null && <EditConfirm request={edit} status={status.data ?? null} turns={orientation.turns} onStarted={onAttach} onLost={onLost} onCancel={closeEdit} />}
             </>
           ) : page === "duplicates" ? (
             <DuplicatesPage externalUrl={status.data?.immich.external_url ?? null} session={duplicates} />

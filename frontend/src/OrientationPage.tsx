@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
 import { LayoutSwitch, useStoredLayout, type Layout } from "./answerParts";
-import { getJson, isAbort, messageOf, postJson, readTurns, suspectsUrl } from "./api";
+import { afterLead, failureText, getJson, isAbort, isLostAnswer, messageOf, notKnown, postJson, readTurns, suspectsUrl } from "./api";
 import ApplyBar from "./ApplyBar";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
@@ -414,9 +414,12 @@ export function OrientationSources({ onChanged }: SourcesProps) {
       onChanged();
       return result;
     } catch (error) {
-      const text = isAbort(error) ? `Stopped waiting. ${label} may still finish on the server, and Refresh then shows what it added.` : `${label} failed: ${messageOf(error)}`;
+      const text = isAbort(error)
+        ? `Stopped waiting. ${label} may still finish on the server, and Refresh then shows what it added.`
+        : failureText(error, `whether ${label.toLowerCase()} started`, `${label} failed: ${messageOf(error)}`);
       if (inDialog && !isAbort(error)) setDialogError(text);
       else setNote({ source, text, failed: !isAbort(error) });
+      if (isLostAnswer(error)) onChanged();
       return null;
     } finally {
       setRunning(null);
@@ -601,6 +604,8 @@ interface Props {
   onUndo: (suspect: Suspect) => void;
   // Whether either confirmation is open. The run it starts can be seen before its start is answered.
   confirming: boolean;
+  // How many confirmed starts lost their answer.
+  lostStarts?: number;
 }
 
 // Up to three photos by name, with a count of the rest.
@@ -623,7 +628,7 @@ async function storedSuspect(suspect: Suspect, status: "pending" | "dismissed"):
 
 const NO_PHOTOS: ReadonlySet<string> = new Set();
 
-export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
+export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming, lostStarts = 0 }: Props) {
   const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, followAddress, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, otherRuns, setOtherRuns, view, setView, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
   const narrow = useNarrow();
@@ -649,6 +654,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     refreshedAt.current = Date.now();
     setVersion((previous) => previous + 1);
   }, []);
+  const seenLost = useRef(lostStarts);
+  useEffect(() => {
+    if (seenLost.current === lostStarts) return;
+    seenLost.current = lostStarts;
+    refresh();
+  }, [lostStarts, refresh]);
   const refreshForScan = useCallback(
     (kind: ScanRefresh) => {
       if (kind === "running" && Date.now() - refreshedAt.current < RUNNING_REFRESH_MS) return;
@@ -1046,6 +1057,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       onAnswer: (result: T) => void | Promise<void>,
       payload: object = { asset_ids: [id] },
       own?: { body: object; failed: (error: unknown) => Promise<void> },
+      readBack?: () => Promise<void>,
     ) => {
       busyRef.current = new Set(busyRef.current).add(id);
       setBusyIds((previous) => new Set(previous).add(id));
@@ -1077,9 +1089,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           },
           (error: unknown) => {
             if (own !== undefined) return own.failed(error);
-            const text = `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`;
+            const text = failureText(error, "to be saved", `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`);
             sayFailed(id, text, from, asked);
-            onWalk((previous) => failAnswer(previous, id, { text, from, save: false }), sentUnder);
+            onWalk((previous) => failAnswer(previous, id, { text, from, save: false, unknown: isLostAnswer(error) }), sentUnder);
+            if (!isLostAnswer(error)) return;
+            refresh();
+            return readBack?.();
           },
         )
         .finally(() => {
@@ -1120,7 +1135,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const notTaken = (text: string, change: Partial<Suspect>) => {
         const from = change.status ?? suspect.status;
         sayFailed(id, text, from, asked);
-        onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false }), sentUnder);
+        onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false, unknown: false }), sentUnder);
       };
       if (result.changed.includes(id)) return taken();
       const shown = result.skipped.find((item) => item.asset_id === id)?.status ?? null;
@@ -1171,6 +1186,16 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const id = suspect.asset_id;
       const sentUnder = keyRef.current;
       if (!restoring) onWalk((previous) => noteSending(previous, id, true), sentUnder);
+      // After a lost answer the photo's row says what is stored, and where it shows the change made, that counts as answered.
+      const readBack = async () => {
+        const wanted = restoring ? "pending" : "dismissed";
+        const found = await readRow(suspect, wanted);
+        if (found !== null && (restoring || (found.dismiss_answer === answer && found.edits_fingerprint === suspect.edits_fingerprint))) {
+          return takeStatus(suspect, restoring, answer, { changed: [id], skipped: [] }, sentUnder);
+        }
+        const stored = found ?? (await readRow(suspect, restoring ? "dismissed" : "pending"));
+        if (stored !== null) onWalk((previous) => patchSeen(previous, id, stored), sentUnder);
+      };
       sendForCard<StatusChange>(
         id,
         suspect.status,
@@ -1178,11 +1203,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         restoring ? "Restore" : "Dismiss",
         (result) => takeStatus(suspect, restoring, answer, result, sentUnder),
         restoring ? undefined : { items: [{ asset_id: id, edits_fingerprint: suspect.edits_fingerprint }], ...(answer === "unclear" && { answer }) },
+        undefined,
+        readBack,
       );
       // A restore leaves the photo to be answered.
       return !restoring;
     },
-    [refusedWhileBusy, sendForCard, onWalk, say, takeStatus],
+    [refusedWhileBusy, sendForCard, onWalk, say, takeStatus, readRow],
   );
 
   // Replaces the answer of a dismissed photo, with a picture of it or "unclear".
@@ -1204,10 +1231,10 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const failed = async (error: unknown) => {
         const why = messageOf(error);
         const tell = (end: string, change: Partial<Suspect>) => {
-          const text = `Correction failed: ${why}${/[.!?]$/.test(why) ? "" : "."} ${end}`;
+          const text = isLostAnswer(error) ? notKnown("to be saved", error) : `Correction failed: ${why}${/[.!?]$/.test(why) ? "" : "."} ${end}`;
           const from = change.status ?? "dismissed";
           sayFailed(id, text, from, "answer");
-          onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false }), sentUnder);
+          onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from, save: false, unknown: isLostAnswer(error) }), sentUnder);
         };
         // The reply can be lost after the server stored the answer, which only a read can tell.
         tell("The new answer may not have been saved.", { dismiss_answer: null });
@@ -1271,7 +1298,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     for (const id of walk.queued) {
       const why = failed.get(id);
       if (why === undefined || review.get(id)?.accepted === true) continue;
-      onWalk((previous) => noteQueued(failAnswer(previous, id, { text: `Saving the turn failed: ${why}`, from: "pending", save: true }), id, false));
+      const failure = { text: afterLead("Saving the turn failed", why.text, why.unknown), from: "pending" as const, save: true, unknown: why.unknown };
+      onWalk((previous) => noteQueued(failAnswer(previous, id, failure), id, false));
     }
   }, [walk.queued, failed, review, onWalk]);
 
@@ -1584,12 +1612,17 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           },
         ]),
   ];
+  const turnFailures = [...failed.values()];
+  const lostTurn = turnFailures.findLast((failure) => failure.unknown);
+  const failedTurns = failed.size === 1 ? `the turn of ${photoLabel({ asset_id: [...failed.keys()][0] ?? "" })}` : `the turns of ${namesOf([...failed.keys()])}`;
   const turnsFailed = failed.size > 0 && (
     <div data-testid="turns-failed" className="flex flex-wrap items-center gap-2 rounded bg-bad-bg px-2 py-1 text-sm text-bad-fg">
       <div role="alert" className="flex min-w-0 flex-wrap gap-x-2">
         <span>
-          {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${namesOf([...failed.keys()])}`} could not be saved, so what shows is the server&apos;s last answer:{" "}
-          {[...failed.values()].pop()}
+          {lostTurn === undefined
+            ? `${failedTurns.charAt(0).toUpperCase()}${failedTurns.slice(1)} could not be saved, so what shows is the server's last answer:`
+            : `What shows for ${failedTurns} is the server's last answer.`}{" "}
+          {(lostTurn ?? turnFailures.at(-1))?.text}
         </span>
       </div>
       {retrying.size > 0 && <span data-testid="retrying">Trying again...</span>}

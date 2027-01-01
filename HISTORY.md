@@ -5,6 +5,8 @@ Find and merge similar people in Immich using face-embedding distance.
 ## Release History
 
 - Version 0.3:
+  - Says a change is not known to be made when its answer is lost, or a proxy answers for the app.
+  - Follows a run that did start although its answer was lost.
   - Keeps the Orientation filters in the page's address over a reload, and names each one that is on.
   - Lets you correct a dismissed photo's answer in One at a time, with a click or a key, and remove one with **Remove answer**.
   - Picks a picture and goes to the next photo on a double click, in One at a time.
