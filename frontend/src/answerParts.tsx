@@ -2,6 +2,7 @@
 import { useCallback, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Segmented } from "./controls";
 import { buttonClass } from "./Modal";
+import { readStored, writeStored } from "./storage";
 
 export const answerButton =
   `${buttonClass} inline-flex items-center gap-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-pressed:ring-2 aria-pressed:ring-accent`;
@@ -77,22 +78,13 @@ export function LayoutSwitch({ value, onChange, noun = "photo" }: { value: Layou
 // The browser keeps the choice for each page under its own key.
 export function useStoredLayout(key: string, fallback: Layout): [Layout, (layout: Layout) => void] {
   const [layout, setLayout] = useState<Layout>(() => {
-    try {
-      const stored = window.localStorage.getItem(key);
-      return stored === "single" || stored === "grid" ? stored : fallback;
-    } catch {
-      // Storage the browser refuses leaves the default.
-      return fallback;
-    }
+    const stored = readStored(key);
+    return stored === "single" || stored === "grid" ? stored : fallback;
   });
   const keep = useCallback(
     (next: Layout) => {
       setLayout(next);
-      try {
-        window.localStorage.setItem(key, next);
-      } catch {
-        // The choice then lasts as long as the page.
-      }
+      writeStored(key, next);
     },
     [key],
   );

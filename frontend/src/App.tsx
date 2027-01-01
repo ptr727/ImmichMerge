@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AccountControls from "./AccountControls";
 import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
 import GroupsPage, { useGroupsSession } from "./GroupsPage";
+import GuideDialog from "./GuideDialog";
 import { useLocationChange } from "./hooks";
 import { AppIcon } from "./icons";
+import { buttonClass } from "./Modal";
 import { EditConfirm, type EditRequest } from "./OrientationDialog";
 import OrientationPage, { useOrientationSession } from "./OrientationPage";
 import PipelinePage from "./PipelinePage";
@@ -15,6 +17,7 @@ import type { AcceptedEntry } from "./SuspectCard";
 import type { OrientationRun, StepId, Suspect } from "./types";
 import { PageColumn } from "./ui";
 import Workbench from "./Workbench";
+import { useGuide } from "./useGuide";
 import { useStatus } from "./useStatus";
 
 type Page = "pipeline" | "workbench" | "groups" | "orientation" | "duplicates" | "status" | "settings";
@@ -79,6 +82,7 @@ export default function App() {
   const theme = status.data?.settings.theme ?? "dark";
 
   const step = PAGE_STEPS[page];
+  const guide = useGuide();
 
   useLocationChange(onLocationChange);
 
@@ -126,8 +130,16 @@ export default function App() {
             );
           })}
         </nav>
-        <UpdateNotice version={status.data?.tool?.version} />
-        <AccountControls />
+        <div className="ml-auto flex min-w-0 items-center gap-3 max-sm:flex-1 max-sm:justify-end">
+          <UpdateNotice version={status.data?.tool?.version} />
+          <button type="button" className={`${buttonClass} shrink-0 py-1`} aria-label="Getting started" title="Getting started" onClick={guide.show}>
+            <span className="max-lg:hidden">Getting started</span>
+            <span aria-hidden="true" className="lg:hidden">
+              ?
+            </span>
+          </button>
+          <AccountControls />
+        </div>
       </header>
       <main className="flex min-h-0 flex-1 flex-col">
         {step !== undefined && <StepBanner step={step} />}
@@ -160,6 +172,7 @@ export default function App() {
           )}
         </div>
       </main>
+      {guide.open && <GuideDialog status={status.error === null ? status.data : null} onClose={guide.close} />}
     </div>
   );
 }
