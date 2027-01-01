@@ -9,7 +9,18 @@ import { usePolled } from "./usePolled";
 // Null while a step's read has not answered or failed.
 type Done = boolean | null;
 
-const mergedLive = (run: MergeRun) => run.mode === "live" && run.done.people_merged + run.done.faces_assigned > 0;
+const merged = (run: MergeRun) => run.done.people_merged + run.done.faces_assigned > 0;
+const mergedLive = (run: MergeRun) => run.mode === "live" && merged(run);
+const simulated = (run: MergeRun) => run.mode === "dry_run" && merged(run);
+
+// The most runs the history route answers at once.
+const HISTORY_LIMIT = 500;
+
+// A full answer leaves older runs unread, which may hold what none of these do.
+const foundIn = (runs: MergeRun[], wanted: (run: MergeRun) => boolean): Done => (runs.some(wanted) ? true : runs.length >= HISTORY_LIMIT ? null : false);
+
+// A live merge leaves no simulation to ask for.
+const simulatedDone = (runs: MergeRun[]): Done => (!runs.some(simulated) && runs.some(mergedLive) ? null : foundIn(runs, simulated));
 
 function Mark({ done }: { done: Done }) {
   if (done === null) return null;
@@ -62,7 +73,7 @@ interface Props {
 
 export default function GuideDialog({ status, onClose }: Props) {
   const pipeline = usePolled<Pipeline>("/api/pipeline");
-  const merges = usePolled<MergeRun[]>("/api/merges?limit=500");
+  const merges = usePolled<MergeRun[]>(`/api/merges?limit=${HISTORY_LIMIT}`);
   const nothingFound = useNothingFound();
   const steps = pipeline.error === null ? pipeline.data : null;
   const runs = merges.error === null && Array.isArray(merges.data) ? merges.data : null;
@@ -89,12 +100,12 @@ export default function GuideDialog({ status, onClose }: Props) {
       <p>
         ImmichMerge starts in dry run and changes nothing in Immich until you turn dry run off, except through <strong>Grant missing permissions</strong> and the Settings page.
       </p>
-      <p>An undo recreates the people a live merge deleted, under new ids.</p>
+      <p>An undo recreates the people a live merge deleted, under new ids, so old links and shares do not follow. Faces you since moved or deleted are not put back.</p>
       <ol className="space-y-4">
         <Step number={1} title="Check the setup" done={setup === undefined ? null : setup.state === "ready"} href="#/" link="Open Pipeline" onLeave={onClose}>
           <p className="text-muted">Under Check setup, fix each item marked Fail.</p>
         </Step>
-        <Step number={2} title="Simulate a first merge" done={runs === null ? null : runs.length > 0} href="#/workbench" link="Open Workbench" onLeave={onClose}>
+        <Step number={2} title="Simulate a first merge" done={runs === null ? null : simulatedDone(runs)} href="#/workbench" link="Open Workbench" onLeave={onClose}>
           <p className="text-muted">Press a person's card and each candidate that is the same person. Then press Merge, choose Simulate merge, and read the Merge report.</p>
         </Step>
         <Step number={3} title="Turn sideways photos upright" href={nothingFound ? "#/orientation?find" : "#/orientation"} link="Open Orientation" onLeave={onClose}>
@@ -104,7 +115,7 @@ export default function GuideDialog({ status, onClose }: Props) {
         <Step number={4} title="Turn dry run off" done={status === null ? null : !status.settings.dry_run} href="#/settings" link="Open Settings" onLeave={onClose}>
           <p className="text-muted">Do this once the simulated merges look right. Then apply your accepted turns, and have Immich detect faces again on those photos.</p>
         </Step>
-        <Step number={5} title="Merge for real" done={runs === null ? null : runs.some(mergedLive)} href="#/workbench" link="Open Workbench" onLeave={onClose}>
+        <Step number={5} title="Merge for real" done={runs === null ? null : foundIn(runs, mergedLive)} href="#/workbench" link="Open Workbench" onLeave={onClose}>
           <p className="text-muted">Merge again, which now changes Immich.</p>
         </Step>
       </ol>

@@ -8,19 +8,9 @@ const dialog = (page: Page) => page.getByRole("dialog", { name: "Getting started
 const opener = (page: Page) => page.getByRole("button", { name: "Getting started" });
 const stored = (page: Page) => page.evaluate((key) => window.localStorage.getItem(key), KEY);
 
-// Other specs answer pairs and dismiss suspects on this stub, which no route removes, so the real answers are zeroed here.
+// The stub seeds a dismissal and other specs store more answers on it, which no route removes, so the real record is emptied here.
 async function unused(page: Page): Promise<void> {
-  await page.route("**/api/merges?*", async (route) => route.fulfill({ response: await route.fetch(), json: [] }));
-  await page.route("**/api/orientation/suspects?*", async (route) => {
-    const response = await route.fetch();
-    const body = (await response.json()) as { counts: { status: Record<string, number> } };
-    for (const status of ["dismissed", "fixed", "partner fixed"]) body.counts.status[status] = 0;
-    await route.fulfill({ response, json: body });
-  });
-  await page.route("**/api/duplicates", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...((await response.json()) as object), same: 0, different: 0, skip: 0 } });
-  });
+  await page.route("**/api/decisions?*", async (route) => route.fulfill({ response: await route.fetch(), json: { decisions: [], newest: 0 } }));
 }
 
 test.describe("a first visit", () => {

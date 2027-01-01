@@ -2,8 +2,10 @@
 
 import contextlib
 import os
+import signal
 import subprocess
 import sys
+import types
 from collections import defaultdict
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
@@ -16,6 +18,8 @@ import psycopg
 from numpy.typing import NDArray
 from PIL import Image
 from support import free_port, isolated_environment, run_end, wait_for
+
+from immich_merge import interrupt
 
 TIER2 = Path(__file__).parent / "tier2"
 WAIT_SECONDS = 120.0
@@ -115,6 +119,49 @@ def settled(what: str, condition: Callable[[], bool]) -> None:
 
 
 @contextlib.contextmanager
+def signal_guard() -> Generator[None]:
+    """Hold signals while a child starts or a teardown runs, then raise the first one that arrived during it.
+
+    A second Ctrl-C then cannot leave a child or a project behind, and a first one is not lost.
+    """
+    arrived: list[int] = []
+
+    def hold(signum: int, _frame: types.FrameType | None) -> None:
+        if not arrived:
+            arrived.append(signum)
+
+    previous = {
+        sig: signal.signal(sig, hold)
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        if signal.getsignal(sig) is not signal.SIG_IGN
+    }
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        # Raised here so that an error from the block does not swallow the signal.
+        if arrived and not interrupt.received:
+            interrupt.received.append(arrived[0])
+            raise KeyboardInterrupt
+
+
+def stop_tool(process: subprocess.Popen[bytes]) -> None:
+    """Terminate the tool, and kill it where it outlasts that."""
+    if process.returncode is not None:
+        return
+    with signal_guard():
+        try:
+            process.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(STOP_SECONDS)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                process.wait()
+
+
+@contextlib.contextmanager
 def running_tool(
     url: str, api_key: str, database_url: str, folder: Path, extra: Mapping[str, str] | None = None
 ) -> Generator[httpx.Client]:
@@ -131,11 +178,13 @@ def running_tool(
         **(extra or {}),
     }
     log = folder / "tool.log"
-    with log.open("wb") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "immich_merge"], env=environment, stdout=output, stderr=subprocess.STDOUT
-        )
+    process: subprocess.Popen[bytes] | None = None
     try:
+        # A raise inside Popen would leave the tool running with nothing bound to stop it.
+        with log.open("wb") as output, signal_guard():
+            process = subprocess.Popen(
+                [sys.executable, "-m", "immich_merge"], env=environment, stdout=output, stderr=subprocess.STDOUT
+            )
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=60) as client:
 
             def answers() -> bool:
@@ -148,13 +197,13 @@ def running_tool(
             settled("the tool answering", answers)
             yield client
     finally:
-        process.terminate()
-        try:
-            process.wait(STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        print(log.read_text())
+        if process is not None:
+            # A first signal can raise before the first call holds it, and the second call then stops the tool.
+            try:
+                stop_tool(process)
+            finally:
+                stop_tool(process)
+                print(log.read_text())
 
 
 def pixels(image: Image.Image) -> NDArray[np.float64]:

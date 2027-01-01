@@ -4,6 +4,7 @@ import App from "./App";
 import { FROM_APP, groupsStatus, quietPipeline } from "./testStubs";
 import type { Pipeline } from "./types";
 import { forgetGuideLoad } from "./useGuide";
+import { POLL_MS } from "./usePolled";
 
 const KEY = "immichmerge.guideClosed";
 
@@ -15,13 +16,11 @@ const pipelineWith = (setup: "ready" | "attention", work: string | null = null):
   ],
 });
 
-const suspects = (counts: Partial<Record<"pending" | "dismissed" | "fixed" | "partner fixed", number>> = {}) => ({
+const suspects = () => ({
   total: 0,
-  counts: { source: { duplicate: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0, ...counts } },
+  counts: { source: { duplicate: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } },
   suspects: [],
 });
-
-const answered = (same = 0, different = 0, skip = 0) => ({ same, different, skip });
 
 // A journal row as the recent list draws it, with the fields the guide reads set by the caller.
 const run = (mode: "live" | "dry_run", people_merged: number, faces_assigned = 0) => ({
@@ -54,7 +53,8 @@ function serve(answers: Record<string, unknown>, dryRun = true) {
   return fetch;
 }
 
-const UNUSED = { "/api/merges": [], "/api/orientation/suspects": suspects(), "/api/duplicates": answered() };
+const record = (newest: number) => ({ decisions: [], newest });
+const UNUSED = { "/api/decisions": record(0) };
 
 const guide = () => screen.queryByRole("dialog", { name: "Getting started" });
 const button = () => screen.getByRole("button", { name: "Getting started" });
@@ -83,7 +83,7 @@ describe("the guide's steps", () => {
   };
 
   it("says Done where a step's read shows it", async () => {
-    serve({ "/api/pipeline": pipelineWith("ready", "12 photos wait for an answer."), "/api/merges": [run("live", 1)] }, false);
+    serve({ "/api/pipeline": pipelineWith("ready", "12 photos wait for an answer."), "/api/merges": [run("live", 1), run("dry_run", 1)] }, false);
     await openByButton();
     for (const number of [1, 2, 4, 5]) await waitFor(() => expect(within(step(number)).getByText("Done")).toBeTruthy());
     expect(within(step(3)).getByTestId("guide-work").textContent).toBe("12 photos wait for an answer.");
@@ -97,26 +97,57 @@ describe("the guide's steps", () => {
     expect(within(step(3)).queryByTestId("guide-work")).toBeNull();
   });
 
-  it.each([
-    ["a dry run", run("dry_run", 3)],
-    ["a live run that merged nothing", run("live", 0)],
-  ])("counts %s as a first merge and not as a real one", async (_name, held) => {
-    serve({ "/api/merges": [held] });
-    await openByButton();
-    await waitFor(() => expect(within(step(2)).getByText("Done")).toBeTruthy());
-    expect(within(step(5)).getByText("Not done yet")).toBeTruthy();
-  });
+  const mark = (number: number) => within(step(number)).queryByText(/^(Done|Not done yet)$/)?.textContent ?? null;
 
-  it("counts a live run that only moved faces as a real merge", async () => {
-    serve({ "/api/merges": [run("live", 0, 2)] });
+  it.each([
+    ["a simulation", [run("dry_run", 3)], "Done", "Not done yet"],
+    ["a simulation that only moved faces", [run("dry_run", 0, 2)], "Done", "Not done yet"],
+    ["a simulation that merged nothing", [run("dry_run", 0)], "Not done yet", "Not done yet"],
+    ["a live run that merged nothing", [run("live", 0)], "Not done yet", "Not done yet"],
+    ["a live merge and no simulation", [run("live", 1)], null, "Done"],
+    ["a live run that only moved faces", [run("live", 0, 2)], null, "Done"],
+    ["one run short of a full history", Array(499).fill(run("live", 0)), "Not done yet", "Not done yet"],
+    ["a full history that shows neither", Array(500).fill(run("live", 0)), null, null],
+    ["a full history that holds a simulation", [...Array(499).fill(run("live", 0)), run("dry_run", 1)], "Done", null],
+  ])("marks the merge steps for %s", async (_name, held, second, fifth) => {
+    const fetch = serve({ "/api/merges": held });
     await openByButton();
-    await waitFor(() => expect(within(step(5)).getByText("Done")).toBeTruthy());
+    expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/merges?limit=500");
+    // Step 4 shows the status has answered, so the reads of this load have too.
+    await waitFor(() => expect(mark(4)).not.toBeNull());
+    await settle();
+    await waitFor(() => expect([mark(2), mark(5)]).toEqual([second, fifth]));
   });
 
   it("shows no status for a step whose read failed", async () => {
     serve({ "/api/pipeline": undefined, "/api/status": undefined, "/api/merges": undefined });
     await openByButton();
     for (const number of [1, 2, 4, 5]) expect(within(step(number)).queryByText(/done/i)).toBeNull();
+  });
+
+  it("takes a step's status away once a later read of it fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve({ "/api/pipeline": pipelineWith("ready"), "/api/merges": [run("live", 1), run("dry_run", 1)] }, false);
+      await openByButton();
+      for (const number of [1, 2, 4, 5]) await waitFor(() => expect(within(step(number)).getByText("Done")).toBeTruthy());
+      serve({ "/api/pipeline": undefined, "/api/status": undefined, "/api/merges": undefined });
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      for (const number of [1, 2, 4, 5]) await waitFor(() => expect(within(step(number)).queryByText(/done/i)).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["carries ?find where no scan has found a photo", 0, "#/orientation?find"],
+    ["lacks ?find where a scan has found one", 1, "#/orientation"],
+  ])("has a link to Orientation that %s", async (_name, found, href) => {
+    const page = suspects();
+    const fetch = serve({ "/api/orientation/suspects": { ...page, counts: { ...page.counts, source: { duplicate: found } } } });
+    await openByButton();
+    expect(fetch.mock.calls.some(([url]) => url.startsWith("/api/orientation/suspects"))).toBe(true);
+    await waitFor(() => expect(within(step(3)).getByRole("link", { name: "Open Orientation" }).getAttribute("href")).toBe(href));
   });
 });
 
@@ -134,18 +165,11 @@ describe("opening by itself", () => {
   });
 
   it.each([
-    ["a merge was run", { "/api/merges": [run("dry_run", 1)] }],
-    ["a suspect was dismissed", { "/api/orientation/suspects": suspects({ dismissed: 1 }) }],
-    ["a suspect was fixed", { "/api/orientation/suspects": suspects({ fixed: 1 }) }],
-    ["a suspect's partner was fixed", { "/api/orientation/suspects": suspects({ "partner fixed": 1 }) }],
-    ["a pair was the same", { "/api/duplicates": answered(1) }],
-    ["a pair was different", { "/api/duplicates": answered(0, 1) }],
-    ["a pair was skipped", { "/api/duplicates": answered(0, 0, 1) }],
-    ["the merges read failed", { "/api/merges": undefined }],
-    ["the suspects read failed", { "/api/orientation/suspects": undefined }],
-    ["the duplicates read failed", { "/api/duplicates": undefined }],
-  ])("stays closed where %s", async (_name, answers) => {
-    await load({ ...UNUSED, ...answers });
+    ["the record holds a decision", record(7)],
+    ["the record's read failed", undefined],
+    ["the answer is not a record", {}],
+  ])("stays closed where %s", async (_name, answer) => {
+    await load({ "/api/decisions": answer });
     expect(guide()).toBeNull();
   });
 
@@ -153,7 +177,7 @@ describe("opening by itself", () => {
     window.localStorage.setItem(KEY, "1");
     const fetch = await load(UNUSED);
     expect(guide()).toBeNull();
-    expect(fetch.mock.calls.filter(([url]) => url.startsWith("/api/duplicates"))).toEqual([]);
+    expect(fetch.mock.calls.filter(([url]) => url.startsWith("/api/decisions"))).toEqual([]);
   });
 
   it.each([

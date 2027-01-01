@@ -3368,6 +3368,20 @@ describe("the Find photos panel", () => {
     }
   });
 
+  it("opens for that link followed while the tab is already open", async () => {
+    window.location.hash = "#/orientation";
+    try {
+      serve([suspect(1)]);
+      render(<Harness />);
+      await waitFor(() => expect(card(1)).toBeTruthy());
+      expect(expanded()).toBe("false");
+      window.location.hash = "#/orientation?find";
+      await waitFor(() => expect(expanded()).toBe("true"));
+    } finally {
+      window.location.hash = "";
+    }
+  });
+
   it("keeps the user's press over a later read and a layout change", async () => {
     const server = serve([suspect(1), suspect(2)]);
     render(<Harness />);

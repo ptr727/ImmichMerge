@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -16,8 +17,9 @@ import pytest
 import replay
 import tier2
 import tier2_corpus
+import tier2_support
 from PIL import Image, ImageOps
-from support import answering, default_signals
+from support import answering, default_signals, wait_for
 
 Connect = Callable[[], psycopg.Connection[Any]]
 ROOT = Path(__file__).resolve().parent.parent
@@ -144,7 +146,7 @@ def test_a_signal_during_teardown_is_held_and_raised_afterwards(monkeypatch: pyt
 
     monkeypatch.setattr(interrupt, "received", [])
     finished: list[bool] = []
-    with pytest.raises(KeyboardInterrupt), tier2.signal_guard():
+    with pytest.raises(KeyboardInterrupt), tier2_support.signal_guard():
         os.kill(os.getpid(), signal.SIGTERM)
         finished.append(True)
     assert finished == [True]
@@ -155,9 +157,145 @@ def test_a_signal_already_recorded_is_not_raised_again(monkeypatch: pytest.Monke
     from immich_merge import interrupt
 
     monkeypatch.setattr(interrupt, "received", [signal.SIGINT])
-    with tier2.signal_guard():
+    with tier2_support.signal_guard():
         os.kill(os.getpid(), signal.SIGTERM)
     assert interrupt.received == [signal.SIGINT]
+
+
+STOPPABLE_CHILD = """
+import os, signal, subprocess, sys, time
+from pathlib import Path
+
+folder, mode = Path(sys.argv[1]), sys.argv[2]
+signal.signal(signal.SIGINT, signal.SIG_IGN if mode == "ignore" else signal.default_int_handler)
+grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+(folder / "pids").write_text(f"{os.getpid()} {grandchild.pid}")
+try:
+    if mode == "interrupt":
+        os.kill(os.getppid(), signal.SIGINT)
+    time.sleep(60)
+finally:
+    if mode == "signal-in-cleanup":
+        os.kill(os.getppid(), signal.SIGTERM)
+        time.sleep(0.5)
+    grandchild.kill()
+    grandchild.wait()
+    (folder / "cleaned").write_text("cleaned")
+"""
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def run_stoppable_child(folder: Path, mode: str, timeout: float = 3, grace: float = 10) -> None:
+    command = [sys.executable, "-c", STOPPABLE_CHILD, str(folder), mode]
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        tier2.run_child(command, cwd=folder, env=dict(os.environ), timeout=timeout, grace=grace)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def assert_none_survive(folder: Path) -> None:
+    pids = [int(pid) for pid in (folder / "pids").read_text().split()]
+    # An orphan stays visible until init reaps it.
+    for _ in range(100):
+        if not any(alive(pid) for pid in pids):
+            break
+        time.sleep(0.05)
+    assert [pid for pid in pids if alive(pid)] == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "timeout", "raised"),
+    [("sleep", 3, subprocess.TimeoutExpired), ("interrupt", 30, KeyboardInterrupt)],
+)
+def test_a_stopped_child_cleans_up_and_leaves_nothing(
+    mode: str, timeout: float, raised: type[BaseException], tmp_path: Path
+) -> None:
+    with pytest.raises(raised):
+        run_stoppable_child(tmp_path, mode, timeout=timeout)
+    assert (tmp_path / "cleaned").exists()
+    assert_none_survive(tmp_path)
+
+
+def test_a_child_that_ignores_sigint_is_killed_with_its_grandchild(tmp_path: Path) -> None:
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_stoppable_child(tmp_path, "ignore", grace=0.5)
+    assert not (tmp_path / "cleaned").exists()
+    assert_none_survive(tmp_path)
+
+
+def test_a_signal_during_the_cleanup_of_a_child_is_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from immich_merge import interrupt
+
+    monkeypatch.setattr(interrupt, "received", [])
+    with pytest.raises(KeyboardInterrupt):
+        run_stoppable_child(tmp_path, "signal-in-cleanup")
+    assert interrupt.received == [signal.SIGTERM]
+    assert (tmp_path / "cleaned").exists()
+    assert_none_survive(tmp_path)
+
+
+STAND_IN_TOOL = """
+import os, signal, sys, time
+from pathlib import Path
+
+folder, mode = Path(sys.argv[1]), sys.argv[2]
+
+def stop(*_):
+    if mode == "stopping":
+        os.kill(os.getppid(), signal.SIGINT)
+        time.sleep(0.5)
+        (folder / "cleaned").write_text("cleaned")
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, stop)
+(folder / "ready").write_text("ready")
+time.sleep(30)
+"""
+
+
+@pytest.mark.parametrize("mode", ["starting", "stopping"])
+def test_a_signal_while_the_tool_starts_or_stops_leaves_none_behind(
+    mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from immich_merge import interrupt
+
+    monkeypatch.setattr(interrupt, "received", [])
+    popen = subprocess.Popen
+    started: list[subprocess.Popen[bytes]] = []
+
+    def launch(_command: list[str], **options: Any) -> subprocess.Popen[bytes]:
+        command = [sys.executable, "-c", STAND_IN_TOOL, str(tmp_path), mode]
+        process = cast("subprocess.Popen[bytes]", popen(command, **options))
+        started.append(process)
+        if mode == "starting":
+            os.kill(os.getpid(), signal.SIGINT)
+        return process
+
+    def ready(_what: str, _condition: Callable[[], bool]) -> None:
+        wait_for((tmp_path / "ready").exists, 10, "the stand-in tool", 0.05)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(tier2_support, "settled", ready)
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt), tier2_support.running_tool("url", "key", "database", tmp_path):
+            pass
+        assert [process.poll() is not None for process in started] == [True]
+        assert (tmp_path / "cleaned").exists() == (mode == "stopping")
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        for process in started:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
 
 
 def queue(name: str, **counts: int) -> dict[str, object]:

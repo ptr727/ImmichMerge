@@ -31,9 +31,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import types
 from collections import Counter
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -102,6 +101,9 @@ SCREENSHOTS_MANIFEST = TIER2_DIR / "screenshots.json"
 SCREENSHOT_NAMES = ("pipeline", "workbench", "orientation", "duplicates")
 SCREENSHOT_SPEC = "readme.e2e.ts"
 WEBP_QUALITY = 80
+PLAYWRIGHT_CLI = "node_modules/@playwright/test/cli.js"
+# Covers the stop of the tool in running_tool, which a pytest child runs as it cleans up.
+CHILD_STOP_SECONDS = 2 * tier2_support.STOP_SECONDS
 ROTATION_FILES = ROOT / "scripts" / "rotation_bench_files.jsonl"
 ROTATION_MODEL_FILE = "fast-s224-int8.onnx"
 BROWSER_PROBE = (
@@ -642,10 +644,44 @@ def suite_environment(library: Library, state_path: Path) -> dict[str, str]:
     }
 
 
+def run_child(
+    command: list[str], *, cwd: Path, env: dict[str, str], timeout: float, grace: float = CHILD_STOP_SECONDS
+) -> int:
+    """Run a child to its exit status, and on a timeout or an interrupt let it clean up before it is killed."""
+    process: subprocess.Popen[bytes] | None = None
+    try:
+        # A raise inside Popen would leave a child that no Ctrl-C reaches, in its session of its own.
+        with tier2_support.signal_guard():
+            process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+        return process.wait(timeout)
+    finally:
+        if process is not None:
+            # A first signal can raise before the first call holds it, and the second call then stops the child.
+            try:
+                stop_child(process, grace)
+            finally:
+                stop_child(process, grace)
+
+
+def stop_child(process: subprocess.Popen[bytes], grace: float) -> None:
+    """Send one SIGINT, wait out the cleanup, then kill what is left of the child's process group."""
+    if process.returncode is not None:
+        return
+    with tier2_support.signal_guard():
+        try:
+            process.send_signal(signal.SIGINT)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(grace)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
 def run_pytest(arguments: list[str], env: dict[str, str], timeout: float) -> int:
     command = [sys.executable, "-m", "pytest", *arguments]
     log(f"pytest: {' '.join(command[3:])}")
-    return subprocess.run(command, cwd=ROOT, env=env, timeout=timeout, check=False).returncode
+    return run_child(command, cwd=ROOT, env=env, timeout=timeout)
 
 
 def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeout: float) -> int:
@@ -799,8 +835,8 @@ def take_screenshots(library: Library, shots: Screenshots, timeout: float) -> in
             "E2E_README_PAIR": ",".join((library.assets[shots.copied], library.assets[shots.copy_key])),
             "E2E_OUT": str(shots.output),
         }
-        command = ["npx", "playwright", "test", SCREENSHOT_SPEC]
-        code = subprocess.run(command, cwd=FRONTEND, env=env, timeout=timeout, check=False).returncode
+        command = ["node", PLAYWRIGHT_CLI, "test", SCREENSHOT_SPEC]
+        code = run_child(command, cwd=FRONTEND, env=env, timeout=timeout)
     if code == 0:
         compress_screenshots(shots.output)
     return code
@@ -939,7 +975,7 @@ def one_run(
         log(note)
     finally:
         try:
-            with signal_guard():
+            with tier2_support.signal_guard():
                 try:
                     stack.down()
                 except (HarnessError, subprocess.TimeoutExpired) as error:
@@ -951,33 +987,6 @@ def one_run(
                 results.append(RunResult(spec.name, what, time.monotonic() - started, code, note))
             raise
     return RunResult(spec.name, what, time.monotonic() - started, code, note)
-
-
-@contextlib.contextmanager
-def signal_guard() -> Generator[None]:
-    """Hold signals while teardown runs, then raise the first one that arrived during it.
-
-    A second Ctrl-C then cannot leave the project behind, and a first one is not lost.
-    """
-    arrived: list[int] = []
-
-    def hold(signum: int, _frame: types.FrameType | None) -> None:
-        if not arrived:
-            arrived.append(signum)
-
-    previous = {
-        sig: signal.signal(sig, hold)
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-        if signal.getsignal(sig) is not signal.SIG_IGN
-    }
-    try:
-        yield
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-    if arrived and not interrupt.received:
-        interrupt.received.append(arrived[0])
-        raise KeyboardInterrupt
 
 
 def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
