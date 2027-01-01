@@ -4738,6 +4738,33 @@ describe("correcting an answer one at a time", () => {
     expect(server.queue[0].dismiss_answer).toBe("upright");
   });
 
+  // The photo's edits move on, and another write leaves the same answer on it for the new ones.
+  const answeredElsewhere = (server: Server, to: "unclear" | "turn") => {
+    const status: SuspectStatus = to === "turn" ? "pending" : "dismissed";
+    server.queue = server.queue.map((item, n) => (n === 0 ? { ...item, edits_fingerprint: "moved", status, dismiss_answer: to === "turn" ? null : to } : item));
+    if (to === "turn") server.turns.held.push({ asset_id: id(1), turn: 90, edits_fingerprint: "moved" });
+  };
+
+  it.each<[Kind & ("unclear" | "turn")]>([["unclear"], ["turn"]])("does not count a refused correction to %s as stored by the same answer for other edits", async (to) => {
+    const server = await answeredAs("upright");
+    answeredElsewhere(server, to);
+    answer(to, "key", 2);
+    const told = `Photo 000001 was not saved. Correction failed: ${MOVED_ON} The photo changed since its card showed it, and it now holds that answer.`;
+    await waitFor(() => expect(screen.getByTestId("unsaved").querySelector("span")!.textContent).toBe(told));
+  });
+
+  it.each<[Kind & ("unclear" | "turn")]>([["unclear"], ["turn"]])("does not count a lost correction to %s as stored by the same answer for other edits", async (to) => {
+    const server = await answeredAs("upright");
+    answeredElsewhere(server, to);
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/correct") ? Promise.resolve(PROXY_REPLIES[0][1]()) : app(url, init)));
+    const reads = server.gets.length;
+    answer(to, "key", 2);
+    await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(unsaved()).toContain(`Photo 000001: Not known to be saved: ${PROXY_REPLIES[0][2]}.`);
+  });
+
   it("claims no stored answer where the list cannot be read after a failure", async () => {
     const server = await answeredAs("upright");
     failing(false, true);

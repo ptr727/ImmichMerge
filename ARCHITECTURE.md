@@ -3944,6 +3944,8 @@ After a failed correction the page reads the queue again, and claims no stored a
 It takes over the photo as read, its edits included, so a pick is made again on the picture now shown.
 A refused correction's message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
 A lost one says only that it is not known to be saved, and goes where the read shows it stored.
+A stored answer is this correction only where the photo still has the edits the card showed.
+Where the read shows the same answer for other edits, a refused correction's message says that the photo changed and now holds that answer.
 In the grid, a dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
 A queued card reads, for example, "Turn 180° queued".

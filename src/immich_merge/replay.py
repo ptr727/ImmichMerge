@@ -510,6 +510,10 @@ def _plan_dismissed_turns(
             if status == "dismissed":
                 if library.dismiss_answers.get(here_id) != answer:
                     reason = "dismissed_here"
+                elif here not in fingerprints:
+                    # The same answer, said of another picture.
+                    # A photo dismissed here is never asked to turn, so no turn will bring it there.
+                    reason = "edits_differ"
             elif here not in fingerprints:
                 if here_id in turned:
                     plan.waiting_answers.update((each,) for each in said)

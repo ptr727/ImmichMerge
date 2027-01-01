@@ -1244,15 +1244,18 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         // The reply can be lost after the server stored the answer, which only a read can tell.
         tell("The new answer may not have been saved.", { dismiss_answer: null });
         refresh();
+        // Another write can leave the same answer for other edits than the card showed, which is not this correction.
+        const same = (row: Suspect) => (row.edits_fingerprint === suspect.edits_fingerprint ? taken() : tell("The photo changed since its card showed it, and it now holds that answer.", row));
         if (typeof answer === "number") {
           // Where the turns cannot be read, nothing tells whether this one is stored.
           const held = await readTurns().catch(() => null);
           if (held === null) return;
-          if (held.turns.some((each) => each.suspect.asset_id === id && each.turn === answer)) return taken();
+          const turned = held.turns.find((each) => each.suspect.asset_id === id && each.turn === answer);
+          if (turned !== undefined) return same(turned.suspect);
         }
         const dismissed = await readRow(suspect, "dismissed");
         if (dismissed !== null) {
-          if (dismissed.dismiss_answer === answer) return taken();
+          if (dismissed.dismiss_answer === answer) return same(dismissed);
           return tell("The new answer was not saved, and the old one stands.", dismissed);
         }
         const pending = await readRow(suspect, "pending");
