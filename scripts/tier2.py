@@ -102,6 +102,9 @@ SCREENSHOTS_MANIFEST = TIER2_DIR / "screenshots.json"
 SCREENSHOT_NAMES = ("pipeline", "workbench", "orientation", "duplicates")
 SCREENSHOT_SPEC = "readme.e2e.ts"
 WEBP_QUALITY = 80
+PLAYWRIGHT_CLI = "node_modules/@playwright/test/cli.js"
+# Covers the stop of the tool in running_tool, which a pytest child runs as it cleans up.
+CHILD_STOP_SECONDS = 2 * tier2_support.STOP_SECONDS
 ROTATION_FILES = ROOT / "scripts" / "rotation_bench_files.jsonl"
 ROTATION_MODEL_FILE = "fast-s224-int8.onnx"
 BROWSER_PROBE = (
@@ -642,10 +645,44 @@ def suite_environment(library: Library, state_path: Path) -> dict[str, str]:
     }
 
 
+def run_child(
+    command: list[str], *, cwd: Path, env: dict[str, str], timeout: float, grace: float = CHILD_STOP_SECONDS
+) -> int:
+    """Run a child to its exit status, and on a timeout or an interrupt let it clean up before it is killed."""
+    process: subprocess.Popen[bytes] | None = None
+    try:
+        # A raise inside Popen would leave a child that no Ctrl-C reaches, in its session of its own.
+        with signal_guard():
+            process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+        return process.wait(timeout)
+    finally:
+        if process is not None:
+            # A first signal can raise before the first call holds it, and the second call then stops the child.
+            try:
+                stop_child(process, grace)
+            finally:
+                stop_child(process, grace)
+
+
+def stop_child(process: subprocess.Popen[bytes], grace: float) -> None:
+    """Send one SIGINT, wait out the cleanup, then kill what is left of the child's process group."""
+    if sys.platform == "win32" or process.returncode is not None:
+        return
+    with signal_guard():
+        try:
+            process.send_signal(signal.SIGINT)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(grace)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
 def run_pytest(arguments: list[str], env: dict[str, str], timeout: float) -> int:
     command = [sys.executable, "-m", "pytest", *arguments]
     log(f"pytest: {' '.join(command[3:])}")
-    return subprocess.run(command, cwd=ROOT, env=env, timeout=timeout, check=False).returncode
+    return run_child(command, cwd=ROOT, env=env, timeout=timeout)
 
 
 def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeout: float) -> int:
@@ -799,8 +836,8 @@ def take_screenshots(library: Library, shots: Screenshots, timeout: float) -> in
             "E2E_README_PAIR": ",".join((library.assets[shots.copied], library.assets[shots.copy_key])),
             "E2E_OUT": str(shots.output),
         }
-        command = ["npx", "playwright", "test", SCREENSHOT_SPEC]
-        code = subprocess.run(command, cwd=FRONTEND, env=env, timeout=timeout, check=False).returncode
+        command = ["node", PLAYWRIGHT_CLI, "test", SCREENSHOT_SPEC]
+        code = run_child(command, cwd=FRONTEND, env=env, timeout=timeout)
     if code == 0:
         compress_screenshots(shots.output)
     return code
@@ -975,9 +1012,10 @@ def signal_guard() -> Generator[None]:
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
-    if arrived and not interrupt.received:
-        interrupt.received.append(arrived[0])
-        raise KeyboardInterrupt
+        # Raised here so that an error from the block does not swallow the signal.
+        if arrived and not interrupt.received:
+            interrupt.received.append(arrived[0])
+            raise KeyboardInterrupt
 
 
 def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:

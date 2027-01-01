@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -158,6 +159,86 @@ def test_a_signal_already_recorded_is_not_raised_again(monkeypatch: pytest.Monke
     with tier2.signal_guard():
         os.kill(os.getpid(), signal.SIGTERM)
     assert interrupt.received == [signal.SIGINT]
+
+
+STOPPABLE_CHILD = """
+import os, signal, subprocess, sys, time
+from pathlib import Path
+
+folder, mode = Path(sys.argv[1]), sys.argv[2]
+signal.signal(signal.SIGINT, signal.SIG_IGN if mode == "ignore" else signal.default_int_handler)
+grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+(folder / "pids").write_text(f"{os.getpid()} {grandchild.pid}")
+try:
+    if mode == "interrupt":
+        os.kill(os.getppid(), signal.SIGINT)
+    time.sleep(60)
+finally:
+    if mode == "signal-in-cleanup":
+        os.kill(os.getppid(), signal.SIGTERM)
+        time.sleep(0.5)
+    grandchild.kill()
+    grandchild.wait()
+    (folder / "cleaned").write_text("cleaned")
+"""
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def run_stoppable_child(folder: Path, mode: str, timeout: float = 3, grace: float = 10) -> None:
+    command = [sys.executable, "-c", STOPPABLE_CHILD, str(folder), mode]
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        tier2.run_child(command, cwd=folder, env=dict(os.environ), timeout=timeout, grace=grace)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def assert_none_survive(folder: Path) -> None:
+    pids = [int(pid) for pid in (folder / "pids").read_text().split()]
+    # An orphan stays visible until init reaps it.
+    for _ in range(100):
+        if not any(alive(pid) for pid in pids):
+            break
+        time.sleep(0.05)
+    assert [pid for pid in pids if alive(pid)] == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "timeout", "raised"),
+    [("sleep", 3, subprocess.TimeoutExpired), ("interrupt", 30, KeyboardInterrupt)],
+)
+def test_a_stopped_child_cleans_up_and_leaves_nothing(
+    mode: str, timeout: float, raised: type[BaseException], tmp_path: Path
+) -> None:
+    with pytest.raises(raised):
+        run_stoppable_child(tmp_path, mode, timeout=timeout)
+    assert (tmp_path / "cleaned").exists()
+    assert_none_survive(tmp_path)
+
+
+def test_a_child_that_ignores_sigint_is_killed_with_its_grandchild(tmp_path: Path) -> None:
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_stoppable_child(tmp_path, "ignore", grace=0.5)
+    assert not (tmp_path / "cleaned").exists()
+    assert_none_survive(tmp_path)
+
+
+def test_a_signal_during_the_cleanup_of_a_child_is_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from immich_merge import interrupt
+
+    monkeypatch.setattr(interrupt, "received", [])
+    with pytest.raises(KeyboardInterrupt):
+        run_stoppable_child(tmp_path, "signal-in-cleanup")
+    assert interrupt.received == [signal.SIGTERM]
+    assert (tmp_path / "cleaned").exists()
+    assert_none_survive(tmp_path)
 
 
 def queue(name: str, **counts: int) -> dict[str, object]:
