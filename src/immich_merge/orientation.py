@@ -694,7 +694,7 @@ class Orientation:
                     ),
                     "paired": row.asset_id in partners,
                     "undo": undo.get(row.asset_id),
-                    "dismiss_answer": answered.get(row.asset_id),
+                    "dismiss_answer": answered[row.asset_id].answer if row.asset_id in answered else None,
                 }
                 for row in window
             ],
@@ -810,7 +810,7 @@ class Orientation:
         return offers
 
     def unpair(self, asset_ids: Sequence[str]) -> dict[str, Any]:
-        """Clear the pair link on both rows of each asset's pair, so a partner-fixed copy shows pending again."""
+        """Clear the pair link on both rows of each asset's pair, so a partner-fixed copy shows its own status again."""
         ids = list(dict.fromkeys(_check_ids(asset_ids)))
         changed = state.unpair(self._user, ids)
         moved = set(changed)

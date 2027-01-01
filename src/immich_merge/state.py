@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 
 from immich_merge import get_version
 
@@ -1830,7 +1830,14 @@ def _shown_detail(
     }
 
 
-def dismiss_answers(user: UserState, asset_ids: Collection[str]) -> dict[str, DismissAnswer]:
+class DismissRecord(NamedTuple):
+    """What a dismissal record holds: the answer, and the edits it was said of, which a record can lack."""
+
+    answer: DismissAnswer
+    edits_fingerprint: str | None
+
+
+def dismiss_answers(user: UserState, asset_ids: Collection[str]) -> dict[str, DismissRecord]:
     """What each photo's newest dismissal record says of it, for those whose record holds an answer.
 
     The `+` keeps the owner's index off, which would walk every record the owner has.
@@ -1841,15 +1848,16 @@ def dismiss_answers(user: UserState, asset_ids: Collection[str]) -> dict[str, Di
         return _dismiss_answers_on(conn, user.owner_id, asset_ids)
 
 
-def _dismiss_answers_on(conn: sqlite3.Connection, owner: str, asset_ids: Collection[str]) -> dict[str, DismissAnswer]:
+def _dismiss_answers_on(conn: sqlite3.Connection, owner: str, asset_ids: Collection[str]) -> dict[str, DismissRecord]:
     rows = conn.execute(
-        "SELECT json_extract(detail_json, '$.asset_id'), json_extract(detail_json, '$.answer'), MAX(id) "
+        "SELECT json_extract(detail_json, '$.asset_id'), json_extract(detail_json, '$.answer'), "
+        "json_extract(detail_json, '$.edits_fingerprint'), MAX(id) "
         "FROM decisions WHERE +owner_id = ? "
         "AND json_extract(detail_json, '$.asset_id') IN (SELECT value FROM json_each(?)) "
         "AND kind = 'turn' AND action = 'dismiss' GROUP BY 1",
         (owner, json.dumps(sorted(set(asset_ids)))),
     ).fetchall()
-    return {asset_id: answer for asset_id, answer, _ in rows if answer is not None}
+    return {asset_id: DismissRecord(answer, edits) for asset_id, answer, edits, _ in rows if answer is not None}
 
 
 def _last_answer(
@@ -2098,7 +2106,8 @@ def correct_answer(
                 return False
             own = f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH} AND bulk = 0"
             return conn.execute(own, (owner, asset_id, answer, edits_fingerprint)).fetchone() is not None
-        if _dismiss_answers_on(conn, owner, [asset_id]).get(asset_id) == answer:
+        stored = _dismiss_answers_on(conn, owner, [asset_id]).get(asset_id)
+        if stored is not None and stored.answer == answer:
             return True
         _set_status_on(conn, owner, [asset_id], "pending", client, seen, "upright", False, stamp)
         if isinstance(answer, str):

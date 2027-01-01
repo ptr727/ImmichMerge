@@ -1070,31 +1070,36 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       // The card's own accept may still be on its way, and reaches the server first.
       // A correction counts for the leave prompt from the press on, since leaving would lose it.
       const sent = own === undefined ? settled().then(() => postJson<T>(url, payload)) : sendTurnWrite([id], () => postJson<T>(url, own.body));
+      // Reads the queue again once what the request did is known or lost, and keeps the card and its focus for that read.
+      const readAfter = () => {
+        // The read that refresh() below starts, the first one to show the answered status.
+        const until = versionRef.current + 1;
+        // The card is found by its asset, since a read that landed while the request was out can have moved it.
+        const drawn = scrollEl?.querySelector<HTMLElement>(`[data-asset-id="${id}"]`);
+        if (drawn?.contains(document.activeElement)) {
+          // A second request answered before the first one's read lands joins it, and the later read decides both.
+          const cards = new Map(refocusAt.current?.cards ?? []);
+          cards.set(id, Number(drawn.dataset.index));
+          refocusAt.current = { cards, last: id, until };
+        }
+        holds.current.set(id, until);
+        refresh();
+      };
       sent
         .then(
           async (result) => {
             await onAnswer(result);
-            // The read that refresh() below starts, the first one to show the answered status.
-            const until = versionRef.current + 1;
-            // The card is found by its asset, since a read that landed while the request was out can have moved it.
-            const drawn = scrollEl?.querySelector<HTMLElement>(`[data-asset-id="${id}"]`);
-            if (drawn?.contains(document.activeElement)) {
-              // A second request answered before the first one's read lands joins it, and the later read decides both.
-              const cards = new Map(refocusAt.current?.cards ?? []);
-              cards.set(id, Number(drawn.dataset.index));
-              refocusAt.current = { cards, last: id, until };
-            }
-            holds.current.set(id, until);
-            refresh();
+            readAfter();
           },
-          (error: unknown) => {
+          async (error: unknown) => {
             if (own !== undefined) return own.failed(error);
             const text = failureText(error, "to be saved", `${action === "Restore" && single ? "Remove answer" : action} failed: ${messageOf(error)}`);
             sayFailed(id, text, from, asked);
             onWalk((previous) => failAnswer(previous, id, { text, from, save: false, unknown: isLostAnswer(error) }), sentUnder);
             if (!isLostAnswer(error)) return;
-            refresh();
-            return readBack?.();
+            // The row is read first, so a change it shows made is on the card as an answered one is before the queue is read.
+            await readBack?.();
+            readAfter();
           },
         )
         .finally(() => {
@@ -1239,15 +1244,18 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         // The reply can be lost after the server stored the answer, which only a read can tell.
         tell("The new answer may not have been saved.", { dismiss_answer: null });
         refresh();
+        // Another write can leave the same answer for other edits than the card showed, which is not this correction.
+        const same = (row: Suspect) => (row.edits_fingerprint === suspect.edits_fingerprint ? taken() : tell("The photo changed since its card showed it, and it now holds that answer.", row));
         if (typeof answer === "number") {
           // Where the turns cannot be read, nothing tells whether this one is stored.
           const held = await readTurns().catch(() => null);
           if (held === null) return;
-          if (held.turns.some((each) => each.suspect.asset_id === id && each.turn === answer)) return taken();
+          const turned = held.turns.find((each) => each.suspect.asset_id === id && each.turn === answer);
+          if (turned !== undefined) return same(turned.suspect);
         }
         const dismissed = await readRow(suspect, "dismissed");
         if (dismissed !== null) {
-          if (dismissed.dismiss_answer === answer) return taken();
+          if (dismissed.dismiss_answer === answer) return same(dismissed);
           return tell("The new answer was not saved, and the old one stands.", dismissed);
         }
         const pending = await readRow(suspect, "pending");
@@ -1318,14 +1326,35 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     (suspect: Suspect) => {
       if (refusedWhileBusy(suspect)) return;
       const id = suspect.asset_id;
-      sendForCard<UnpairResult>(id, suspect.status, "/api/orientation/unpair", "Unpair", (result) => {
-        if (result.changed.includes(id)) onWalk((previous) => patchSeen(previous, id, { status: "pending", paired: false, pair_asset_id: null }));
-        if (result.changed.includes(id)) saved(id, "unpair");
-        if (result.changed.includes(id)) say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
-        else say(suspect, "Not changed: it has no pair link now.");
-      });
+      // Without its link a photo shows pending, or dismissed where it was dismissed before, which only a read tells.
+      const readUnpaired = async () => (await readRow(suspect, "pending")) ?? (await readRow(suspect, "dismissed"));
+      const unpaired = (stored: Suspect | null) => {
+        // Pending is a guess where the row cannot be read, and the server refuses a turn for a photo still dismissed.
+        onWalk((previous) => patchSeen(previous, id, stored ?? { status: "pending", paired: false, pair_asset_id: null }));
+        saved(id, "unpair");
+        if (stored === null) say(suspect, "Unpaired.");
+        else if (stored.status === "dismissed") say(suspect, `Unpaired. It is still dismissed. ${nextStep}`);
+        else say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+      };
+      const readBack = async () => {
+        const stored = await readUnpaired();
+        if (stored !== null && !stored.paired) unpaired(stored);
+      };
+      sendForCard<UnpairResult>(
+        id,
+        suspect.status,
+        "/api/orientation/unpair",
+        "Unpair",
+        async (result) => {
+          if (result.changed.includes(id)) unpaired(await readUnpaired());
+          else say(suspect, "Not changed: it has no pair link now.");
+        },
+        undefined,
+        undefined,
+        readBack,
+      );
     },
-    [refusedWhileBusy, sendForCard, onWalk, say, saved],
+    [refusedWhileBusy, sendForCard, onWalk, say, saved, readRow, nextStep],
   );
 
   const moveTo = useCallback(

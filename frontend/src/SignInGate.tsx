@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AccountContext, type Account } from "./account";
-import { endSession, isAbort, messageOf, onSignedOut, readSession, signIn } from "./api";
+import { endSession, isAbort, isLostAnswer, messageOf, onSignedOut, readSession, signIn } from "./api";
 import { field } from "./controls";
 import { clearJsonCache } from "./hooks";
 import { AppIcon } from "./icons";
@@ -21,6 +21,14 @@ function Panel({ children }: { children: ReactNode }) {
   );
 }
 
+// A write of the session, which after a lost answer counts as made where the session read shows it.
+const changeSession = (sent: Promise<Session>, made: (session: Session) => boolean): Promise<Session> =>
+  sent.catch(async (failure: unknown) => {
+    const held = isLostAnswer(failure) ? await readSession().catch(() => null) : null;
+    if (held !== null && made(held)) return held;
+    throw failure;
+  });
+
 function SignInForm({ onSignedIn }: { onSignedIn: (session: Session) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -30,7 +38,7 @@ function SignInForm({ onSignedIn }: { onSignedIn: (session: Session) => void }) 
     event.preventDefault();
     setBusy(true);
     setError(null);
-    signIn(email.trim(), password).then(onSignedIn, (failure: unknown) => {
+    changeSession(signIn(email.trim(), password), (next) => next.signed_in).then(onSignedIn, (failure: unknown) => {
       setBusy(false);
       setError(messageOf(failure));
     });
@@ -95,7 +103,7 @@ export default function SignInGate({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    setSession(await endSession());
+    setSession(await changeSession(endSession(), (next) => next.required && !next.signed_in));
   }, []);
   const name = session?.required && session.signed_in ? (session.name ?? "") : null;
   const account = useMemo<Account | null>(() => (name === null ? null : { name, signOut }), [name, signOut]);

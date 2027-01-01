@@ -891,7 +891,7 @@ Nothing is asked where the answer is already stored here, either way round for a
 | `photo` | `not_in_library` | No photo here has both |
 | `photo`, `dismissed_turn` | `conflicting_edits` | Photos of one group want different edits, so none is applied |
 | `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
-| `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, or than this photo has |
+| `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, than this photo has, or than the dismissal here was said of |
 | `accepted_turn` | `edits_differ` | The turn was accepted of other edits than the file's photo has |
 | `photo` | `cannot_turn` | The photo cannot be turned: it is not admitted, it or its partner shows fixed, or the plan turns its partner |
 | `dismissed_turn` | `cannot_turn` | The dismissal cannot be asked: the photo or its partner shows fixed, or it is neither queued nor admitted |
@@ -1809,9 +1809,8 @@ A 502 after a change was sent to Immich does not, and neither does a 500.
 A write's answer is lost where a proxy replies, no answer comes, or the body cannot be read.
 Its outcome is then not known.
 The page says that it is not known, and reads the current run or the stored state again where it has a read.
-Where that read shows a stored change was made, the page says nothing.
-Apply on the settings page is the exception, and says what an answered apply says.
-Immich's settings read as written show its lines with what to run afterwards, and this tool's settings show that they were saved.
+Where that read shows a stored change was made, the warning that it is not known goes.
+The page then shows the change as it does for an answered write, with any line an answered write has.
 A start whose answer was lost follows the current run where that is the run asked for.
 Everything the start sent has to match, as far as the run's document holds it.
 A merge matches by its anchor, its people and faces, the name, the hiding, and the mode.
@@ -3738,10 +3737,10 @@ A schedule also runs the duplicate scan, the two smart search presets, and the r
   A pair where neither copy could take a proposed turn fetches no thumbnail.
   One scan runs at a time, and a second answers 409.
   While one copy has a fix, its partner shows as `partner fixed`, another status read rather than stored, and cannot be accepted.
-  Undoing that fix returns the partner to `pending`, since nothing was written to its row.
+  Undoing that fix returns the partner to the status its own row holds, `pending` or `dismissed`, since nothing was written to its row.
   Where both copies are wrong, the partner's card offers Unpair, which clears the pair link on both rows.
   It also clears a turn the duplicate scan proposed, since that turn was the one that matched the partner before its fix.
-  The partner then shows `pending` and can be accepted.
+  The partner then shows `pending` and can be accepted, or `dismissed` where it was dismissed before, and is then restored first.
   A later scan links the two again only where their recorded sizes are still swapped.
 - **Smart search.**
   The user enters a prompt, or picks one of the presets "a photo rotated sideways" and "an upside-down photo", with a result limit up to 1000.
@@ -3945,6 +3944,8 @@ After a failed correction the page reads the queue again, and claims no stored a
 It takes over the photo as read, its edits included, so a pick is made again on the picture now shown.
 A refused correction's message then says that the new answer was not saved and the old one stands, unless the read shows it stored.
 A lost one says only that it is not known to be saved, and goes where the read shows it stored.
+A stored answer is this correction only where the photo still has the edits the card showed.
+Where the read shows the same answer for other edits, a refused correction's message says that the photo changed and now holds that answer.
 In the grid, a dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
 A queued card reads, for example, "Turn 180° queued".
