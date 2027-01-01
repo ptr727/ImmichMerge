@@ -63,6 +63,9 @@ test("README screenshots", async ({ page }) => {
   for (let index = 0; index < picked; index += 1) await cards(page).nth(index).click();
   await expect(page.getByTestId("selected-count")).toContainText(`${picked}`);
   await expect(page.getByRole("button", { name: /^Merge/ })).toBeEnabled();
+  // The inspector shows these only once its own reads have answered, which the image check cannot see.
+  await expect(page.getByRole("img", { name: "Source photo" })).toBeVisible();
+  await expect(page.getByTestId("photo-boxes")).toBeVisible();
   await take(page, "workbench");
 
   await scan(page, "/api/orientation/rotation", "/api/orientation/rotation");

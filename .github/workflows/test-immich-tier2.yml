@@ -89,8 +89,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/immich-people-merge/tier2-corpus
-          key: tier2-corpus-screenshots-${{ hashFiles('tests/tier2/screenshots.json', 'scripts/rotation_bench_files.jsonl') }}
-          restore-keys: tier2-corpus-
+          key: tier2-screenshots-${{ hashFiles('tests/tier2/screenshots.json', 'scripts/rotation_bench_files.jsonl') }}
+          restore-keys: |
+            tier2-screenshots-
+            tier2-corpus-
       - name: Take screenshots step
         run: |
           set -Eeuo pipefail

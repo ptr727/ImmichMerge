@@ -80,7 +80,7 @@ The example publishes the port on loopback only, with [sign-in][sign-in] off.
 Under **Check setup**, fix each item marked **Fail**.
 The **Status** page lists every item, with a fix where one is known.
 
-![The Pipeline page: the setup check is ready, and each step is listed with its outstanding work.][screenshot-pipeline]
+![The Pipeline page: the first four steps, from the setup check to fixing orientation, each marked Ready.][screenshot-pipeline]
 
 The photos in these screenshots are from NASA, which is not affiliated with this project.
 
