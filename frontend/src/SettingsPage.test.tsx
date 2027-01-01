@@ -363,7 +363,7 @@ describe("Settings page", () => {
 
   it.each(PROXY_REPLIES)("says nothing after %s where the write switch reads as sent", async (_name, reply) => {
     let on = false;
-    const calls = stub(document_(), { "GET /api/settings": () => ({ body: { ...status.settings, allow_immich_config_writes: on } }) });
+    const calls = stub(document_(), { "GET /api/status": () => ({ body: { ...status, settings: { ...status.settings, allow_immich_config_writes: on } } }) });
     answeredByProxy("PUT", "/api/settings", reply, () => (on = !status.settings.allow_immich_config_writes));
     openSettings();
     fireEvent.click(await screen.findByLabelText("Allow this tool to change Immich settings"));
@@ -373,7 +373,7 @@ describe("Settings page", () => {
 
   it.each(PROXY_REPLIES)("counts this tool's edits as saved after %s where they read as sent", async (_name, reply) => {
     let chunk = status.settings.merge_chunk_size;
-    stub(document_(), { "GET /api/settings": () => ({ body: { ...status.settings, merge_chunk_size: chunk } }) });
+    stub(document_(), { "GET /api/status": () => ({ body: { ...status, settings: { ...status.settings, merge_chunk_size: chunk } } }) });
     answeredByProxy("PUT", "/api/settings", reply, () => (chunk = 100));
     openSettings();
     await screen.findByRole("heading", { name: "Merge chunk size" });
@@ -383,7 +383,7 @@ describe("Settings page", () => {
     expect(screen.queryByText(/not known/i)).toBeNull();
   });
 
-  it.each(PROXY_REPLIES)("says nothing after %s where Immich reads as an apply sent", async (_name, reply) => {
+  it.each(PROXY_REPLIES)("lists after %s what was applied where Immich reads as an apply sent", async (_name, reply) => {
     let applied = false;
     const doc = document_();
     const written = { ...doc, settings: doc.settings.map((setting) => (setting.key === FACES ? { ...setting, value: 5 } : setting)) };
@@ -401,6 +401,8 @@ describe("Settings page", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Discard" })).toBeNull());
     expect(calls.filter((c) => c.key === "GET /api/face-settings").length).toBeGreaterThan(1);
     expect(screen.queryByText(/not known/i)).toBeNull();
+    const line = screen.getByText(/What to run afterwards:/).closest("li") as HTMLElement;
+    expect(line.textContent).toBe(`Applied ${FACES}: 3 -> 5. What to run afterwards: Run it again.`);
   });
 
   it.each(PROXY_REPLIES)("says after %s that this tool's edits are not known to be saved", async (_name, reply, reason) => {

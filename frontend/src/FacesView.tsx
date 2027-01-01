@@ -235,9 +235,13 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
           const storedAt = sent();
           setOverrides((previous) => new Map([...previous, ...chunk.filter((id) => generations.get(id) === taken.get(id)).map((id) => [id, { value, storedAt, personId }] as const)]));
         } catch (failure) {
-          const rest = ids.slice(start).filter((id) => generations.get(id) === taken.get(id));
+          // The faces no later press has taken over, worked out again after the read, which such a press can overtake.
+          const standing = () => ids.slice(start).filter((id) => generations.get(id) === taken.get(id));
+          const asked = standing();
           // After a lost answer only a read says what is stored.
-          if (isLostAnswer(failure) && rest.length > 0 && (await confirmedAs(rest, value))) {
+          const held = isLostAnswer(failure) && asked.length > 0 && (await confirmedAs(asked, value));
+          const rest = standing();
+          if (held) {
             const storedAt = sent();
             setOverrides((previous) => new Map([...previous, ...rest.map((id) => [id, { value, storedAt, personId }] as const)]));
             break;

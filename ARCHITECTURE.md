@@ -1810,6 +1810,7 @@ A write's answer is lost where a proxy replies, no answer comes, or the body can
 Its outcome is then not known.
 The page says that it is not known, and reads the current run or the stored state again where it has a read.
 Where that read shows a stored change was made, the page says nothing.
+An Immich apply read as written is the exception, and shows the lines of an answered apply with what to run afterwards.
 A start whose answer was lost follows the current run where that is the run asked for.
 Everything the start sent has to match, as far as the run's document holds it.
 A merge matches by its anchor, its people and faces, the name, the hiding, and the mode.
@@ -1819,8 +1820,8 @@ An apply matches by each photo's turn and edits, an orientation undo by its phot
 An undo of a merge or a move matches by the run it undoes.
 Otherwise the page says that it is not known whether the run started, and names any other active run.
 It also says where to check before another try.
-That is the recent runs, and for an apply or orientation undo the Fixed photos list, which the page reads again.
-Fixed photos never lists a dry run.
+That is the recent runs, and for a live apply or orientation undo the Fixed photos list, which the page reads again.
+Fixed photos never lists a dry run, and a lost one is said to change nothing and to be safe to start again.
 
 | Route | Answer |
 | --- | --- |
@@ -3887,7 +3888,8 @@ A failed scan stands first on that line, and the running scans and the notes are
 The grid's note is a small box in its bottom corner, which takes its own presses, so none reaches a card under it.
 It has a Close button, and goes by itself after six seconds, but not while the pointer or the focus is on it.
 No error is told there alone.
-An answer that was not stored is listed as a message until that photo's answer is saved, or the user closes it.
+An answer that was not stored, or is not known to be, is listed as a message.
+It stays until that photo's answer is saved, or the user closes it.
 A read that lists the photo with another status adds that status to the message.
 A retry leaves the message where it is, and it says that it is trying again.
 A restore or an unpair that succeeds ends only its own failure.
@@ -4758,7 +4760,7 @@ In a full grid it takes the place of the first answered card that has no save un
 Where there is no such card it comes on top as card 21, in place of an earlier card 21, so no other card moves.
 An answered card otherwise stays with its answer, can be changed, and leaves at **Show more pairs** or a reload.
 The bar under the grid has one height, so nothing in it moves a card.
-Its one line holds a message, and counts the answers not saved, which **Show that pair** goes through.
+Its one line holds a message, and counts the answers to check, which **Show that pair** goes through.
 A message from a refused press lasts four seconds, or until a press is taken.
 Where the bar is narrow, the progress meter is left out and its count stays.
 There is no selection and no bulk answer.

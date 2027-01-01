@@ -132,7 +132,7 @@ export function useStore(): StoreState {
       .catch((error: unknown) => {
         // A 409 means the load already ended, which the poll shows.
         if (error instanceof ApiError && error.status === 409) return;
-        if (isLostAnswer(error)) setCancelSent(false);
+        setCancelSent(false);
         setCancelError(failureText(error, "whether the stop arrived"));
       });
   }, []);

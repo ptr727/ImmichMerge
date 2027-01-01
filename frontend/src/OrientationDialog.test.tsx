@@ -307,6 +307,15 @@ describe("EditConfirm", () => {
       expect(onLost).toHaveBeenCalledOnce();
     });
 
+    it.each(PROXY_REPLIES)("says after %s that a lost dry run can be started again", async (_name, reply, reason) => {
+      serve(() => null);
+      proxied((url) => url === "/api/orientation/apply", reply);
+      render(<EditConfirm request={applying(suspect(1), suspect(2))} status={status({ dryRun: true })} turns={turns} onStarted={vi.fn()} onCancel={vi.fn()} />);
+      const simulate = await screen.findByRole("button", { name: "Simulate 2 turns" });
+      await act(async () => fireEvent.click(simulate));
+      await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe(`Not known whether the apply run started: ${reason}. This was a dry run, which changes nothing in Immich, so it can be started again.`));
+    });
+
     it.each<[string, Partial<OrientationRun>]>([
       ["another turn", { items: [sent(1), sent(2, { turn: 180 })] }],
       ["other edits", { items: [sent(1), sent(2, { edits_fingerprint: "fp-other" })] }],

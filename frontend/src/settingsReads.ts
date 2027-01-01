@@ -1,11 +1,11 @@
 // What a read shows of a settings write whose answer was lost.
 import { getJson } from "./api";
-import type { FaceSettingsDocument, Settings } from "./types";
+import type { FaceSettingsDocument, Status } from "./types";
 
 // Whether this tool's settings read with every value sent, and false where they cannot be read.
 export const toolHolds = (sent: Record<string, unknown>): Promise<boolean> =>
-  getJson<Settings>("/api/settings")
-    .then((stored) => Object.entries(sent).every(([key, value]) => (stored as unknown as Record<string, unknown>)[key] === value))
+  getJson<Status>("/api/status")
+    .then(({ settings }) => Object.entries(sent).every(([key, value]) => (settings as unknown as Record<string, unknown>)[key] === value))
     .catch(() => false);
 
 // Whether Immich's settings read with every value sent, and false where they cannot be read.

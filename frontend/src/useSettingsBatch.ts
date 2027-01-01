@@ -123,8 +123,6 @@ export function useSettingsBatch(
     setBusy(true);
     setError(null);
     const written: BatchResult[] = [];
-    // The keys a read shows as written although their answer was lost.
-    let held: string[] = [];
     try {
       if (confirmed !== null) {
         try {
@@ -136,8 +134,9 @@ export function useSettingsBatch(
         } catch (e) {
           setReview(null);
           // A lost answer may still have written, which only a read can tell.
-          if (isLostAnswer(e) && (await immichHolds(confirmed.requests))) held = confirmed.requests.map((request) => request.key);
-          else {
+          if (isLostAnswer(e) && (await immichHolds(confirmed.requests))) {
+            written.push(...confirmed.preview.changes.map((change): BatchResult => ({ ...change, change_id: null, status: "verified", error: null })));
+          } else {
             setError(failureText(e, "to be saved", e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was written. Review the changes again.` : messageOf(e)));
             // The page reads Immich again before the next Apply.
             onWritten();
@@ -163,7 +162,6 @@ export function useSettingsBatch(
       // One that failed or was not attempted stays pending, with its reason.
       setDrafts((previous) => {
         const next = { ...previous };
-        for (const key of held) delete next[key];
         for (const result of written) if (result.status === "verified" || result.status === "unverified") delete next[result.key];
         if (toolApplied) for (const key of Object.keys(next)) if (TOOL_KEYS.has(key)) delete next[key];
         return next;

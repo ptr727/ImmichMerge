@@ -285,6 +285,19 @@ describe("Workbench while the store loads", () => {
     expect(screen.getByTestId("store-panel").textContent).not.toContain("stop arrived");
   });
 
+  it("says why a stop was refused and takes the press again", async () => {
+    const loading: StoreStatus = { ...store, state: "loading", faces: 0, expected_faces: 321 };
+    serve({ people: {}, candidates: {}, stores: [loading, loading, loading, loading] });
+    const app = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/store/cancel" ? Promise.resolve({ headers: FROM_APP, ok: false, status: 500, text: () => Promise.resolve('{"detail":"The load cannot be stopped"}') }) : app(url, init),
+    );
+    render(<Workbench status={status} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect((await screen.findByTestId("cancel-error")).textContent).toBe("The load cannot be stopped");
+    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("estimates the faces from the load's own count, not the Status page's face count", async () => {
     const loading: StoreStatus = { ...store, state: "loading", faces: 0, expected_faces: 321 };
     serve({ people: {}, candidates: {}, stores: [loading, loading] });

@@ -232,9 +232,10 @@ export function EditConfirm({ request, status, turns, onStarted, onLost, onCance
         const sent = sentItems.get(item.asset_id);
         return sent === null || (sent !== undefined && item.turn === sent.turn && item.edits_fingerprint === sent.edits_fingerprint);
       });
+    const check = mode?.dryRun === true ? "This was a dry run, which changes nothing in Immich, so it can be started again." : "Check Fixed photos before you try again.";
     const started = turns
       .settled()
-      .then(() => followStart(postJson<OrientationRun>(`/api/orientation/${request.kind}`, requestBody(request)), `the ${request.kind} run`, asked, (run) => slotRefusal(run, onStarted).text, "Check Fixed photos before you try again."));
+      .then(() => followStart(postJson<OrientationRun>(`/api/orientation/${request.kind}`, requestBody(request)), `the ${request.kind} run`, asked, (run) => slotRefusal(run, onStarted).text, check));
     started.then(onStarted, (error: unknown) => {
       void turns.read();
       if (error instanceof ApiError && error.status === 409) {

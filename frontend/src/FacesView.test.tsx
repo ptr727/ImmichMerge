@@ -1830,6 +1830,42 @@ describe("a confirmation whose answer is lost", () => {
     expect(document.body.textContent).not.toContain("not known");
   });
 
+  it.each([
+    ["shows the first answer stored", true],
+    ["shows it not stored", false],
+  ])("keeps a press made while the read after a lost answer is under way, where the read %s", async (_name, stored) => {
+    await open({ faces: [face("f1", 0.9), face("f2", 0.8, true)] });
+    fireEvent.click(screen.getByRole("button", { name: "1 confirmed" }));
+    await waitFor(() => expect(cards()).toEqual(["f1", "f2"]));
+    const app = globalThis.fetch;
+    const read = deferred();
+    let reading = false;
+    let cleared = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/confirmations") return stored ? app(url, init).then(PROXY_REPLIES[0][1]) : Promise.resolve(PROXY_REPLIES[0][1]());
+      // The take back is sent and never answered, so the page shows what the press left.
+      if (url === "/api/confirmations/clear") {
+        cleared += 1;
+        return new Promise(() => {});
+      }
+      if (url.includes("limit=5000")) {
+        reading = true;
+        return read.promise.then(() => app(url, init));
+      }
+      return app(url, init);
+    });
+    press("ArrowRight", true);
+    press("c");
+    await waitFor(() => expect(reading).toBe(true));
+    press("c");
+    expect(card("f1").getAttribute("data-confirmed")).toBe("false");
+    press("Escape");
+    await act(async () => read.release());
+    await waitFor(() => expect(cleared).toBe(1));
+    expect(card("f1").getAttribute("data-confirmed")).toBe("false");
+    expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
+  });
+
   it.each(PROXY_REPLIES)("says after %s that the answer is not known to be saved", async (_name, reply, reason) => {
     await open({ faces: FACES() });
     proxied((url) => url === "/api/confirmations", reply);
