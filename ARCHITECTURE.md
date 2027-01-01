@@ -3273,6 +3273,21 @@ It is torn down after the run.
   The weekly run finds a break that a changed image brings within a week.
   It does not notice a photo removed from Wikimedia while a cache still holds it.
 
+**README screenshots:**
+
+- `uv run python scripts/tier2.py --screenshots "<directory>"` prepares one library on the highest tested version at minimum faces 1.
+  It runs no test, starts the tool, and runs `frontend/e2e/readme.e2e.ts`, which writes a PNG of each picture.
+  The driver writes a WebP copy beside each, and the README shows those from `docs/images/`.
+- `tests/tier2/screenshots.json` is a manifest of its own, so the suite's corpus does not change.
+  Its portraits are corpus entries that show no name tag and no large NASA logo, and its people have neutral names.
+  Its places are NASA photos with no person in them.
+  It names the place that is uploaded turned, and the one that is uploaded a second time as an edited copy.
+  It also sets a stricter recognition distance than the suite's, so that a named person has several candidates.
+- The driver refuses to start a container without `frontend/dist` and a browser that starts.
+  It takes the rotation model by its row in `scripts/rotation_bench_files.jsonl`.
+- The `screenshots` job of `.github/workflows/test-immich-tier2.yml` runs the same and uploads the pictures.
+  A dispatch with `screenshots_only` skips the suite.
+
 ### Tier 3: A Disposable Copy of a Real Library, Dry-Run
 
 The tool runs against a disposable copy of a real library, for example a filesystem snapshot clone of the Immich database and media.
@@ -3580,7 +3595,7 @@ The README explains the settings below, what each does to the data, and the reas
   Document the key permissions it adds, and that the tool starts a face detection job only for assets it fixed.
 - **Scripts:** one full pass over the HTTP API with `curl`, each command run against the stub server before it is committed.
   Document `openapi.json` and its version, how to turn `dry_run` and the scheduled scan off, and what the API asks for with sign-in off and on.
-- **Screenshots** from the synthetic corpus only.
+- **Screenshots** from the synthetic corpus and from public-domain NASA photos only.
 
 ## 14. Orientation Tab
 

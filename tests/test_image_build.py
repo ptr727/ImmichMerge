@@ -10,6 +10,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from immich_merge.rotation_model import REVISION
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,10 +70,11 @@ def test_the_dockerfile_node_major_is_an_lts_line() -> None:
     assert int(node_major) % 2 == 0, f"Docker/Dockerfile builds on Node {node_major}, an odd major that is never LTS"
 
 
-def test_the_workflow_node_major_matches_the_dockerfile() -> None:
+@pytest.mark.parametrize("workflow", ["test-frontend-task.yml", "test-immich-tier2.yml"])
+def test_the_workflow_node_major_matches_the_dockerfile(workflow: str) -> None:
     _, node_major = dockerfile_pins()
-    text = read(".github/workflows/test-frontend-task.yml")
-    assert only_match(r"^\s*node-version:\s*'?(\d+)'?\s*$", text, "test-frontend-task.yml") == node_major
+    text = read(f".github/workflows/{workflow}")
+    assert only_match(r"^\s*node-version:\s*'?(\d+)'?\s*$", text, workflow) == node_major
 
 
 def test_a_publish_needs_the_unfiltered_frontend_checks() -> None:

@@ -1,7 +1,11 @@
 """What the Tier 2 tests share beside their fixtures: the prepared Immich, its waits, and calls to a running tool."""
 
+import contextlib
+import os
+import subprocess
+import sys
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -11,12 +15,13 @@ import numpy as np
 import psycopg
 from numpy.typing import NDArray
 from PIL import Image
-from support import run_end, wait_for
+from support import free_port, isolated_environment, run_end, wait_for
 
 TIER2 = Path(__file__).parent / "tier2"
 WAIT_SECONDS = 120.0
 WAIT_INTERVAL = 0.5
 COMPARE_EDGE = 64
+STOP_SECONDS = 30
 STORE_FACES = (
     'SELECT face.id::text, face."assetId"::text, face."personGroupId"::text, face."boundingBoxX1", '
     'face."boundingBoxY1", face."boundingBoxX2", face."boundingBoxY2", face."imageWidth", face."imageHeight" '
@@ -107,6 +112,49 @@ def finished(get: Callable[[str], dict[str, Any] | None], run_id: str) -> dict[s
 def settled(what: str, condition: Callable[[], bool]) -> None:
     """Wait for something the tool or Immich does in the background, for as long as a real Immich may take."""
     wait_for(condition, WAIT_SECONDS, what, WAIT_INTERVAL)
+
+
+@contextlib.contextmanager
+def running_tool(
+    url: str, api_key: str, database_url: str, folder: Path, extra: Mapping[str, str] | None = None
+) -> Generator[httpx.Client]:
+    """The tool as its own process, configured as a deployment is, with its scheduled scans off."""
+    port = free_port()
+    environment = {
+        **isolated_environment(os.environ, folder),
+        "IMMICH_URL": url,
+        "IMMICH_API_KEY": api_key,
+        "IMMICH_ADMIN_API_KEY": api_key,
+        "DATABASE_URL": database_url,
+        "IMMICHMERGE_PORT": str(port),
+        "IMMICHMERGE_SCAN_INTERVAL": "0",
+        **(extra or {}),
+    }
+    log = folder / "tool.log"
+    with log.open("wb") as output:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "immich_merge"], env=environment, stdout=output, stderr=subprocess.STDOUT
+        )
+    try:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=60) as client:
+
+            def answers() -> bool:
+                assert process.poll() is None, log.read_text()
+                try:
+                    return client.get("/healthz").is_success
+                except httpx.TransportError:
+                    return False
+
+            settled("the tool answering", answers)
+            yield client
+    finally:
+        process.terminate()
+        try:
+            process.wait(STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        print(log.read_text())
 
 
 def pixels(image: Image.Image) -> NDArray[np.float64]:

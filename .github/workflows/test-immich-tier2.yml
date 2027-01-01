@@ -3,10 +3,16 @@ name: Test Immich Tier 2 action
 # Runs the Tier 2 suite against a disposable real Immich, once per supported version.
 # The driver scripts/tier2.py starts a Compose project of its own for each version and minimum-faces setting and removes it afterwards.
 # The runner is discarded after the run, so the driver's own teardown is the only cleanup this workflow needs.
+# The screenshots job makes the README screenshots from one such Immich, and uploads them.
 # It never runs on push or pull request, since each run downloads the machine learning models and takes minutes.
 # Section 8 "Tier 2" of ARCHITECTURE.md describes the procedure and the version matrix.
 on:
   workflow_dispatch:
+    inputs:
+      screenshots_only:
+        description: Make the README screenshots and skip the suite
+        type: boolean
+        default: false
   schedule:
     - cron: '0 4 * * MON'
 
@@ -21,6 +27,7 @@ jobs:
   # Add a version here and to tests/tier2/versions.json together.
   tier2:
     name: Tier 2 Immich ${{ matrix.immich }} job
+    if: ${{ !inputs.screenshots_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -50,3 +57,53 @@ jobs:
           set -Eeuo pipefail
           uv sync --locked
           uv run python scripts/tier2.py --version "$IMMICH_VERSION"
+
+  screenshots:
+    name: README screenshots job
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup uv step
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Setup Node step
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The major the Dockerfile's frontend stage builds with.
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build frontend step
+        working-directory: frontend
+        run: |
+          set -Eeuo pipefail
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Cache corpus step
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/immich-people-merge/tier2-corpus
+          key: tier2-screenshots-${{ hashFiles('tests/tier2/screenshots.json', 'scripts/rotation_bench_files.jsonl') }}
+          restore-keys: |
+            tier2-screenshots-
+            tier2-corpus-
+      - name: Take screenshots step
+        run: |
+          set -Eeuo pipefail
+          uv sync --locked
+          uv run python scripts/tier2.py --screenshots "$RUNNER_TEMP/screenshots"
+      - name: Upload screenshots step
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readme-screenshots
+          path: |
+            ${{ runner.temp }}/screenshots/*.png
+            ${{ runner.temp }}/screenshots/*.webp
+          if-no-files-found: error
+          retention-days: 1

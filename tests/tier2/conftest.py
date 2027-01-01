@@ -13,8 +13,6 @@ Every test here is marked `tier2` and is skipped unless the driver's environment
 
 import json
 import os
-import subprocess
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -22,15 +20,13 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from support import free_port, isolated_environment
-from tier2_support import Tier2, settled
+from tier2_support import Tier2, running_tool
 
 from immich_merge.immich_client import ImmichClient
 from immich_merge.postgres_source import PostgresSource
 from immich_merge.workbench import Workbench
 
 HERE = Path(__file__).parent
-STOP_SECONDS = 30
 REQUIRED = (
     "IMMICHMERGE_TEST_IMMICH_URL",
     "IMMICHMERGE_TEST_API_KEY",
@@ -103,38 +99,5 @@ def workbench(tier2: Tier2) -> Workbench:
 @pytest.fixture
 def tool(tier2: Tier2, tmp_path: Path) -> Iterator[httpx.Client]:
     """The tool as its own process, configured as a deployment is, with its scheduled scans off."""
-    port = free_port()
-    environment = {
-        **isolated_environment(os.environ, tmp_path),
-        "IMMICH_URL": tier2.url,
-        "IMMICH_API_KEY": tier2.api_key,
-        "IMMICH_ADMIN_API_KEY": tier2.api_key,
-        "DATABASE_URL": tier2.database_url,
-        "IMMICHMERGE_PORT": str(port),
-        "IMMICHMERGE_SCAN_INTERVAL": "0",
-    }
-    log = tmp_path / "tool.log"
-    with log.open("wb") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "immich_merge"], env=environment, stdout=output, stderr=subprocess.STDOUT
-        )
-    try:
-        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=60) as client:
-
-            def answers() -> bool:
-                assert process.poll() is None, log.read_text()
-                try:
-                    return client.get("/healthz").is_success
-                except httpx.TransportError:
-                    return False
-
-            settled("the tool answering", answers)
-            yield client
-    finally:
-        process.terminate()
-        try:
-            process.wait(STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        print(log.read_text())
+    with running_tool(tier2.url, tier2.api_key, tier2.database_url, tmp_path) as client:
+        yield client

@@ -55,6 +55,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Adds a **System** theme that follows the browser's light or dark preference, and an app icon and favicon.
   - Refuses to dismiss a photo on the Orientation tab that changed since its card showed it, and reads it again. A script's dismissal now names each photo's `edits_fingerprint`, in API version 24.
   - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
+  - Shows screenshots in the README, which a script makes from NASA photos on a disposable Immich.
 
 - Version 0.2:
   - Supports Immich 4.0.0 only, and drops support for Immich 3.x.
