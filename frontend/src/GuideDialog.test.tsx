@@ -118,6 +118,17 @@ describe("the guide's steps", () => {
     await openByButton();
     for (const number of [1, 2, 4, 5]) expect(within(step(number)).queryByText(/done/i)).toBeNull();
   });
+
+  it.each([
+    ["carries ?find where no scan has found a photo", 0, "#/orientation?find"],
+    ["lacks ?find where a scan has found one", 1, "#/orientation"],
+  ])("has a link to Orientation that %s", async (_name, found, href) => {
+    const page = suspects();
+    const fetch = serve({ "/api/orientation/suspects": { ...page, counts: { ...page.counts, source: { duplicate: found } } } });
+    await openByButton();
+    expect(fetch.mock.calls.some(([url]) => url.startsWith("/api/orientation/suspects"))).toBe(true);
+    await waitFor(() => expect(within(step(3)).getByRole("link", { name: "Open Orientation" }).getAttribute("href")).toBe(href));
+  });
 });
 
 describe("opening by itself", () => {
