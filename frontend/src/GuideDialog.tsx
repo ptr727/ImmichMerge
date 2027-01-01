@@ -100,7 +100,7 @@ export default function GuideDialog({ status, onClose }: Props) {
       <p>
         ImmichMerge starts in dry run and changes nothing in Immich until you turn dry run off, except through <strong>Grant missing permissions</strong> and the Settings page.
       </p>
-      <p>An undo recreates the people a live merge deleted, under new ids.</p>
+      <p>An undo recreates the people a live merge deleted, under new ids, so old links and shares do not follow. Faces you since moved or deleted are not put back.</p>
       <ol className="space-y-4">
         <Step number={1} title="Check the setup" done={setup === undefined ? null : setup.state === "ready"} href="#/" link="Open Pipeline" onLeave={onClose}>
           <p className="text-muted">Under Check setup, fix each item marked Fail.</p>
