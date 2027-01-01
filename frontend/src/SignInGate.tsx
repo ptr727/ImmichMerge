@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AccountContext, type Account } from "./account";
-import { endSession, isAbort, isLostAnswer, messageOf, onSignedOut, readSession, signIn } from "./api";
+import { endSession, failureText, isAbort, isLostAnswer, messageOf, onSignedOut, readSession, signIn } from "./api";
 import { field } from "./controls";
 import { clearJsonCache } from "./hooks";
 import { AppIcon } from "./icons";
@@ -40,7 +40,7 @@ function SignInForm({ onSignedIn }: { onSignedIn: (session: Session) => void }) 
     setError(null);
     changeSession(signIn(email.trim(), password), (next) => next.signed_in).then(onSignedIn, (failure: unknown) => {
       setBusy(false);
-      setError(messageOf(failure));
+      setError(failureText(failure, "whether you were signed in"));
     });
   };
   return (

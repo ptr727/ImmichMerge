@@ -547,7 +547,8 @@ Right then goes to a photo that still waits, if there is one.
 Where the photo was dismissed already with another answer, the page says which, and you can correct it from there.
 Where a correction fails, the page names the photo and reads the list again.
 Where the correction was refused, it then says that the new answer was not saved and the old one stands.
-Where its answer was lost, it says only that it is not known to be saved, and nothing where the read shows it stored.
+Where its answer was lost, it says only that it is not known to be saved.
+Where the list shows it stored after all, the page shows it as saved.
 When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
 Under **Pending**, the list ends only when no photo waits for an answer.
 A photo whose accepted turn was dropped waits again, so it comes up as a passed one does.
