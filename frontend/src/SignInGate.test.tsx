@@ -157,13 +157,13 @@ describe("sign-in", () => {
     expect(screen.queryByLabelText("Password")).toBeNull();
   });
 
-  it("shows the status of a proxy's reply to a sign-in, and keeps the form", async () => {
+  it("says that a sign-in is not known where a proxy answers the session read too, and keeps the form", async () => {
     serve(signedOut);
     show();
     await screen.findByLabelText("Email");
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { status: 200 }))));
     await submit(password);
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("answered HTTP 200"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Not known whether you were signed in: something between this page and the tool answered HTTP 200."));
     expect(pages()).toBeNull();
   });
 
@@ -235,6 +235,16 @@ describe("sign-in", () => {
     answeredByProxy("/api/session", reply, true);
     await submit(password);
     await waitFor(() => expect(pages()).toBeTruthy());
+  });
+
+  it.each(PROXY_REPLIES)("says after %s that a sign-in is not known where the session still shows signed out", async (_name, reply, reason) => {
+    serve(signedOut);
+    show();
+    await screen.findByLabelText("Email");
+    answeredByProxy("/api/session", reply, false);
+    await submit(password);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(`Not known whether you were signed in: ${reason}.`));
+    expect(pages()).toBeNull();
   });
 
   it("offers a retry where the session cannot be read", async () => {
