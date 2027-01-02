@@ -3206,11 +3206,14 @@ A disposable Compose project (Immich server, machine learning, Postgres, Redis a
 It is torn down after the run.
 
 - **Corpus:** the photos in git, plus a manifest listing each one's source, SHA-256, license, and identity label.
-  Most are portraits and crew photos of NASA and ESA astronauts, all taken by NASA but one.
+  Most are portraits and crew photos of NASA and ESA astronauts, and one person is a NASA mathematician.
+  NASA published all but one.
   They are United States government works, with many photos per person across years, and group shots.
   The implementer confirms each image's license and records it.
-  Nobody who held or ran for a political office is in them, and no photo is otherwise political.
-  The maintainer set that rule on 2027-01-01, and it holds for an astronaut who later did.
+  Nobody in them may have held or run for a political office, taken a presidential appointment, or publicly endorsed a candidate.
+  No photo may be political in any other way.
+  The maintainer set that rule on 2027-01-01, and it holds for what an astronaut did after flying, and for everyone in a group shot.
+  So well-known astronauts are left out, and a new person is searched for such ties before a photo is added.
   ESA's own photos are left out, since its terms limit most of them to educational, editorial, or informational use.
 - **Procedure:** upload through the API and wait for detection and recognition at a strict distance so people over-split.
   Then name one cluster per identity and run the tool against it.
@@ -3239,11 +3242,11 @@ It is torn down after the run.
 - `uv run python scripts/tier2.py` runs every version in `tests/tier2/versions.json` at minimum recognized faces 1 and 3.
   `--version`, `--min-faces`, and the four `--*-timeout` options narrow or bound a run, and arguments after `--` go to pytest.
 - **The corpus photos are committed**, in `tests/tier2/photos/`, one file per manifest key, so a run downloads none.
-  They are Wikimedia's 1280 pixel renderings, about 23 MB with the four the screenshots add.
+  They are Wikimedia's 1280 pixel renderings, about 22 MB with the four the screenshots add.
   Until 0.3.168 each run without a cache downloaded them, and Wikimedia then served a hosted runner other bytes for one.
   The full-size originals do not change, but Wikimedia refused them after three, with a wait of 600 seconds (2027-01-01).
   The driver checks each file against the manifest's SHA-256 before it starts a container.
-  The manifest holds 54 images of 10 identities, 50 single-person portraits and 4 group shots.
+  The manifest holds 57 images of 10 identities, 53 single-person portraits and 4 group shots.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
 - Each run gets a project named `ipm-tier2-<version>-m<minimum faces>-<random>`, with named volumes and ports published on 127.0.0.1 only.
   The replay proof's second library gets one named `ipm-tier2-<version>-replay-<random>`.
@@ -3298,7 +3301,8 @@ It is torn down after the run.
 - The ranking test searches from each named person at the default cap of 0.6 and measures how many of the identity's other people it finds.
   Over ten hosted runs up to 2026-12-17, the recall at minimum faces 1 was 0.607 to 0.778 over 7 to 9 identities.
   The runs covered 3.4.2, 3.4.3, `v4.0.0-rc.1`, and `v4.0.0-rc.3`.
-  The recall moves as much between runs of one version as between versions, so one run inside that range does not show a regression.
+  Those runs used the corpus before half its people were replaced on 2027-01-01, so the range does not carry over to this one.
+  The recall moved as much between runs of one version as between versions, so one run alone does not show a regression.
   The precision was always 1.0, and no person of another identity ranked above one of the same identity.
   At minimum faces 3 the recall and the precision were always 1.0, over 1 to 3 identities.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.

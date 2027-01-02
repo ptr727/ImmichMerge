@@ -1,7 +1,7 @@
 {
  "description": "The photos of the README screenshots (scripts/tier2.py --screenshots), committed as photos/<key>.jpg beside those of corpus.json. The identity keys and source pages keep the real names; every screen shows the neutral ones.",
  "identities": {
-  "alan-shepard": "Person A",
+  "kathleen-rubins": "Person A",
   "scott-carpenter": "Person B",
   "alexander-gerst": "Person C",
   "gus-grissom": "Person D"
@@ -18,88 +18,74 @@
  },
  "images": [
   {
-   "key": "alan-shepard-alan-shepard-1962-nasa-portrait",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Alan_Shepard_1962_NASA_portrait.jpg/1280px-Alan_Shepard_1962_NASA_portrait.jpg",
-   "sha256": "d67609229b16c1e375c59fc43e416308dfef50fa2ecf93b69ff1eadd788a1779",
-   "size": 523345,
+   "key": "kathleen-rubins-radish-plants-1",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8e/ISS-64_Kate_Rubins_checks_out_radish_plants_%281%29.jpg/1280px-ISS-64_Kate_Rubins_checks_out_radish_plants_%281%29.jpg",
+   "sha256": "930e0eae545226e23e62088bf0439c13cecaef669472bfe85bccfe6afa2dc4c4",
+   "size": 321618,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1962,
+   "year": 2020,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_1962_NASA_portrait.jpg",
-   "credit": "http://www.apollomissionphotos.com/portraits/s6208083.jpg"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-64_Kate_Rubins_checks_out_radish_plants_(1).jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/50637408258/"
   },
   {
-   "key": "alan-shepard-alan-shepard-in-1960",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Alan_Shepard_in_1960.jpg/1280px-Alan_Shepard_in_1960.jpg",
-   "sha256": "3297aa71d75bec0cdb943ca47745ddae807edfc96c3a37ab717af4025be5c952",
-   "size": 495924,
+   "key": "kathleen-rubins-radish-plants-2",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ee/ISS-64_Kate_Rubins_checks_out_radish_plants_%282%29.jpg/1280px-ISS-64_Kate_Rubins_checks_out_radish_plants_%282%29.jpg",
+   "sha256": "00c1ec02f5c59fb4e2b55ac1e841940819c73762adc96b6737eadd65a5d14884",
+   "size": 375347,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1960,
+   "year": 2020,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_in_1960.jpg",
-   "credit": "https://assets.catawiki.nl/assets/2018/1/26/4/9/1/491d95fd-9610-4bfb-978b-2b10bc570f66.jpg"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-64_Kate_Rubins_checks_out_radish_plants_(2).jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/50668408227/"
   },
   {
-   "key": "alan-shepard-alan-b-shepard-1970",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1a/Alan_B._Shepard_1970.jpg/1280px-Alan_B._Shepard_1970.jpg",
-   "sha256": "0b869958aaada0d796eba92235af71e8bd1dc98200fa974fcb0af4dff4a96016",
-   "size": 579950,
+   "key": "kathleen-rubins-destiny-laboratory",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/67/ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg/1280px-ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg",
+   "sha256": "c3be5038f06241915481a104c5f0667c31700f24bbfd314c282d9046d9b44b17",
+   "size": 174076,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1970,
+   "year": 2016,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_B._Shepard_1970.jpg",
-   "credit": "http://spaceflight.nasa.gov/gallery/images/apollo/apollo14/html/s70-45232.html"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/29867592151/"
   },
   {
-   "key": "alan-shepard-alan-shepard-s71-52263",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f2/Alan_Shepard_%28S71-52263%29.jpg/1280px-Alan_Shepard_%28S71-52263%29.jpg",
-   "sha256": "22c5dd212bc1d4a5bdc61a03d49f1542112e722b69ad0c3bb1c4f0217281a205",
-   "size": 458784,
+   "key": "kathleen-rubins-quest-airlock",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/88/ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg/1280px-ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg",
+   "sha256": "babf13e3adcbb4d00cd6c4570c38c0a00357c004c847bef5bff7c843d9b93932",
+   "size": 284341,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1971,
+   "year": 2016,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_(S71-52263).jpg",
-   "credit": "Description page (direct image link)"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/28998331636/"
   },
   {
-   "key": "alan-shepard-alan-b-shepard-jr-1961-portrait",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/37/Alan_B._Shepard_Jr._1961_portrait.jpg/1280px-Alan_B._Shepard_Jr._1961_portrait.jpg",
-   "sha256": "c3b90dbaad5cf6adf21f7979cc26ec7981932bb1242a9f7a3ed5779b1d6e8edd",
-   "size": 309235,
+   "key": "kathleen-rubins-inside-beam",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/24/ISS-48_Kate_Rubins_inside_the_BEAM.jpg/1280px-ISS-48_Kate_Rubins_inside_the_BEAM.jpg",
+   "sha256": "92041008ca0aefc16e91a7212984f0282eb0df2edeb4bf69e7310cb7642fb0dc",
+   "size": 291338,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1961,
+   "year": 2016,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_B._Shepard_Jr._1961_portrait.jpg",
-   "credit": "https://www.dropbox.com/sh/8tyn2ywfwze9yqi/AACaz7H8dK1KY5AT1zkH_Wp1a?dl=0"
-  },
-  {
-   "key": "alan-shepard-alan-al-shepard-in-1959",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b7/Alan_%22Al%22_Shepard_in_1959.jpg/1280px-Alan_%22Al%22_Shepard_in_1959.jpg",
-   "sha256": "323f81487f1f7711fc694e4d8f0e0b0e7a294fc426ae5955f122f267bb7621ca",
-   "size": 391810,
-   "kind": "portrait",
-   "identities": [
-    "alan-shepard"
-   ],
-   "year": 1959,
-   "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_%22Al%22_Shepard_in_1959.jpg",
-   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-48_Kate_Rubins_inside_the_BEAM.jpg",
+   "credit": "http://www.nasa.gov/mission_pages/station/research/news/wklysumm_week_of_5sep16.html"
   },
   {
    "key": "scott-carpenter-scott-carpenter-1964-portrait-4x5-cropped",
