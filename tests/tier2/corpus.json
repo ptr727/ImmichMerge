@@ -1,88 +1,16 @@
 {
-  "description": "Public-domain NASA and other United States government photographs used as the Tier 2 corpus. Each license was read from the image's Wikimedia Commons file page, which carries a PD-USGov template for a work of the United States government. A url is Wikimedia's 1280 pixel rendering of the original, which the file came from, and Wikimedia can answer it with other bytes now. The files are committed as photos/<key>.jpg, and sha256 and size describe those. An exif_orientation makes the Tier 2 driver upload the image with its pixels turned and that EXIF orientation to turn them back. Its face_center is where the face is in the upright image, as shares of the width and height, read by eye.",
+  "description": "Public-domain NASA and other United States government photographs used as the Tier 2 corpus. Each license was read from the image's Wikimedia Commons file page, which carries a PD-USGov template for a work of the United States government. A url is Wikimedia's 1280 pixel rendering of the original, or the original where it is narrower, which the file came from, and Wikimedia can answer it with other bytes now. The files are committed as photos/<key>.jpg, and sha256 and size describe those. An exif_orientation makes the Tier 2 driver upload the image with its pixels turned and that EXIF orientation to turn them back. Its face_center is where the face is in the upright image, as shares of the width and height, read by eye.",
   "identities": {
-    "alexander-gerst": "Alexander Gerst",
     "andre-kuipers": "André Kuipers",
     "gus-grissom": "Gus Grissom",
     "katherine-johnson": "Katherine Johnson",
     "kathleen-rubins": "Kathleen Rubins",
     "luca-parmitano": "Luca Parmitano",
-    "matthias-maurer": "Matthias Maurer",
     "samantha-cristoforetti": "Samantha Cristoforetti",
     "scott-carpenter": "Scott Carpenter",
     "sunita-williams": "Sunita Williams"
   },
   "images": [
-    {
-      "key": "alexander-gerst-official-portrait-2013",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Alexander_Gerst%2C_official_portrait.jpg/1280px-Alexander_Gerst%2C_official_portrait.jpg",
-      "sha256": "c352a7603d721ad90eeda663b27222efa926ba73e7b50adf454daaa5ebb00c14",
-      "size": 411983,
-      "kind": "portrait",
-      "identities": [
-        "alexander-gerst"
-      ],
-      "year": 2013,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst,_official_portrait.jpg",
-      "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2013e059969.html"
-    },
-    {
-      "key": "alexander-gerst-standing-portrait-2013",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/98/Alexander_Gerst%2C_official_portrait_standing.jpg/1280px-Alexander_Gerst%2C_official_portrait_standing.jpg",
-      "sha256": "1e49c59cfe88d2ba52c156cc688ef4a2bf4f1e281f031e65673b4e20bd2e3560",
-      "size": 440315,
-      "kind": "portrait",
-      "identities": [
-        "alexander-gerst"
-      ],
-      "year": 2013,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst,_official_portrait_standing.jpg",
-      "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2013e069169.html"
-    },
-    {
-      "key": "alexander-gerst-neutral-buoyancy-laboratory",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bb/Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg/1280px-Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg",
-      "sha256": "efecc36803eb7313d1224e8d43448c5562de67ed173cb1c8bc51c40d778d121f",
-      "size": 423916,
-      "kind": "portrait",
-      "identities": [
-        "alexander-gerst"
-      ],
-      "year": 2012,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg",
-      "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2012e237433.html"
-    },
-    {
-      "key": "alexander-gerst-space-vehicle-mock-up-facility",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg/1280px-Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg",
-      "sha256": "4f4bae929c4c9d90e2bd8c446fe2d43f803379c7a0c57171bb49f008ef58716d",
-      "size": 459209,
-      "kind": "portrait",
-      "identities": [
-        "alexander-gerst"
-      ],
-      "year": 2012,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg",
-      "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2012e238556.html"
-    },
-    {
-      "key": "alexander-gerst-columbus-module",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8f/ISS-56_Alexander_Gerst_works_in_the_Columbus_module_%282%29.jpg/1280px-ISS-56_Alexander_Gerst_works_in_the_Columbus_module_%282%29.jpg",
-      "sha256": "c82282d2be4217b2a7c65382ab4c7b075d74aa00d3c32cf856c637d8b355b8fb",
-      "size": 278446,
-      "kind": "portrait",
-      "identities": [
-        "alexander-gerst"
-      ],
-      "year": 2018,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:ISS-56_Alexander_Gerst_works_in_the_Columbus_module_(2).jpg",
-      "credit": "https://www.nasa.gov/mission_pages/station/research/news/SSSH_11jun18"
-    },
     {
       "key": "samantha-cristoforetti-portrait-2013",
       "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5e/Samantha_Cristoforetti_portrait.jpg/1280px-Samantha_Cristoforetti_portrait.jpg",
@@ -406,76 +334,6 @@
       "credit": "https://www.dvidshub.net/image/3174108/sunita-williams"
     },
     {
-      "key": "matthias-maurer-official-portrait-2020",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/75/Matthias_Maurer%2C_official_portrait_%282020%29.jpg/1280px-Matthias_Maurer%2C_official_portrait_%282020%29.jpg",
-      "sha256": "10d19c794e41919356315e71400878a1d4f87ad809078c2272562a951e26d4b1",
-      "size": 372490,
-      "kind": "portrait",
-      "identities": [
-        "matthias-maurer"
-      ],
-      "year": 2020,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Matthias_Maurer,_official_portrait_(2020).jpg",
-      "credit": "https://www.flickr.com/photos/nasa2explore/51538505042/"
-    },
-    {
-      "key": "matthias-maurer-portrait-2020",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/05/Matthias_Maurer%2C_portrait_%282020%29.jpg/1280px-Matthias_Maurer%2C_portrait_%282020%29.jpg",
-      "sha256": "38bafdd7c5f875d66cb0c70154809e485f6051b30c9a8869157308291fa30cd5",
-      "size": 409201,
-      "kind": "portrait",
-      "identities": [
-        "matthias-maurer"
-      ],
-      "year": 2020,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Matthias_Maurer,_portrait_(2020).jpg",
-      "credit": "https://www.flickr.com/photos/nasa2explore/51540011484/"
-    },
-    {
-      "key": "matthias-maurer-crew-3-portrait-2021",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8b/SpaceX_Crew-3_Mission_Specialist_Matthias_Maurer.jpg/1280px-SpaceX_Crew-3_Mission_Specialist_Matthias_Maurer.jpg",
-      "sha256": "3309ffdd21383b1f677e7727f08f8dadfd8864f15940cef6466415242a579895",
-      "size": 197042,
-      "kind": "portrait",
-      "identities": [
-        "matthias-maurer"
-      ],
-      "year": 2021,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:SpaceX_Crew-3_Mission_Specialist_Matthias_Maurer.jpg",
-      "credit": "https://www.flickr.com/photos/nasa2explore/51385965277/"
-    },
-    {
-      "key": "matthias-maurer-columbus-laboratory",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d0/ISS-66_Matthias_Maurer_works_inside_the_Columbus_lab_%281%29.jpg/1280px-ISS-66_Matthias_Maurer_works_inside_the_Columbus_lab_%281%29.jpg",
-      "sha256": "865d0bee8236c0156d10cc3ee5dc2aa03e5fcbac3b9cb186c5c8d194ffef8c46",
-      "size": 396394,
-      "kind": "portrait",
-      "identities": [
-        "matthias-maurer"
-      ],
-      "year": 2021,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:ISS-66_Matthias_Maurer_works_inside_the_Columbus_lab_(1).jpg",
-      "credit": "https://www.flickr.com/photos/nasa2explore/51799874555/"
-    },
-    {
-      "key": "matthias-maurer-tranquility-module",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/ISS-66_Maurer_applies_caution_labels.jpg/1280px-ISS-66_Maurer_applies_caution_labels.jpg",
-      "sha256": "22f2616e458a62d4cbcc1f071845c1507440b6a91dc98af1e86752960a6f720b",
-      "size": 284145,
-      "kind": "portrait",
-      "identities": [
-        "matthias-maurer"
-      ],
-      "year": 2022,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:ISS-66_Maurer_applies_caution_labels.jpg",
-      "credit": "https://images.nasa.gov/details-iss066e155805"
-    },
-    {
       "key": "luca-parmitano-portrait-2013",
       "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/57/Luca_Parmitano_2013.jpg/1280px-Luca_Parmitano_2013.jpg",
       "sha256": "750f0ce11c4134be3cce1e58895eb9b894d810c71b436c6e21ba51ed642c7a89",
@@ -612,20 +470,6 @@
       "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-8/html/iss008e21977.html"
     },
     {
-      "key": "kathleen-rubins-portrait-2009",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/7/70/Kathleen_Rubins.jpg",
-      "sha256": "5ae1d715c28fa4aadb9c476f9eab4bd555531c5e6be546b932c5be330dd0f4c6",
-      "size": 177018,
-      "kind": "portrait",
-      "identities": [
-        "kathleen-rubins"
-      ],
-      "year": 2009,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Kathleen_Rubins.jpg",
-      "credit": "http://www.nasa.gov/images/content/363485main_jsc2009e140636.jpg"
-    },
-    {
       "key": "kathleen-rubins-radish-plants-1",
       "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8e/ISS-64_Kate_Rubins_checks_out_radish_plants_%281%29.jpg/1280px-ISS-64_Kate_Rubins_checks_out_radish_plants_%281%29.jpg",
       "sha256": "930e0eae545226e23e62088bf0439c13cecaef669472bfe85bccfe6afa2dc4c4",
@@ -654,34 +498,6 @@
       "credit": "https://www.flickr.com/photos/nasa2explore/50668408227/"
     },
     {
-      "key": "kathleen-rubins-destiny-laboratory",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/67/ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg/1280px-ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg",
-      "sha256": "c3be5038f06241915481a104c5f0667c31700f24bbfd314c282d9046d9b44b17",
-      "size": 174076,
-      "kind": "portrait",
-      "identities": [
-        "kathleen-rubins"
-      ],
-      "year": 2016,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg",
-      "credit": "https://www.flickr.com/photos/nasa2explore/29867592151/"
-    },
-    {
-      "key": "kathleen-rubins-quest-airlock",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/88/ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg/1280px-ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg",
-      "sha256": "babf13e3adcbb4d00cd6c4570c38c0a00357c004c847bef5bff7c843d9b93932",
-      "size": 284341,
-      "kind": "portrait",
-      "identities": [
-        "kathleen-rubins"
-      ],
-      "year": 2016,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg",
-      "credit": "https://www.flickr.com/photos/nasa2explore/28998331636/"
-    },
-    {
       "key": "kathleen-rubins-inside-beam",
       "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/24/ISS-48_Kate_Rubins_inside_the_BEAM.jpg/1280px-ISS-48_Kate_Rubins_inside_the_BEAM.jpg",
       "sha256": "92041008ca0aefc16e91a7212984f0282eb0df2edeb4bf69e7310cb7642fb0dc",
@@ -694,6 +510,48 @@
       "license": "Public domain (PD-USGov-NASA)",
       "source_page": "https://commons.wikimedia.org/wiki/File:ISS-48_Kate_Rubins_inside_the_BEAM.jpg",
       "credit": "http://www.nasa.gov/mission_pages/station/research/news/wklysumm_week_of_5sep16.html"
+    },
+    {
+      "key": "kathleen-rubins-kibo-laboratory",
+      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ed/ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg/1280px-ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg",
+      "sha256": "6c28767dfd2dc097274341786ad194ab1650eab8584142724642d454ab2695b8",
+      "size": 293062,
+      "kind": "portrait",
+      "identities": [
+        "kathleen-rubins"
+      ],
+      "year": 2016,
+      "license": "Public domain (PD-USGov-NASA)",
+      "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg",
+      "credit": "https://www.flickr.com/photos/nasa2explore/30138140905/"
+    },
+    {
+      "key": "kathleen-rubins-dna-sequencer",
+      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/First-ever_sequencing_of_DNA_in_space%2C_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg/1280px-First-ever_sequencing_of_DNA_in_space%2C_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg",
+      "sha256": "a4aa1351d33adb0ee0550039c73323d622e50f6fa27ee859ba32687c7cc9cbbc",
+      "size": 308804,
+      "kind": "portrait",
+      "identities": [
+        "kathleen-rubins"
+      ],
+      "year": 2016,
+      "license": "Public domain (PD-USGov-NASA)",
+      "source_page": "https://commons.wikimedia.org/wiki/File:First-ever_sequencing_of_DNA_in_space,_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg",
+      "credit": "http://www.nasa.gov/sites/default/files/thumbnails/image/128f0462_sequencer_1.jpg"
+    },
+    {
+      "key": "kathleen-rubins-combustion-apparatus",
+      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/47/ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg/1280px-ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg",
+      "sha256": "7e21db801786e0a23eac7317212de77a9878dde0088dc384078d9883d1c328f9",
+      "size": 241044,
+      "kind": "portrait",
+      "identities": [
+        "kathleen-rubins"
+      ],
+      "year": 2016,
+      "license": "Public domain (PD-USGov-NASA)",
+      "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg",
+      "credit": "https://www.flickr.com/photos/nasa2explore/30323097330/"
     },
     {
       "key": "katherine-johnson-portrait-1966",
@@ -797,20 +655,6 @@
       "license": "Public domain (PD-USGov-NASA)",
       "source_page": "https://commons.wikimedia.org/wiki/File:ISS-30_Don_Pettit_and_Andr%C3%A9_Kuipers_in_the_Kibo_laboratory.jpg",
       "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-30/html/iss030e047176.html"
-    },
-    {
-      "key": "group-barron-and-maurer-unity-module",
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/94/ISS-66_Astronauts_Kayla_Barron_and_Matthias_Maurer_have_lunch_together.jpg/1280px-ISS-66_Astronauts_Kayla_Barron_and_Matthias_Maurer_have_lunch_together.jpg",
-      "sha256": "55d34847edd09c4289417dd0c463c6289313b8a218ea502d14f322b8886f905e",
-      "size": 331968,
-      "kind": "group",
-      "identities": [
-        "matthias-maurer"
-      ],
-      "year": 2021,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:ISS-66_Astronauts_Kayla_Barron_and_Matthias_Maurer_have_lunch_together.jpg",
-      "credit": "https://www.flickr.com/photos/nasa2explore/51724425649/"
     },
     {
       "key": "group-parmitano-and-morgan-unity-module",

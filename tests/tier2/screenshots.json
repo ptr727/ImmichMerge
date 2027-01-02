@@ -3,7 +3,7 @@
  "identities": {
   "kathleen-rubins": "Person A",
   "scott-carpenter": "Person B",
-  "alexander-gerst": "Person C",
+  "andre-kuipers": "Person C",
   "gus-grissom": "Person D"
  },
  "max_distance": 0.2,
@@ -46,34 +46,6 @@
    "credit": "https://www.flickr.com/photos/nasa2explore/50668408227/"
   },
   {
-   "key": "kathleen-rubins-destiny-laboratory",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/67/ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg/1280px-ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg",
-   "sha256": "c3be5038f06241915481a104c5f0667c31700f24bbfd314c282d9046d9b44b17",
-   "size": 174076,
-   "kind": "portrait",
-   "identities": [
-    "kathleen-rubins"
-   ],
-   "year": 2016,
-   "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_on_an_experiment_in_the_Destiny_lab.jpg",
-   "credit": "https://www.flickr.com/photos/nasa2explore/29867592151/"
-  },
-  {
-   "key": "kathleen-rubins-quest-airlock",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/88/ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg/1280px-ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg",
-   "sha256": "babf13e3adcbb4d00cd6c4570c38c0a00357c004c847bef5bff7c843d9b93932",
-   "size": 284341,
-   "kind": "portrait",
-   "identities": [
-    "kathleen-rubins"
-   ],
-   "year": 2016,
-   "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-48_Kate_Rubins_prepares_her_spacesuit_inside_the_Quest_airlock.jpg",
-   "credit": "https://www.flickr.com/photos/nasa2explore/28998331636/"
-  },
-  {
    "key": "kathleen-rubins-inside-beam",
    "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/24/ISS-48_Kate_Rubins_inside_the_BEAM.jpg/1280px-ISS-48_Kate_Rubins_inside_the_BEAM.jpg",
    "sha256": "92041008ca0aefc16e91a7212984f0282eb0df2edeb4bf69e7310cb7642fb0dc",
@@ -86,6 +58,48 @@
    "license": "Public domain (PD-USGov-NASA)",
    "source_page": "https://commons.wikimedia.org/wiki/File:ISS-48_Kate_Rubins_inside_the_BEAM.jpg",
    "credit": "http://www.nasa.gov/mission_pages/station/research/news/wklysumm_week_of_5sep16.html"
+  },
+  {
+   "key": "kathleen-rubins-kibo-laboratory",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ed/ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg/1280px-ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg",
+   "sha256": "6c28767dfd2dc097274341786ad194ab1650eab8584142724642d454ab2695b8",
+   "size": 293062,
+   "kind": "portrait",
+   "identities": [
+    "kathleen-rubins"
+   ],
+   "year": 2016,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/30138140905/"
+  },
+  {
+   "key": "kathleen-rubins-dna-sequencer",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/First-ever_sequencing_of_DNA_in_space%2C_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg/1280px-First-ever_sequencing_of_DNA_in_space%2C_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg",
+   "sha256": "a4aa1351d33adb0ee0550039c73323d622e50f6fa27ee859ba32687c7cc9cbbc",
+   "size": 308804,
+   "kind": "portrait",
+   "identities": [
+    "kathleen-rubins"
+   ],
+   "year": 2016,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:First-ever_sequencing_of_DNA_in_space,_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg",
+   "credit": "http://www.nasa.gov/sites/default/files/thumbnails/image/128f0462_sequencer_1.jpg"
+  },
+  {
+   "key": "kathleen-rubins-combustion-apparatus",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/47/ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg/1280px-ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg",
+   "sha256": "7e21db801786e0a23eac7317212de77a9878dde0088dc384078d9883d1c328f9",
+   "size": 241044,
+   "kind": "portrait",
+   "identities": [
+    "kathleen-rubins"
+   ],
+   "year": 2016,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/30323097330/"
   },
   {
    "key": "scott-carpenter-scott-carpenter-1964-portrait-4x5-cropped",
@@ -158,60 +172,60 @@
    "credit": "NASA Johnson Space Center Collection, Photo ID: G60-02737, http://nix.ksc.nasa.gov/info?id=G60-02737"
   },
   {
-   "key": "alexander-gerst-official-portrait-2013",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Alexander_Gerst%2C_official_portrait.jpg/1280px-Alexander_Gerst%2C_official_portrait.jpg",
-   "sha256": "c352a7603d721ad90eeda663b27222efa926ba73e7b50adf454daaa5ebb00c14",
-   "size": 411983,
+   "key": "andre-kuipers-unity-node",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/ISS-30_Andre_Kuipers_in_the_Unity_node.jpg/1280px-ISS-30_Andre_Kuipers_in_the_Unity_node.jpg",
+   "sha256": "2cd07a70b0c8986b6fba6182c191c0eb38c46b7f19dc60813f58053ba9dd3885",
+   "size": 288497,
    "kind": "portrait",
    "identities": [
-    "alexander-gerst"
-   ],
-   "year": 2013,
-   "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst,_official_portrait.jpg",
-   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2013e059969.html"
-  },
-  {
-   "key": "alexander-gerst-neutral-buoyancy-laboratory",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bb/Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg/1280px-Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg",
-   "sha256": "efecc36803eb7313d1224e8d43448c5562de67ed173cb1c8bc51c40d778d121f",
-   "size": 423916,
-   "kind": "portrait",
-   "identities": [
-    "alexander-gerst"
+    "andre-kuipers"
    ],
    "year": 2012,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg",
-   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2012e237433.html"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-30_Andre_Kuipers_in_the_Unity_node.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-30/html/iss030e117506.html"
   },
   {
-   "key": "alexander-gerst-space-vehicle-mock-up-facility",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg/1280px-Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg",
-   "sha256": "4f4bae929c4c9d90e2bd8c446fe2d43f803379c7a0c57171bb49f008ef58716d",
-   "size": 459209,
+   "key": "andre-kuipers-dragon-spacecraft",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/ISS-31_Andr%C3%A9_Kuipers_in_the_freshly_opened_SpaceX_Dragon_spacecraft.jpg/1280px-ISS-31_Andr%C3%A9_Kuipers_in_the_freshly_opened_SpaceX_Dragon_spacecraft.jpg",
+   "sha256": "59630d2fb8e038725b9e7f93b3524e6d3594302e681c6afc2a37697428423373",
+   "size": 461376,
    "kind": "portrait",
    "identities": [
-    "alexander-gerst"
+    "andre-kuipers"
    ],
    "year": 2012,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg",
-   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2012e238556.html"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-31_Andr%C3%A9_Kuipers_in_the_freshly_opened_SpaceX_Dragon_spacecraft.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-31/html/iss031e070968.html"
   },
   {
-   "key": "alexander-gerst-columbus-module",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8f/ISS-56_Alexander_Gerst_works_in_the_Columbus_module_%282%29.jpg/1280px-ISS-56_Alexander_Gerst_works_in_the_Columbus_module_%282%29.jpg",
-   "sha256": "c82282d2be4217b2a7c65382ab4c7b075d74aa00d3c32cf856c637d8b355b8fb",
-   "size": 278446,
+   "key": "andre-kuipers-atv-3",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bd/ISS-30_Andr%C3%A9_Kuipers_configures_the_Gas_Control_Panel_in_the_ATV-3.jpg/1280px-ISS-30_Andr%C3%A9_Kuipers_configures_the_Gas_Control_Panel_in_the_ATV-3.jpg",
+   "sha256": "93cc76fae8695aee853ca0876508d0a61d235916cc51c4cd1fc8f3877dd6ed3e",
+   "size": 349863,
    "kind": "portrait",
    "identities": [
-    "alexander-gerst"
+    "andre-kuipers"
    ],
-   "year": 2018,
+   "year": 2012,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-56_Alexander_Gerst_works_in_the_Columbus_module_(2).jpg",
-   "credit": "https://www.nasa.gov/mission_pages/station/research/news/SSSH_11jun18"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-30_Andr%C3%A9_Kuipers_configures_the_Gas_Control_Panel_in_the_ATV-3.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-30/html/iss030e210829.html"
+  },
+  {
+   "key": "andre-kuipers-destiny-laboratory-2004",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5b/Andre_Kuipers_ISS.jpg/1280px-Andre_Kuipers_ISS.jpg",
+   "sha256": "f66eaa109c032dc10a3a7e9e4fbc9b9db5ff5c5dc96d6a0ef8e8ad33aef3c350",
+   "size": 189941,
+   "kind": "portrait",
+   "identities": [
+    "andre-kuipers"
+   ],
+   "year": 2004,
+   "license": "Public domain (PD-USGov-NASA)",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Andre_Kuipers_ISS.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-8/html/iss008e21977.html"
   },
   {
    "key": "gus-grissom-gus-grissom-in-1964",
