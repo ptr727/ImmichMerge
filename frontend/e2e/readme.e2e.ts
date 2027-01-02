@@ -1,12 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { DEFAULT_SLIDER } from "../src/logic";
+import { DEFAULT_SLIDER, filterCandidates, type Filters } from "../src/logic";
+import { modeFrom, presetChips } from "../src/people";
+import type { Candidate } from "../src/types";
 import { OUT, README } from "./env";
-import { candidatesOf, cards, chooseLayout, people, putSetting, singlePhoto, suspectsOf } from "./helpers";
+import { cards, chooseLayout, people, putSetting, singlePhoto, suspectsOf } from "./helpers";
 
 const TURNED = process.env.E2E_README_TURNED ?? "";
 const TURN = Number(process.env.E2E_README_TURN ?? "0");
 const PAIR = (process.env.E2E_README_PAIR ?? "").split(",").sort().join(":");
 const SCAN_MS = 300_000;
+const OPENING: Filters = { kind: "both", closeOnly: false, ...presetChips(modeFrom(null)), includeHidden: true, minFaces: 1, maxDistance: DEFAULT_SLIDER };
 
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
 test.skip(README === "", "the README screenshots need the tool that scripts/tier2.py --screenshots starts");
@@ -51,9 +54,9 @@ test("README screenshots", async ({ page }) => {
   expect(named.length).toBeGreaterThanOrEqual(4);
   const byCandidatesInView = await Promise.all(
     named.map(async (person) => {
-      const unnamed = (await candidatesOf(README, person.id)).filter((candidate) => candidate.name === null);
-      const distances = unnamed.map((candidate) => candidate.best_distance);
-      return { person, distances, inView: distances.filter((distance) => distance <= DEFAULT_SLIDER).length };
+      const { candidates } = await read<{ candidates: Candidate[] }>(`/api/candidates?anchor=${person.id}`);
+      const distances = candidates.map((candidate) => candidate.best_distance);
+      return { person, distances, inView: filterCandidates(candidates, OPENING).length };
     }),
   );
   byCandidatesInView.sort((a, b) => b.inView - a.inView || a.person.name!.localeCompare(b.person.name!));
