@@ -155,7 +155,7 @@
       "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1d/Gemini_3_Portrait.jpg/1280px-Gemini_3_Portrait.jpg",
       "sha256": "7c221d47247469add2fdfc4adbc9bfb9ac2efd456678c6c8f97279ed2b2cb4ef",
       "size": 636553,
-      "kind": "portrait",
+      "kind": "group",
       "identities": [
         "gus-grissom"
       ],
@@ -247,20 +247,6 @@
       "license": "Public domain (PD-USGov-NASA)",
       "source_page": "https://commons.wikimedia.org/wiki/File:Sunita_Williams_(29412624360).jpg",
       "credit": "Sunita Williams"
-    },
-    {
-      "key": "sunita-williams-sunita-williams-170208-f-hu835-004",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/25/Sunita_Williams_170208-F-HU835-004.jpg/1280px-Sunita_Williams_170208-F-HU835-004.jpg",
-      "sha256": "b46a127797cff10e53c6f6d18b492ecad5c010d2e8d4d03841d1229c95d1ff98",
-      "size": 209293,
-      "kind": "portrait",
-      "identities": [
-        "sunita-williams"
-      ],
-      "year": 2017,
-      "license": "Public domain (PD-USGov-Military-Air Force)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Sunita_Williams_170208-F-HU835-004.jpg",
-      "credit": "https://www.dvidshub.net/image/3174108/sunita-williams"
     },
     {
       "key": "luca-parmitano-portrait-2013",
