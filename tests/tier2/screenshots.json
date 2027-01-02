@@ -2,7 +2,7 @@
  "description": "The photos of the README screenshots (scripts/tier2.py --screenshots), committed as photos/<key>.jpg beside those of corpus.json. The identity keys and source pages keep the real names; every screen shows the neutral ones.",
  "identities": {
   "kathleen-rubins": "Person A",
-  "samantha-cristoforetti": "Person B",
+  "katherine-johnson": "Person B",
   "andre-kuipers": "Person C",
   "gus-grissom": "Person D"
  },
@@ -102,60 +102,60 @@
    "credit": "https://www.flickr.com/photos/nasa2explore/30323097330/"
   },
   {
-   "key": "samantha-cristoforetti-spacesuit-portrait-2013",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1b/Samantha_Cristoforetti_official_portrait_in_an_EMU_spacesuit.jpg/1280px-Samantha_Cristoforetti_official_portrait_in_an_EMU_spacesuit.jpg",
-   "sha256": "7024698b3c2ba956dc906a780b5ea7595ea027beeb4868e431df2a06eca1455e",
-   "size": 413119,
+   "key": "katherine-johnson-portrait-1966",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/62/Katherine_Johnson_at_NASA%2C_in_1966.jpg/1280px-Katherine_Johnson_at_NASA%2C_in_1966.jpg",
+   "sha256": "e0940365a9e07bd0c5c11d6334adce57046d7952b7138d36e366d8d6d3b50477",
+   "size": 280830,
    "kind": "portrait",
    "identities": [
-    "samantha-cristoforetti"
+    "katherine-johnson"
    ],
-   "year": 2013,
+   "year": 1966,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Samantha_Cristoforetti_official_portrait_in_an_EMU_spacesuit.jpg",
-   "credit": "https://www.flickr.com/photos/nasa2explore/12778323243/"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Katherine_Johnson_at_NASA,_in_1966.jpg",
+   "credit": "http://www.nasa.gov/sites/default/files/thumbnails/image/1966-l-06717.jpeg"
   },
   {
-   "key": "samantha-cristoforetti-neutral-buoyancy-laboratory",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/Samantha_Cristoforetti_-_Neutral_Buoyancy_Laboratory_1.jpg/1280px-Samantha_Cristoforetti_-_Neutral_Buoyancy_Laboratory_1.jpg",
-   "sha256": "986adbd2b1f76826f90b282f8c31f7803d6f35ba9513018c25f4786e013a8872",
-   "size": 552920,
+   "key": "katherine-johnson-portrait-1983",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6d/Katherine_Johnson_1983.jpg/1280px-Katherine_Johnson_1983.jpg",
+   "sha256": "26dc1c36350d6c1f1e9ee6392f0a3f5650be1fd8f2aaed9eb10e13b30d896bad",
+   "size": 409998,
    "kind": "portrait",
    "identities": [
-    "samantha-cristoforetti"
+    "katherine-johnson"
    ],
-   "year": 2012,
+   "year": 1983,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Samantha_Cristoforetti_-_Neutral_Buoyancy_Laboratory_1.jpg",
-   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-42/html/jsc2012e237649.html"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Katherine_Johnson_1983.jpg",
+   "credit": "https://crgis.ndc.nasa.gov/historic/File:1983-L-04373.jpg"
   },
   {
-   "key": "samantha-cristoforetti-inside-beam",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/ISS-67_Astronaut_Samantha_Cristoforetti_is_pictured_inside_BEAM.jpg/1280px-ISS-67_Astronaut_Samantha_Cristoforetti_is_pictured_inside_BEAM.jpg",
-   "sha256": "11a789f5842b4744f72ff23350086b21805702f4a6572b078feb883c7054ffc5",
-   "size": 246847,
+   "key": "katherine-johnson-langley-1980",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Katherine_Johnson_at_NASA_Langley_Research_Center_in_1980.jpg/1280px-Katherine_Johnson_at_NASA_Langley_Research_Center_in_1980.jpg",
+   "sha256": "fd3084b6796c493bd36f0f7aa914ff11c518ac5540b88478bfe21e93e5a61b71",
+   "size": 240415,
    "kind": "portrait",
    "identities": [
-    "samantha-cristoforetti"
+    "katherine-johnson"
    ],
-   "year": 2022,
+   "year": 1980,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-67_Astronaut_Samantha_Cristoforetti_is_pictured_inside_BEAM.jpg",
-   "credit": "https://www.flickr.com/photos/nasa2explore/52209332018/"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Katherine_Johnson_at_NASA_Langley_Research_Center_in_1980.jpg",
+   "credit": "https://crgis.ndc.nasa.gov/historic/Katherine_Johnson"
   },
   {
-   "key": "samantha-cristoforetti-columbus-centrifuge",
-   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7a/ISS-67_Astronaut_Samantha_Cristoforetti_replaces_centrifuge_components.jpg/1280px-ISS-67_Astronaut_Samantha_Cristoforetti_replaces_centrifuge_components.jpg",
-   "sha256": "61b894e467a338c3d8231c3538ec9d8dab5cc4af80a78c21a2f14f720c5de891",
-   "size": 370330,
+   "key": "katherine-johnson-portrait-2008",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/d/d3/Katherine_Johnson_in_2008.jpg",
+   "sha256": "4c8539f7124cf425b1788a8b2a5b197eb709bb82d3cf934d72e9e424b2ef4486",
+   "size": 626838,
    "kind": "portrait",
    "identities": [
-    "samantha-cristoforetti"
+    "katherine-johnson"
    ],
-   "year": 2022,
+   "year": 2008,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-67_Astronaut_Samantha_Cristoforetti_replaces_centrifuge_components.jpg",
-   "credit": "https://www.flickr.com/photos/nasa2explore/52182444034/"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Katherine_Johnson_in_2008.jpg",
+   "credit": "http://www.nasa.gov/centers/langley/news/researchernews/rn_kjohnson.html"
   },
   {
    "key": "andre-kuipers-unity-node",

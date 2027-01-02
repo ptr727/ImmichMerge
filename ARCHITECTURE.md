@@ -3322,7 +3322,8 @@ It is torn down after the run.
   It runs no test, starts the tool, and runs `frontend/e2e/readme.e2e.ts`, which writes a PNG of each picture.
   The driver writes a WebP copy beside each, and the README shows those from `docs/images/`.
 - `tests/tier2/screenshots.json` is a manifest of its own, so the suite's corpus does not change.
-  Its portraits are corpus entries that show no name tag and no large NASA logo, and its people have neutral names.
+  Its portraits are corpus entries that show no readable name, on a tag or a shirt, and no large NASA logo.
+  Its people have neutral names.
   Its places are NASA photos with no person in them.
   It names the place that is uploaded turned, and the one that is uploaded a second time as an edited copy.
   It also sets a stricter recognition distance than the suite's, so that a named person has several candidates.
