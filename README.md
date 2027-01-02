@@ -84,7 +84,8 @@ The **Status** page lists every item, with a fix where one is known.
 
 ![The Pipeline page: the first four steps, from the setup check to fixing orientation, each marked Ready.][screenshot-pipeline]
 
-The photos in these screenshots are from NASA, which is not affiliated with this project.
+The photos in these screenshots are from NASA.
+Neither NASA nor anyone shown in them is affiliated with this project.
 
 **First merge**, in dry run:
 
@@ -92,7 +93,7 @@ The photos in these screenshots are from NASA, which is not affiliated with this
 2. Check the candidates, and press each one that is the same person to select it.
 3. Press the **Merge** button, or M, then **Simulate merge**, and read the **Merge report**.
 
-![The Workbench: a chosen person's candidates, some of them selected, with the Merge button active.][screenshot-workbench]
+![The Workbench: a chosen person's candidates, selected, with the Merge button active.][screenshot-workbench]
 
 **Before you merge for real:**
 

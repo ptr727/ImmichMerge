@@ -194,7 +194,6 @@ Check those in Immich before merging them again.
   It writes nothing unless given `--live` with `--seeds`, which is for a fresh test library only.
 - **`scripts/rotation_score.py`** scores the rotation model from an export, as the README's "Score the Rotation Model" describes.
   It reads only that file, and needs no running tool.
-- **`scripts/tier2_corpus.py`** downloads and verifies the Tier 2 photo corpus alone, run as `uv run python scripts/tier2_corpus.py fetch`.
 - **`scripts/bench_candidates.py`** times the candidate engine on the large synthetic corpus, run as `uv run python scripts/bench_candidates.py`.
   It is a measurement, not a test, so pytest does not collect it.
   It imports the corpus generator from `tests/` itself, so it needs no `PYTHONPATH`.
@@ -244,9 +243,9 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 
 - `src/immich_merge/` holds the backend, and `frontend/` holds the frontend the backend serves once built.
 - `tests/` holds the pytest suite, the stub Immich, and the synthetic corpus generator, none of which the image holds.
-- `tests/tier2/` holds the Tier 2 suite, its Compose files, its version list, and its corpus manifest.
+- `tests/tier2/` holds the Tier 2 suite, its Compose files, its version list, its photos, and their manifests.
 - `frontend/e2e/` holds the Playwright specs and `run.sh`.
-- `scripts/` holds the Tier 2 driver and the corpus fetch.
+- `scripts/` holds the Tier 2 driver and the reader of its photo manifests.
   It also holds the candidate and outlier ranking benchmarks, the duplicate photo benchmark, and the rotation model benchmark.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
 - `DOMAIN.md` holds the research, its methods, and its results, and a new experiment's result goes there.
@@ -291,7 +290,8 @@ Each untrusted input below names the check it gets where it enters, or says it g
   A package installed from `uv.lock` or `frontend/package-lock.json` is checked against the lockfile's hash.
   An image is pulled by its tag or digest, with no check of its own.
   `frontend/e2e/run.sh` installs uv by version from PyPI, with no hash check.
-- **The Tier 2 corpus images are untrusted downloads.** `scripts/tier2_corpus.py` checks each against the SHA-256 in `tests/tier2/corpus.json`, on download and on every cache read.
+- **The rotation model of a screenshots run is an untrusted download.**
+  `scripts/tier2.py` checks it against its SHA-256 in `scripts/rotation_bench_files.jsonl`, on download and on every cache read.
 - **The Open Images photos are untrusted downloads.**
   `scripts/rotation_bench.py` skips a photo that Pillow cannot decode, and reads a photo list only with plain ids.
 - **A model file given to `scripts/duplicate_bench.py --model` is an untrusted download.**
@@ -319,7 +319,7 @@ The rest is trusted, so it is guarded only against a realistic mistake that woul
   A cache key is built from a face store id, its crop plan, and a crop size the route accepts only from `FACE_SIZES`.
 - **The pair file of `scripts/duplicate_bench.py`** is written by whoever runs it.
   A line that is not a labeled pair of two asset ids stops the run.
-- **Repository content**, including `tests/tier2/versions.json`, `tests/tier2/corpus.json`, and the arguments a developer passes to the scripts.
+- **Repository content**, including `tests/tier2/versions.json`, the Tier 2 manifests and photos, and the arguments a developer passes to the scripts.
 
 ### Consolidated Primitives
 

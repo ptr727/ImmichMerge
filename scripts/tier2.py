@@ -443,7 +443,7 @@ def upload_corpus(
                 token,
                 image,
                 paths[image.key],
-                (names or {}).get(image.key, f"{image.key}{image.extension}"),
+                (names or {}).get(image.key, image.filename),
             )
             for image in corpus.images
         }
@@ -724,10 +724,10 @@ class Screenshots:
         return f"{self.copied}-copy"
 
 
-def load_screenshots(path: Path = SCREENSHOTS_MANIFEST) -> Screenshots:
+def load_screenshots() -> Screenshots:
     """Read the screenshot manifest, and refuse a turned or copied photo that it does not list."""
-    corpus = tier2_corpus.load_manifest(path)
-    document = cast("dict[str, Any]", json.loads(path.read_text(encoding="utf-8")))
+    corpus = tier2_corpus.load_manifest(SCREENSHOTS_MANIFEST)
+    document = cast("dict[str, Any]", json.loads(SCREENSHOTS_MANIFEST.read_text(encoding="utf-8")))
     turned, copied = document["turned"], document["copied"]
     keys = {image.key for image in corpus.images}
     unknown = [entry["key"] for entry in (turned, copied) if entry["key"] not in keys]
@@ -1022,10 +1022,6 @@ def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
     parser.add_argument(
         "--command-timeout", type=float, default=900.0, help="bound on one docker compose command, in seconds"
     )
-    parser.add_argument("--manifest", type=Path, default=tier2_corpus.MANIFEST, help="corpus manifest to upload")
-    parser.add_argument(
-        "--cache-dir", type=Path, default=None, help="corpus cache directory (default: under XDG_CACHE_HOME)"
-    )
     parser.add_argument(
         "--screenshots",
         type=Path,
@@ -1051,8 +1047,8 @@ def screenshots_run(args: argparse.Namespace, versions: dict[str, VersionSpec]) 
         print(f"tier2: {error}", file=sys.stderr)
         return 2
     shots = load_screenshots()
-    paths = tier2_corpus.fetch_all(shots.corpus, args.cache_dir)
-    model = rotation_model_file(args.cache_dir or tier2_corpus.cache_dir())
+    paths = tier2_corpus.photo_files(shots.corpus)
+    model = rotation_model_file(tier2_corpus.cache_dir("tier2"))
     log(f"screenshots: {len(paths)} images and the rotation model verified")
     shots = dataclasses.replace(shots, output=args.screenshots.resolve(), model=model)
     results: list[RunResult] = []
@@ -1068,9 +1064,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser(versions)
     args = parser.parse_args(argv)
     if args.screenshots is not None:
-        given = args.versions or args.min_faces or args.pytest_args or args.manifest != tier2_corpus.MANIFEST
+        given = args.versions or args.min_faces or args.pytest_args
         if given:
-            parser.error("--screenshots takes no --version, --min-faces, --manifest, or pytest arguments")
+            parser.error("--screenshots takes no --version, --min-faces, or pytest arguments")
         return screenshots_run(args, versions)
     chosen = args.versions or list(versions)
     unknown = [name for name in chosen if name not in versions]
@@ -1082,8 +1078,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     settings = args.min_faces or [1, 3]
-    corpus = tier2_corpus.load_manifest(args.manifest)
-    paths = tier2_corpus.fetch_all(corpus, args.cache_dir)
+    corpus = tier2_corpus.load_manifest()
+    paths = tier2_corpus.photo_files(corpus)
     log(f"corpus: {len(paths)} images verified")
     results: list[RunResult] = []
     if PROOF_MIN_FACES not in settings:

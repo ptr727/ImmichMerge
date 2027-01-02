@@ -1,9 +1,9 @@
 {
- "description": "The photos of the README screenshots (scripts/tier2.py --screenshots). The identity keys and source pages keep the real names; every screen shows the neutral ones.",
+ "description": "The photos of the README screenshots (scripts/tier2.py --screenshots), committed as photos/<key>.jpg beside those of corpus.json. The identity keys and source pages keep the real names; every screen shows the neutral ones.",
  "identities": {
-  "alan-shepard": "Person A",
-  "scott-carpenter": "Person B",
-  "john-glenn": "Person C",
+  "kathleen-rubins": "Person A",
+  "katherine-johnson": "Person B",
+  "andre-kuipers": "Person C",
   "gus-grissom": "Person D"
  },
  "max_distance": 0.2,
@@ -18,214 +18,186 @@
  },
  "images": [
   {
-   "key": "alan-shepard-alan-shepard-1962-nasa-portrait",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Alan_Shepard_1962_NASA_portrait.jpg/1280px-Alan_Shepard_1962_NASA_portrait.jpg",
-   "sha256": "d67609229b16c1e375c59fc43e416308dfef50fa2ecf93b69ff1eadd788a1779",
-   "size": 523345,
+   "key": "kathleen-rubins-radish-plants-1",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8e/ISS-64_Kate_Rubins_checks_out_radish_plants_%281%29.jpg/1280px-ISS-64_Kate_Rubins_checks_out_radish_plants_%281%29.jpg",
+   "sha256": "930e0eae545226e23e62088bf0439c13cecaef669472bfe85bccfe6afa2dc4c4",
+   "size": 321618,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1962,
+   "year": 2020,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_1962_NASA_portrait.jpg",
-   "credit": "http://www.apollomissionphotos.com/portraits/s6208083.jpg"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-64_Kate_Rubins_checks_out_radish_plants_(1).jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/50637408258/"
   },
   {
-   "key": "alan-shepard-alan-shepard-in-1960",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Alan_Shepard_in_1960.jpg/1280px-Alan_Shepard_in_1960.jpg",
-   "sha256": "3297aa71d75bec0cdb943ca47745ddae807edfc96c3a37ab717af4025be5c952",
-   "size": 495924,
+   "key": "kathleen-rubins-inside-beam",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/24/ISS-48_Kate_Rubins_inside_the_BEAM.jpg/1280px-ISS-48_Kate_Rubins_inside_the_BEAM.jpg",
+   "sha256": "92041008ca0aefc16e91a7212984f0282eb0df2edeb4bf69e7310cb7642fb0dc",
+   "size": 291338,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1960,
+   "year": 2016,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_in_1960.jpg",
-   "credit": "https://assets.catawiki.nl/assets/2018/1/26/4/9/1/491d95fd-9610-4bfb-978b-2b10bc570f66.jpg"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-48_Kate_Rubins_inside_the_BEAM.jpg",
+   "credit": "http://www.nasa.gov/mission_pages/station/research/news/wklysumm_week_of_5sep16.html"
   },
   {
-   "key": "alan-shepard-alan-b-shepard-1970",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1a/Alan_B._Shepard_1970.jpg/1280px-Alan_B._Shepard_1970.jpg",
-   "sha256": "0b869958aaada0d796eba92235af71e8bd1dc98200fa974fcb0af4dff4a96016",
-   "size": 579950,
+   "key": "kathleen-rubins-kibo-laboratory",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ed/ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg/1280px-ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg",
+   "sha256": "6c28767dfd2dc097274341786ad194ab1650eab8584142724642d454ab2695b8",
+   "size": 293062,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1970,
+   "year": 2016,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_B._Shepard_1970.jpg",
-   "credit": "http://spaceflight.nasa.gov/gallery/images/apollo/apollo14/html/s70-45232.html"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_with_the_airlock_inside_of_Kibo.jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/30138140905/"
   },
   {
-   "key": "alan-shepard-alan-shepard-s71-52263",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f2/Alan_Shepard_%28S71-52263%29.jpg/1280px-Alan_Shepard_%28S71-52263%29.jpg",
-   "sha256": "22c5dd212bc1d4a5bdc61a03d49f1542112e722b69ad0c3bb1c4f0217281a205",
-   "size": 458784,
+   "key": "kathleen-rubins-dna-sequencer",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/First-ever_sequencing_of_DNA_in_space%2C_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg/1280px-First-ever_sequencing_of_DNA_in_space%2C_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg",
+   "sha256": "a4aa1351d33adb0ee0550039c73323d622e50f6fa27ee859ba32687c7cc9cbbc",
+   "size": 308804,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1971,
+   "year": 2016,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_Shepard_(S71-52263).jpg",
-   "credit": "Description page (direct image link)"
+   "source_page": "https://commons.wikimedia.org/wiki/File:First-ever_sequencing_of_DNA_in_space,_performed_by_Kate_Rubins_on_the_ISS._128f0462_sequencer_1.jpg",
+   "credit": "http://www.nasa.gov/sites/default/files/thumbnails/image/128f0462_sequencer_1.jpg"
   },
   {
-   "key": "alan-shepard-alan-b-shepard-jr-1961-portrait",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/37/Alan_B._Shepard_Jr._1961_portrait.jpg/1280px-Alan_B._Shepard_Jr._1961_portrait.jpg",
-   "sha256": "c3b90dbaad5cf6adf21f7979cc26ec7981932bb1242a9f7a3ed5779b1d6e8edd",
-   "size": 309235,
+   "key": "kathleen-rubins-combustion-apparatus",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/47/ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg/1280px-ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg",
+   "sha256": "7e21db801786e0a23eac7317212de77a9878dde0088dc384078d9883d1c328f9",
+   "size": 241044,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "kathleen-rubins"
    ],
-   "year": 1961,
+   "year": 2016,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_B._Shepard_Jr._1961_portrait.jpg",
-   "credit": "https://www.dropbox.com/sh/8tyn2ywfwze9yqi/AACaz7H8dK1KY5AT1zkH_Wp1a?dl=0"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-49_Kate_Rubins_works_with_the_Multi-user_Droplet_Combustion_Apparatus.jpg",
+   "credit": "https://www.flickr.com/photos/nasa2explore/30323097330/"
   },
   {
-   "key": "alan-shepard-alan-al-shepard-in-1959",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b7/Alan_%22Al%22_Shepard_in_1959.jpg/1280px-Alan_%22Al%22_Shepard_in_1959.jpg",
-   "sha256": "323f81487f1f7711fc694e4d8f0e0b0e7a294fc426ae5955f122f267bb7621ca",
-   "size": 391810,
+   "key": "katherine-johnson-portrait-1966",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/62/Katherine_Johnson_at_NASA%2C_in_1966.jpg/1280px-Katherine_Johnson_at_NASA%2C_in_1966.jpg",
+   "sha256": "e0940365a9e07bd0c5c11d6334adce57046d7952b7138d36e366d8d6d3b50477",
+   "size": 280830,
    "kind": "portrait",
    "identities": [
-    "alan-shepard"
+    "katherine-johnson"
    ],
-   "year": 1959,
+   "year": 1966,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Alan_%22Al%22_Shepard_in_1959.jpg",
-   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Katherine_Johnson_at_NASA,_in_1966.jpg",
+   "credit": "http://www.nasa.gov/sites/default/files/thumbnails/image/1966-l-06717.jpeg"
   },
   {
-   "key": "scott-carpenter-scott-carpenter-1964-portrait-4x5-cropped",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4d/Scott_Carpenter_1964_Portrait_%284x5_cropped%29.jpg/1280px-Scott_Carpenter_1964_Portrait_%284x5_cropped%29.jpg",
-   "sha256": "84cdc062a1e601f16b42281b6d1c05b50990e7548f125990abfd2486e005f6bc",
-   "size": 379537,
+   "key": "katherine-johnson-portrait-1983",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6d/Katherine_Johnson_1983.jpg/1280px-Katherine_Johnson_1983.jpg",
+   "sha256": "26dc1c36350d6c1f1e9ee6392f0a3f5650be1fd8f2aaed9eb10e13b30d896bad",
+   "size": 409998,
    "kind": "portrait",
    "identities": [
-    "scott-carpenter"
+    "katherine-johnson"
    ],
-   "year": 1964,
+   "year": 1983,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_1964_Portrait_(4x5_cropped).jpg",
-   "credit": "https://images.nasa.gov/details/S64-34357 (archive)"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Katherine_Johnson_1983.jpg",
+   "credit": "https://crgis.ndc.nasa.gov/historic/File:1983-L-04373.jpg"
   },
   {
-   "key": "scott-carpenter-scott-carpenter-in-1960",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2c/Scott_Carpenter_in_1960.jpg/1280px-Scott_Carpenter_in_1960.jpg",
-   "sha256": "b8b21cfd90d77c8c6fab853f4cac9c519aa9949c96049cad0bf9bccdb3d2fec6",
-   "size": 253163,
+   "key": "katherine-johnson-langley-1980",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Katherine_Johnson_at_NASA_Langley_Research_Center_in_1980.jpg/1280px-Katherine_Johnson_at_NASA_Langley_Research_Center_in_1980.jpg",
+   "sha256": "fd3084b6796c493bd36f0f7aa914ff11c518ac5540b88478bfe21e93e5a61b71",
+   "size": 240415,
    "kind": "portrait",
    "identities": [
-    "scott-carpenter"
+    "katherine-johnson"
    ],
-   "year": 1960,
+   "year": 1980,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_in_1960.jpg",
-   "credit": "https://www.forum.kosmonauta.net/index.php?action=dlattach;topic=1572.0;attach=59679;image"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Katherine_Johnson_at_NASA_Langley_Research_Center_in_1980.jpg",
+   "credit": "https://crgis.ndc.nasa.gov/historic/Katherine_Johnson"
   },
   {
-   "key": "scott-carpenter-scott-carpenter-in-1965",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Scott_Carpenter_in_1965.jpg/1280px-Scott_Carpenter_in_1965.jpg",
-   "sha256": "fa5a0b9d5cca65a21bd154e47ca75b20315b6f83c9d00ad64f9ad9d83b25f420",
-   "size": 294401,
+   "key": "katherine-johnson-portrait-2008",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/d/d3/Katherine_Johnson_in_2008.jpg",
+   "sha256": "4c8539f7124cf425b1788a8b2a5b197eb709bb82d3cf934d72e9e424b2ef4486",
+   "size": 626838,
    "kind": "portrait",
    "identities": [
-    "scott-carpenter"
+    "katherine-johnson"
    ],
-   "year": 1965,
+   "year": 2008,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_in_1965.jpg",
-   "credit": "https://www.forum.kosmonauta.net/index.php?action=dlattach;topic=1572.0;attach=59685;image"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Katherine_Johnson_in_2008.jpg",
+   "credit": "http://www.nasa.gov/centers/langley/news/researchernews/rn_kjohnson.html"
   },
   {
-   "key": "scott-carpenter-malcolm-scott-carpenter-in-1959",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Malcolm_Scott_Carpenter_in_1959.jpg/1280px-Malcolm_Scott_Carpenter_in_1959.jpg",
-   "sha256": "3a885a31534a453ac20b51710589ce9e43c37e4da301060e52fe17be571733aa",
-   "size": 239002,
+   "key": "andre-kuipers-unity-node",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/ISS-30_Andre_Kuipers_in_the_Unity_node.jpg/1280px-ISS-30_Andre_Kuipers_in_the_Unity_node.jpg",
+   "sha256": "2cd07a70b0c8986b6fba6182c191c0eb38c46b7f19dc60813f58053ba9dd3885",
+   "size": 288497,
    "kind": "portrait",
    "identities": [
-    "scott-carpenter"
+    "andre-kuipers"
    ],
-   "year": 1959,
+   "year": 2012,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:Malcolm_Scott_Carpenter_in_1959.jpg",
-   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-30_Andre_Kuipers_in_the_Unity_node.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-30/html/iss030e117506.html"
   },
   {
-   "key": "scott-carpenter-m-scott-carpenter",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8c/M._Scott_Carpenter.jpg/1280px-M._Scott_Carpenter.jpg",
-   "sha256": "f35c37b18ad2c7e4fd0d22309e23211492aae13ee6e0c07fa2918ffe3b58391a",
-   "size": 518114,
+   "key": "andre-kuipers-dragon-spacecraft",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/ISS-31_Andr%C3%A9_Kuipers_in_the_freshly_opened_SpaceX_Dragon_spacecraft.jpg/1280px-ISS-31_Andr%C3%A9_Kuipers_in_the_freshly_opened_SpaceX_Dragon_spacecraft.jpg",
+   "sha256": "59630d2fb8e038725b9e7f93b3524e6d3594302e681c6afc2a37697428423373",
+   "size": 461376,
    "kind": "portrait",
    "identities": [
-    "scott-carpenter"
+    "andre-kuipers"
    ],
-   "year": 1960,
+   "year": 2012,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:M._Scott_Carpenter.jpg",
-   "credit": "NASA Johnson Space Center Collection, Photo ID: G60-02737, http://nix.ksc.nasa.gov/info?id=G60-02737"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-31_Andr%C3%A9_Kuipers_in_the_freshly_opened_SpaceX_Dragon_spacecraft.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-31/html/iss031e070968.html"
   },
   {
-   "key": "john-glenn-john-glenn-portrait",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/John_Glenn_Portrait.jpg/1280px-John_Glenn_Portrait.jpg",
-   "sha256": "fd54f53eae7ea91c7da1349e9d18eafce59887a81c931f2118e401f6931fc3b6",
-   "size": 450395,
+   "key": "andre-kuipers-atv-3",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bd/ISS-30_Andr%C3%A9_Kuipers_configures_the_Gas_Control_Panel_in_the_ATV-3.jpg/1280px-ISS-30_Andr%C3%A9_Kuipers_configures_the_Gas_Control_Panel_in_the_ATV-3.jpg",
+   "sha256": "93cc76fae8695aee853ca0876508d0a61d235916cc51c4cd1fc8f3877dd6ed3e",
+   "size": 349863,
    "kind": "portrait",
    "identities": [
-    "john-glenn"
+    "andre-kuipers"
    ],
-   "year": 1964,
+   "year": 2012,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_Portrait.jpg",
-   "credit": "https://archive.org/details/S64-36156"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-30_Andr%C3%A9_Kuipers_configures_the_Gas_Control_Panel_in_the_ATV-3.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-30/html/iss030e210829.html"
   },
   {
-   "key": "john-glenn-john-glenn-in-1960",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/84/John_Glenn_in_1960.jpg/1280px-John_Glenn_in_1960.jpg",
-   "sha256": "05578ac13c77d686c07fd01b9bcc16c306e3b6af544f114fc4dffe5a3257caf3",
-   "size": 545856,
+   "key": "andre-kuipers-destiny-laboratory-2004",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5b/Andre_Kuipers_ISS.jpg/1280px-Andre_Kuipers_ISS.jpg",
+   "sha256": "f66eaa109c032dc10a3a7e9e4fbc9b9db5ff5c5dc96d6a0ef8e8ad33aef3c350",
+   "size": 189941,
    "kind": "portrait",
    "identities": [
-    "john-glenn"
+    "andre-kuipers"
    ],
-   "year": 1960,
+   "year": 2004,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_in_1960.jpg",
-   "credit": "https://kb.osu.edu/bitstream/handle/1811/50396/OCA_GlennArchives_G064-10-2.jpg?sequence=1"
-  },
-  {
-   "key": "john-glenn-john-glenn-in-1959",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/John_Glenn_in_1959.jpg/1280px-John_Glenn_in_1959.jpg",
-   "sha256": "668f7ec0acdbe24657a64deb32bcfab2917c38782a0bbbcc9401d180f31da8f5",
-   "size": 265246,
-   "kind": "portrait",
-   "identities": [
-    "john-glenn"
-   ],
-   "year": 1959,
-   "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_in_1959.jpg",
-   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
-  },
-  {
-   "key": "john-glenn-john-glenn",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3d/John_Glenn.jpg/1280px-John_Glenn.jpg",
-   "sha256": "09b91478eb68d10bfbbfb953c680809ffe690377466391183e2419010cb20f71",
-   "size": 406782,
-   "kind": "portrait",
-   "identities": [
-    "john-glenn"
-   ],
-   "year": 1961,
-   "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn.jpg",
-   "credit": "https://www.flickr.com/photos/nasa2explore/9609432706/"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Andre_Kuipers_ISS.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-8/html/iss008e21977.html"
   },
   {
    "key": "gus-grissom-gus-grissom-in-1964",

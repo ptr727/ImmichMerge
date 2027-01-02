@@ -34,10 +34,8 @@ sys.path.insert(0, {scripts!r})
 import tier2_corpus
 from immich_merge import interrupt
 
-content = b"image bytes"
-image = tier2_corpus.CorpusImage(
-    "k", "https://example.invalid/a.jpg", hashlib.sha256(content).hexdigest(), 1, "pd", "p", "portrait", (), None
-)
+content = b"file bytes"
+pinned = ("https://example.invalid/a.onnx", hashlib.sha256(content).hexdigest())
 tier2_corpus._download = lambda _url: content
 directory = Path(sys.argv[1])
 
@@ -47,7 +45,8 @@ def block(_self, _target):
         time.sleep(0.05)
 
 Path.replace = block
-sys.exit(interrupt.run_interruptible(lambda: (tier2_corpus.fetch_image(image, directory), 0)[1], "tier2_corpus"))
+entry = lambda: (tier2_corpus.fetch_verified(*pinned, directory / "a", "a"), 0)[1]
+sys.exit(interrupt.run_interruptible(entry, "fetch"))
 """
 
 TIER2_DRIVER = """
@@ -73,7 +72,7 @@ def down(_self):
 tier2.Stack.up = up
 tier2.Stack.down = down
 tier2_corpus.load_manifest = lambda *_args: tier2_corpus.Corpus({{}}, ())
-tier2_corpus.fetch_all = lambda *_args: {{}}
+tier2_corpus.photo_files = lambda *_args: {{}}
 version = next(iter(tier2.load_versions()))
 entry = lambda: tier2.main(["--min-faces", "1", "--version", version])
 sys.exit(interrupt.run_interruptible(entry, "tier2", (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)))
@@ -114,10 +113,10 @@ def signal_driver(code: str, argument: Path, sent: signal.Signals) -> tuple[int,
 
 
 @pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM])
-def test_corpus_fetch_leaves_no_partial_file_when_signalled(sent: signal.Signals, tmp_path: Path) -> None:
+def test_a_fetch_leaves_no_partial_file_when_signalled(sent: signal.Signals, tmp_path: Path) -> None:
     status, errors, _ = signal_driver(CORPUS_DRIVER.format(scripts=str(SCRIPTS)), tmp_path, sent)
     assert status == -sent
-    assert f"tier2_corpus: interrupted by {sent.name}" in errors
+    assert f"fetch: interrupted by {sent.name}" in errors
     assert "Traceback" not in errors
     assert list(tmp_path.iterdir()) == []
 
@@ -602,7 +601,7 @@ def test_the_replay_proof_follows_the_run_that_wrote_an_export(
         return tier2.RunResult(spec.name, "run", 0.0, 0)
 
     monkeypatch.setattr(tier2, "one_run", one_run)
-    monkeypatch.setattr(tier2_corpus, "fetch_all", answering(dict[str, Path]()))
+    monkeypatch.setattr(tier2_corpus, "photo_files", answering(dict[str, Path]()))
 
     assert tier2.main(["--version", "4.0.1", *arguments]) == 0
 
@@ -611,6 +610,25 @@ def test_the_replay_proof_follows_the_run_that_wrote_an_export(
     output = capsys.readouterr().out
     assert ("it needs the run with minimum recognized faces 1" in output) == (arguments != [])
     assert ("the answers step wrote no export" in output) == (not exported)
+
+
+def test_every_manifest_photo_is_committed_and_no_other_file_is() -> None:
+    manifests = (tier2_corpus.load_manifest(), tier2.load_screenshots().corpus)
+    files = [path for corpus in manifests for path in tier2_corpus.photo_files(corpus).values()]
+    assert set(files) == set(tier2_corpus.PHOTOS.iterdir())
+
+
+def test_a_missing_or_changed_photo_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    corpus = tier2_corpus.load_manifest()
+    good, changed, missing = corpus.images[:3]
+    for image in (good, changed):
+        (tmp_path / image.filename).write_bytes((tier2_corpus.PHOTOS / image.filename).read_bytes())
+    with (tmp_path / changed.filename).open("ab") as handle:
+        handle.write(b"\0")
+    monkeypatch.setattr(tier2_corpus, "PHOTOS", tmp_path)
+    with pytest.raises(ValueError, match="not the pinned file") as refused:
+        tier2_corpus.photo_files(tier2_corpus.Corpus(corpus.identities, (good, changed, missing)))
+    assert str([changed.key, missing.key]) in str(refused.value)
 
 
 def test_screenshot_manifest_names_a_turned_and_a_copied_place_and_neutral_people() -> None:

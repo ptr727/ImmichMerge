@@ -1,11 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
+import { DEFAULT_SLIDER, filterCandidates, type Filters } from "../src/logic";
+import { modeFrom, presetChips } from "../src/people";
+import type { Candidate } from "../src/types";
 import { OUT, README } from "./env";
-import { candidatesOf, cards, chooseLayout, people, putSetting, singlePhoto, suspectsOf } from "./helpers";
+import { cards, chooseLayout, people, putSetting, singlePhoto, suspectsOf } from "./helpers";
 
 const TURNED = process.env.E2E_README_TURNED ?? "";
 const TURN = Number(process.env.E2E_README_TURN ?? "0");
 const PAIR = (process.env.E2E_README_PAIR ?? "").split(",").sort().join(":");
 const SCAN_MS = 300_000;
+const OPENING: Filters = { kind: "both", closeOnly: false, ...presetChips(modeFrom(null)), includeHidden: true, minFaces: 1, maxDistance: DEFAULT_SLIDER };
 
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
 test.skip(README === "", "the README screenshots need the tool that scripts/tier2.py --screenshots starts");
@@ -48,18 +52,22 @@ test("README screenshots", async ({ page }) => {
 
   const named = (await people(README, 500)).filter((person) => person.name !== null);
   expect(named.length).toBeGreaterThanOrEqual(4);
-  const withCandidates = await Promise.all(named.map(async (person) => ({ person, candidates: await candidatesOf(README, person.id) })));
-  withCandidates.sort((a, b) => b.candidates.length - a.candidates.length || a.person.name!.localeCompare(b.person.name!));
-  const { person, candidates } = withCandidates[0];
-  expect(candidates.length).toBeGreaterThanOrEqual(2);
+  const byCandidatesInView = await Promise.all(
+    named.map(async (person) => {
+      const { candidates } = await read<{ candidates: Candidate[] }>(`/api/candidates?anchor=${person.id}`);
+      const distances = candidates.map((candidate) => candidate.best_distance);
+      return { person, distances, inView: filterCandidates(candidates, OPENING).length };
+    }),
+  );
+  byCandidatesInView.sort((a, b) => b.inView - a.inView || a.person.name!.localeCompare(b.person.name!));
+  const { person, inView: expected } = byCandidatesInView[0];
+  const found = byCandidatesInView.map((entry) => `${entry.person.name}: ${entry.distances.map((distance) => distance.toFixed(2)).join(" ") || "none"}`).join(", ");
+  expect(expected, `candidate distances found: ${found}`).toBeGreaterThanOrEqual(2);
   await page.goto(`${README}/#/workbench?anchor=${person.id}`);
-  // The slider starts below the search's cap, so the page may show fewer than the search found.
   const count = page.getByTestId("candidate-count");
-  await expect(count).toHaveText(/^\d+ candidates$/);
-  const showing = Number.parseInt((await count.textContent()) ?? "", 10);
-  expect(showing).toBeGreaterThanOrEqual(2);
-  await expect(cards(page)).toHaveCount(showing);
-  const picked = Math.min(3, showing);
+  await expect(count).toHaveText(`${expected} candidates`);
+  await expect(cards(page)).toHaveCount(expected);
+  const picked = Math.min(3, expected);
   for (let index = 0; index < picked; index += 1) await cards(page).nth(index).click();
   await expect(page.getByTestId("selected-count")).toContainText(`${picked}`);
   await expect(page.getByRole("button", { name: /^Merge/ })).toBeEnabled();
