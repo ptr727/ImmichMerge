@@ -7,7 +7,6 @@
     "kathleen-rubins": "Kathleen Rubins",
     "luca-parmitano": "Luca Parmitano",
     "samantha-cristoforetti": "Samantha Cristoforetti",
-    "scott-carpenter": "Scott Carpenter",
     "sunita-williams": "Sunita Williams"
   },
   "images": [
@@ -164,76 +163,6 @@
       "license": "Public domain (PD-USGov-NASA)",
       "source_page": "https://commons.wikimedia.org/wiki/File:Gemini_3_Portrait.jpg",
       "credit": "https://archive.org/details/258414main_s64-19431_full"
-    },
-    {
-      "key": "scott-carpenter-scott-carpenter-1964-portrait-4x5-cropped",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4d/Scott_Carpenter_1964_Portrait_%284x5_cropped%29.jpg/1280px-Scott_Carpenter_1964_Portrait_%284x5_cropped%29.jpg",
-      "sha256": "84cdc062a1e601f16b42281b6d1c05b50990e7548f125990abfd2486e005f6bc",
-      "size": 379537,
-      "kind": "portrait",
-      "identities": [
-        "scott-carpenter"
-      ],
-      "year": 1964,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_1964_Portrait_(4x5_cropped).jpg",
-      "credit": "https://images.nasa.gov/details/S64-34357 (archive)"
-    },
-    {
-      "key": "scott-carpenter-scott-carpenter-in-1960",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2c/Scott_Carpenter_in_1960.jpg/1280px-Scott_Carpenter_in_1960.jpg",
-      "sha256": "b8b21cfd90d77c8c6fab853f4cac9c519aa9949c96049cad0bf9bccdb3d2fec6",
-      "size": 253163,
-      "kind": "portrait",
-      "identities": [
-        "scott-carpenter"
-      ],
-      "year": 1960,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_in_1960.jpg",
-      "credit": "https://www.forum.kosmonauta.net/index.php?action=dlattach;topic=1572.0;attach=59679;image"
-    },
-    {
-      "key": "scott-carpenter-scott-carpenter-in-1965",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Scott_Carpenter_in_1965.jpg/1280px-Scott_Carpenter_in_1965.jpg",
-      "sha256": "fa5a0b9d5cca65a21bd154e47ca75b20315b6f83c9d00ad64f9ad9d83b25f420",
-      "size": 294401,
-      "kind": "portrait",
-      "identities": [
-        "scott-carpenter"
-      ],
-      "year": 1965,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Scott_Carpenter_in_1965.jpg",
-      "credit": "https://www.forum.kosmonauta.net/index.php?action=dlattach;topic=1572.0;attach=59685;image"
-    },
-    {
-      "key": "scott-carpenter-malcolm-scott-carpenter-in-1959",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Malcolm_Scott_Carpenter_in_1959.jpg/1280px-Malcolm_Scott_Carpenter_in_1959.jpg",
-      "sha256": "3a885a31534a453ac20b51710589ce9e43c37e4da301060e52fe17be571733aa",
-      "size": 239002,
-      "kind": "portrait",
-      "identities": [
-        "scott-carpenter"
-      ],
-      "year": 1959,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:Malcolm_Scott_Carpenter_in_1959.jpg",
-      "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
-    },
-    {
-      "key": "scott-carpenter-m-scott-carpenter",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8c/M._Scott_Carpenter.jpg/1280px-M._Scott_Carpenter.jpg",
-      "sha256": "f35c37b18ad2c7e4fd0d22309e23211492aae13ee6e0c07fa2918ffe3b58391a",
-      "size": 518114,
-      "kind": "portrait",
-      "identities": [
-        "scott-carpenter"
-      ],
-      "year": 1960,
-      "license": "Public domain (PD-USGov-NASA)",
-      "source_page": "https://commons.wikimedia.org/wiki/File:M._Scott_Carpenter.jpg",
-      "credit": "NASA Johnson Space Center Collection, Photo ID: G60-02737, http://nix.ksc.nasa.gov/info?id=G60-02737"
     },
     {
       "key": "sunita-williams-sunita-williams",

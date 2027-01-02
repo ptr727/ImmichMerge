@@ -3210,7 +3210,7 @@ It is torn down after the run.
   NASA published all but one.
   They are United States government works, with many photos per person across years, and group shots.
   The implementer confirms each image's license and records it.
-  Nobody in them may have held or run for a political office, taken a presidential appointment, or publicly endorsed a candidate.
+  Nobody in them may have held or run for a political office, taken a presidential appointment, or publicly endorsed or campaigned for a candidate.
   Nor may a party have nominated them to a body that elects an office holder, such as Germany's Federal Convention.
   No photo may be political in any other way.
   The maintainer set that rule on 2027-01-01, and it holds for what an astronaut did after flying, and for everyone in a group shot.
@@ -3243,11 +3243,11 @@ It is torn down after the run.
 - `uv run python scripts/tier2.py` runs every version in `tests/tier2/versions.json` at minimum recognized faces 1 and 3.
   `--version`, `--min-faces`, and the four `--*-timeout` options narrow or bound a run, and arguments after `--` go to pytest.
 - **The corpus photos are committed**, in `tests/tier2/photos/`, one file per manifest key, so a run downloads none.
-  They are Wikimedia's 1280 pixel renderings, or the original where it is narrower, about 18 MB with the four the screenshots add.
+  They are Wikimedia's 1280 pixel renderings, or the original where it is narrower, about 17 MB with the four the screenshots add.
   Until 0.3.168 each run without a cache downloaded them, and Wikimedia then served a hosted runner other bytes for one.
   The full-size originals do not change, but Wikimedia refused them after three, with a wait of 600 seconds (2027-01-01).
   The driver checks each file against the manifest's SHA-256 before it starts a container.
-  The manifest holds 46 images of 8 identities, 43 single-person portraits and 3 group shots.
+  The manifest holds 41 images of 7 identities, 38 single-person portraits and 3 group shots.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
 - Each run gets a project named `ipm-tier2-<version>-m<minimum faces>-<random>`, with named volumes and ports published on 127.0.0.1 only.
   The replay proof's second library gets one named `ipm-tier2-<version>-replay-<random>`.
