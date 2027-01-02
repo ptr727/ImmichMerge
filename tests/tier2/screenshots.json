@@ -1,5 +1,5 @@
 {
- "description": "The photos of the README screenshots (scripts/tier2.py --screenshots). The identity keys and source pages keep the real names; every screen shows the neutral ones.",
+ "description": "The photos of the README screenshots (scripts/tier2.py --screenshots), committed as photos/<key>.jpg beside those of corpus.json. The identity keys and source pages keep the real names; every screen shows the neutral ones.",
  "identities": {
   "alan-shepard": "Person A",
   "scott-carpenter": "Person B",

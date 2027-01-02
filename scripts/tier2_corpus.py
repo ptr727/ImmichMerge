@@ -1,33 +1,24 @@
-"""Fetch and verify the Tier 2 photo corpus listed in tests/tier2/corpus.json.
+"""The Tier 2 photo corpus listed in tests/tier2/corpus.json, and the scripts' verified downloads.
 
-Run it as `uv run python scripts/tier2_corpus.py fetch`. Images download into a cache outside the repository,
-`${XDG_CACHE_HOME:-$HOME/.cache}/immich-people-merge/tier2-corpus`, one file per SHA-256. Every file is
-verified against the manifest on download and again each time the cache is read. No image is committed.
+The photos are in tests/tier2/photos, one file per manifest key, so a run downloads none.
 """
 
-import argparse
 import hashlib
 import json
 import os
-import sys
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from immich_merge import interrupt
-
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "tests" / "tier2" / "corpus.json"
-# Wikimedia asks automated clients to name themselves, and a generic name is enough.
-USER_AGENT = "immich-merge-tier2-corpus/1.0 (test corpus fetch)"
-# Wikimedia answers a burst of requests with 429, so each download waits this long after the last.
-PAUSE_SECONDS = 1.0
+PHOTOS = ROOT / "tests" / "tier2" / "photos"
+USER_AGENT = "immich-merge-tier2/1.0 (test file fetch)"
 MAX_ATTEMPTS = 6
 REQUEST_TIMEOUT = 60.0
 
@@ -37,7 +28,6 @@ class CorpusImage:
     """One manifest entry; identities lists every labelled person visible in the photo."""
 
     key: str
-    url: str
     sha256: str
     size: int
     license: str
@@ -49,8 +39,8 @@ class CorpusImage:
     face_center: tuple[float, float] | None = None
 
     @property
-    def extension(self) -> str:
-        return Path(urllib.parse.urlparse(self.url).path).suffix.lower() or ".jpg"
+    def filename(self) -> str:
+        return f"{self.key}.jpg"
 
     @property
     def is_portrait(self) -> bool:
@@ -74,7 +64,6 @@ def load_manifest(path: Path = MANIFEST) -> Corpus:
     for item in cast("list[dict[str, Any]]", document["images"]):
         image = CorpusImage(
             key=str(item["key"]),
-            url=str(item["url"]),
             sha256=str(item["sha256"]),
             size=int(item["size"]),
             license=str(item["license"]),
@@ -98,7 +87,7 @@ def load_manifest(path: Path = MANIFEST) -> Corpus:
     return Corpus(identities, tuple(images))
 
 
-def cache_dir(folder: str = "tier2-corpus") -> Path:
+def cache_dir(folder: str) -> Path:
     """A script's own folder under the user's cache directory."""
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(base) / "immich-people-merge" / folder
@@ -113,10 +102,6 @@ def replace_file(path: Path, write: Callable[[Path], object]) -> None:
         partial.replace(path)
     finally:
         partial.unlink(missing_ok=True)
-
-
-def cached_path(image: CorpusImage, directory: Path) -> Path:
-    return directory / f"{image.sha256}{image.extension}"
 
 
 def sha256_of(path: Path) -> str:
@@ -146,13 +131,8 @@ def _download(url: str) -> bytes:
     raise RuntimeError("unreachable")
 
 
-def fetch_image(image: CorpusImage, directory: Path) -> Path:
-    """Return the verified cached file for one image, downloading it when absent or when the cache copy is wrong."""
-    return fetch_verified(image.url, image.sha256, cached_path(image, directory), image.key)
-
-
 def fetch_verified(url: str, sha256: str, target: Path, what: str) -> Path:
-    """The same for any file pinned by its SHA-256."""
+    """Return a file pinned by its SHA-256, downloading it when absent or when the copy at `target` is wrong."""
     if target.is_file():
         if sha256_of(target) == sha256:
             return target
@@ -162,36 +142,17 @@ def fetch_verified(url: str, sha256: str, target: Path, what: str) -> Path:
     if found != sha256:
         raise ValueError(f"{what}: downloaded SHA-256 {found} differs from the pinned {sha256}")
     replace_file(target, lambda path: path.write_bytes(content))
-    time.sleep(PAUSE_SECONDS)
     return target
 
 
-def fetch_all(corpus: Corpus, directory: Path | None = None) -> dict[str, Path]:
-    """Fetch and verify every image; returns each manifest key's cached path."""
-    target = directory or cache_dir()
-    return {image.key: fetch_image(image, target) for image in corpus.images}
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "command", choices=["fetch", "list"], help="fetch downloads and verifies, list prints the manifest"
-    )
-    parser.add_argument("--cache-dir", type=Path, default=None, help="override the cache directory")
-    args = parser.parse_args(argv)
-    corpus = load_manifest()
-    if args.command == "list":
-        for image in corpus.images:
-            print(f"{image.key}\t{','.join(image.identities)}\t{image.license}")
-        return 0
-    try:
-        paths = fetch_all(corpus, args.cache_dir)
-    except (ValueError, urllib.error.URLError, OSError) as error:
-        print(f"tier2_corpus: {error}", file=sys.stderr)
-        return 1
-    print(f"verified {len(paths)} images in {args.cache_dir or cache_dir()}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(interrupt.run_interruptible(main, "tier2_corpus"))
+def photo_files(corpus: Corpus) -> dict[str, Path]:
+    """Each manifest key's committed photo, refusing one that is missing or is not the file the manifest pins."""
+    files = {image.key: PHOTOS / image.filename for image in corpus.images}
+    wrong = [
+        image.key
+        for image in corpus.images
+        if not files[image.key].is_file() or sha256_of(files[image.key]) != image.sha256
+    ]
+    if wrong:
+        raise ValueError(f"missing from {PHOTOS}, or not the pinned file: {wrong}")
+    return files

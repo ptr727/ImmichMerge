@@ -44,13 +44,6 @@ jobs:
           persist-credentials: false
       - name: Setup uv step
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      # The cache path is where scripts/tier2_corpus.py keeps verified images, so a hit skips the downloads.
-      - name: Cache corpus step
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/immich-people-merge/tier2-corpus
-          key: tier2-corpus-${{ hashFiles('tests/tier2/corpus.json') }}
-          restore-keys: tier2-corpus-
       - name: Run Tier 2 suite step
         env:
           IMMICH_VERSION: ${{ matrix.immich }}
@@ -88,14 +81,11 @@ jobs:
           npm ci
           npm run build
           npx playwright install --with-deps chromium
-      - name: Cache corpus step
+      - name: Cache rotation model step
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/immich-people-merge/tier2-corpus
-          key: tier2-screenshots-${{ hashFiles('tests/tier2/screenshots.json', 'scripts/rotation_bench_files.jsonl') }}
-          restore-keys: |
-            tier2-screenshots-
-            tier2-corpus-
+          path: ~/.cache/immich-people-merge/tier2
+          key: tier2-rotation-model-${{ hashFiles('scripts/rotation_bench_files.jsonl') }}
       - name: Take screenshots step
         run: |
           set -Eeuo pipefail
