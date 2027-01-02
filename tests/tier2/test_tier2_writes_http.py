@@ -14,7 +14,7 @@ import httpx
 import psycopg
 import pytest
 from PIL import ExifTags, Image
-from tier2_support import STORE_FACES, TIER2, Tier2, call, first_row, run, settled
+from tier2_support import STORE_FACES, TIER2, Tier2, call, run, settled
 
 
 def every(tool: httpx.Client, path: str, key: str, **params: Any) -> list[dict[str, Any]]:
@@ -166,28 +166,11 @@ def check_export(
         assert held or person_id != anchor_id
 
 
-def closest_face(db: psycopg.Connection[Any], person_id: str, cover: str) -> str:
-    """The person's face nearest to another of its faces, its cover left out.
-
-    An earlier test can leave another identity's face with the person, too far from the others to be a candidate.
-    """
-    with db.cursor() as cur:
-        cur.execute(
-            'SELECT face.id::text FROM asset_face face JOIN face_search ON face_search."faceId" = face.id '
-            'JOIN asset_face other ON other."personGroupId" = face."personGroupId" AND other.id <> face.id '
-            'JOIN face_search near ON near."faceId" = other.id '
-            'WHERE face."personGroupId" = %s::uuid AND face.id <> %s::uuid '
-            'AND face."deletedAt" IS NULL AND other."deletedAt" IS NULL '
-            "ORDER BY face_search.embedding <=> near.embedding, face.id LIMIT 1",
-            (person_id, cover),
-        )
-        return str(first_row(cur)[0])
-
-
 def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: psycopg.Connection[Any]) -> None:
     """Merge a person into the one with the most faces, and undo it.
 
     The library may hold no unnamed person near the anchor, so the test makes one out of a face of the anchor.
+    That is the face most like its others, since an earlier test can leave another identity's face with the anchor.
     Immich gives a person it creates a new id, so the undo names the one that stands for the merged person.
     At the end the face goes back to the anchor, and every person the library did not hold before is deleted.
     """
@@ -204,7 +187,8 @@ def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: p
     refresh()
     before = people()
     anchor = call(tool, "GET", "/api/people", params={"sort": "faces", "limit": 1})["people"][0]
-    moved = closest_face(db, anchor["id"], anchor["thumbnail_face_id"])
+    unlike_first = call(tool, "GET", f"/api/people/{anchor['id']}/outliers")["faces"]
+    moved = [face["id"] for face in unlike_first if face["id"] != anchor["thumbnail_face_id"]][-1]
     source = call(immich, "POST", "/api/people", json={})["id"]
     made = {source}
     try:
