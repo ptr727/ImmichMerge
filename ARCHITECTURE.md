@@ -3206,9 +3206,12 @@ A disposable Compose project (Immich server, machine learning, Postgres, Redis a
 It is torn down after the run.
 
 - **Corpus:** the photos in git, plus a manifest listing each one's source, SHA-256, license, and identity label.
-  Most are NASA astronaut portraits and crew photos.
+  Most are portraits and crew photos of NASA and ESA astronauts, all taken by NASA but one.
   They are United States government works, with many photos per person across years, and group shots.
   The implementer confirms each image's license and records it.
+  Nobody who held or ran for a political office is in them, and no photo is otherwise political.
+  The maintainer set that rule on 2027-01-01, and it holds for an astronaut who later did.
+  ESA's own photos are left out, since its terms limit most of them to educational, editorial, or informational use.
 - **Procedure:** upload through the API and wait for detection and recognition at a strict distance so people over-split.
   Then name one cluster per identity and run the tool against it.
   Repeat with minimum recognized faces at 1 and at 3.
@@ -3236,11 +3239,11 @@ It is torn down after the run.
 - `uv run python scripts/tier2.py` runs every version in `tests/tier2/versions.json` at minimum recognized faces 1 and 3.
   `--version`, `--min-faces`, and the four `--*-timeout` options narrow or bound a run, and arguments after `--` go to pytest.
 - **The corpus photos are committed**, in `tests/tier2/photos/`, one file per manifest key, so a run downloads none.
-  They are Wikimedia's 1280 pixel renderings, about 22 MB with the four the screenshots add.
+  They are Wikimedia's 1280 pixel renderings, about 23 MB with the four the screenshots add.
   Until 0.3.168 each run without a cache downloaded them, and Wikimedia then served a hosted runner other bytes for one.
   The full-size originals do not change, but Wikimedia refused them after three, with a wait of 600 seconds (2027-01-01).
   The driver checks each file against the manifest's SHA-256 before it starts a container.
-  The manifest holds 50 images of 9 identities, 45 single-person portraits and 5 group shots.
+  The manifest holds 54 images of 10 identities, 50 single-person portraits and 4 group shots.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
 - Each run gets a project named `ipm-tier2-<version>-m<minimum faces>-<random>`, with named volumes and ports published on 127.0.0.1 only.
   The replay proof's second library gets one named `ipm-tier2-<version>-replay-<random>`.

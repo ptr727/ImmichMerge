@@ -84,7 +84,8 @@ The **Status** page lists every item, with a fix where one is known.
 
 ![The Pipeline page: the first four steps, from the setup check to fixing orientation, each marked Ready.][screenshot-pipeline]
 
-The photos in these screenshots are from NASA, which is not affiliated with this project.
+The photos in these screenshots are from NASA and show NASA and ESA astronauts.
+Neither agency is affiliated with this project.
 
 **First merge**, in dry run:
 

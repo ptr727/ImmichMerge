@@ -3,7 +3,7 @@
  "identities": {
   "alan-shepard": "Person A",
   "scott-carpenter": "Person B",
-  "john-glenn": "Person C",
+  "alexander-gerst": "Person C",
   "gus-grissom": "Person D"
  },
  "max_distance": 0.2,
@@ -172,60 +172,60 @@
    "credit": "NASA Johnson Space Center Collection, Photo ID: G60-02737, http://nix.ksc.nasa.gov/info?id=G60-02737"
   },
   {
-   "key": "john-glenn-john-glenn-portrait",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/John_Glenn_Portrait.jpg/1280px-John_Glenn_Portrait.jpg",
-   "sha256": "fd54f53eae7ea91c7da1349e9d18eafce59887a81c931f2118e401f6931fc3b6",
-   "size": 450395,
+   "key": "alexander-gerst-official-portrait-2013",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Alexander_Gerst%2C_official_portrait.jpg/1280px-Alexander_Gerst%2C_official_portrait.jpg",
+   "sha256": "c352a7603d721ad90eeda663b27222efa926ba73e7b50adf454daaa5ebb00c14",
+   "size": 411983,
    "kind": "portrait",
    "identities": [
-    "john-glenn"
+    "alexander-gerst"
    ],
-   "year": 1964,
+   "year": 2013,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_Portrait.jpg",
-   "credit": "https://archive.org/details/S64-36156"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst,_official_portrait.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2013e059969.html"
   },
   {
-   "key": "john-glenn-john-glenn-in-1960",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/84/John_Glenn_in_1960.jpg/1280px-John_Glenn_in_1960.jpg",
-   "sha256": "05578ac13c77d686c07fd01b9bcc16c306e3b6af544f114fc4dffe5a3257caf3",
-   "size": 545856,
+   "key": "alexander-gerst-neutral-buoyancy-laboratory",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bb/Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg/1280px-Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg",
+   "sha256": "efecc36803eb7313d1224e8d43448c5562de67ed173cb1c8bc51c40d778d121f",
+   "size": 423916,
    "kind": "portrait",
    "identities": [
-    "john-glenn"
+    "alexander-gerst"
    ],
-   "year": 1960,
+   "year": 2012,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_in_1960.jpg",
-   "credit": "https://kb.osu.edu/bitstream/handle/1811/50396/OCA_GlennArchives_G064-10-2.jpg?sequence=1"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst_-_Neutral_Buoyancy_Laboratory_1.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2012e237433.html"
   },
   {
-   "key": "john-glenn-john-glenn-in-1959",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/John_Glenn_in_1959.jpg/1280px-John_Glenn_in_1959.jpg",
-   "sha256": "668f7ec0acdbe24657a64deb32bcfab2917c38782a0bbbcc9401d180f31da8f5",
-   "size": 265246,
+   "key": "alexander-gerst-space-vehicle-mock-up-facility",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg/1280px-Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg",
+   "sha256": "4f4bae929c4c9d90e2bd8c446fe2d43f803379c7a0c57171bb49f008ef58716d",
+   "size": 459209,
    "kind": "portrait",
    "identities": [
-    "john-glenn"
+    "alexander-gerst"
    ],
-   "year": 1959,
+   "year": 2012,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn_in_1959.jpg",
-   "credit": "This image or video was catalogued by Langley Research Center of the United States National Aeronaut"
+   "source_page": "https://commons.wikimedia.org/wiki/File:Alexander_Gerst_in_the_Space_Vehicle_Mock-up_Facility_at_JSC.jpg",
+   "credit": "http://spaceflight.nasa.gov/gallery/images/station/crew-40/html/jsc2012e238556.html"
   },
   {
-   "key": "john-glenn-john-glenn",
-   "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3d/John_Glenn.jpg/1280px-John_Glenn.jpg",
-   "sha256": "09b91478eb68d10bfbbfb953c680809ffe690377466391183e2419010cb20f71",
-   "size": 406782,
+   "key": "alexander-gerst-columbus-module",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8f/ISS-56_Alexander_Gerst_works_in_the_Columbus_module_%282%29.jpg/1280px-ISS-56_Alexander_Gerst_works_in_the_Columbus_module_%282%29.jpg",
+   "sha256": "c82282d2be4217b2a7c65382ab4c7b075d74aa00d3c32cf856c637d8b355b8fb",
+   "size": 278446,
    "kind": "portrait",
    "identities": [
-    "john-glenn"
+    "alexander-gerst"
    ],
-   "year": 1961,
+   "year": 2018,
    "license": "Public domain (PD-USGov-NASA)",
-   "source_page": "https://commons.wikimedia.org/wiki/File:John_Glenn.jpg",
-   "credit": "https://www.flickr.com/photos/nasa2explore/9609432706/"
+   "source_page": "https://commons.wikimedia.org/wiki/File:ISS-56_Alexander_Gerst_works_in_the_Columbus_module_(2).jpg",
+   "credit": "https://www.nasa.gov/mission_pages/station/research/news/SSSH_11jun18"
   },
   {
    "key": "gus-grissom-gus-grissom-in-1964",
