@@ -3214,7 +3214,7 @@ It is torn down after the run.
   Nor may a party have nominated them to a body that elects an office holder, such as Germany's Federal Convention.
   No photo may be political in any other way.
   The maintainer set that rule on 2027-01-01, and it holds for what an astronaut did after flying.
-  It also holds for everyone a photo shows, the background included.
+  It also holds for everyone who can be recognized in a photo, the background included.
   So well-known astronauts are left out, and a new person is searched for such ties before a photo is added.
   ESA's own photos are left out, since its terms limit most of them to educational, editorial, or informational use.
 - **Procedure:** upload through the API and wait for detection and recognition at a strict distance so people over-split.
@@ -3248,7 +3248,7 @@ It is torn down after the run.
   Until 0.3.168 each run without a cache downloaded them, and Wikimedia then served a hosted runner other bytes for one.
   The full-size originals do not change, but Wikimedia refused them after three, with a wait of 600 seconds (2027-01-01).
   The driver checks each file against the manifest's SHA-256 before it starts a container.
-  An entry is a portrait only where the photo shows one person, and a group shot otherwise.
+  An entry is a portrait only where the photo shows one person's face, and a group shot where it shows more.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
 - Each run gets a project named `ipm-tier2-<version>-m<minimum faces>-<random>`, with named volumes and ports published on 127.0.0.1 only.
   The replay proof's second library gets one named `ipm-tier2-<version>-replay-<random>`.
