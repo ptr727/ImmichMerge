@@ -170,6 +170,7 @@ def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: p
     """Merge a person into the one with the most faces, and undo it.
 
     The library may hold no unnamed person near the anchor, so the test makes one out of a face of the anchor.
+    That is the face most like its others, since an earlier test can leave another identity's face with the anchor.
     Immich gives a person it creates a new id, so the undo names the one that stands for the merged person.
     At the end the face goes back to the anchor, and every person the library did not hold before is deleted.
     """
@@ -186,8 +187,8 @@ def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: p
     refresh()
     before = people()
     anchor = call(tool, "GET", "/api/people", params={"sort": "faces", "limit": 1})["people"][0]
-    faces = call(tool, "GET", f"/api/people/{anchor['id']}/faces")["faces"]
-    moved = next(face["id"] for face in faces if face["id"] != anchor["thumbnail_face_id"])
+    unlike_first = call(tool, "GET", f"/api/people/{anchor['id']}/outliers")["faces"]
+    moved = [face["id"] for face in unlike_first if face["id"] != anchor["thumbnail_face_id"]][-1]
     source = call(immich, "POST", "/api/people", json={})["id"]
     made = {source}
     try:
