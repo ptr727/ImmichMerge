@@ -51,7 +51,8 @@ test("README screenshots", async ({ page }) => {
   expect(named.length).toBeGreaterThanOrEqual(4);
   const byCandidatesInView = await Promise.all(
     named.map(async (person) => {
-      const distances = (await candidatesOf(README, person.id)).map((candidate) => candidate.best_distance);
+      const unnamed = (await candidatesOf(README, person.id)).filter((candidate) => candidate.name === null);
+      const distances = unnamed.map((candidate) => candidate.best_distance);
       return { person, distances, inView: distances.filter((distance) => distance <= DEFAULT_SLIDER).length };
     }),
   );
