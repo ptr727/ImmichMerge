@@ -724,10 +724,10 @@ class Screenshots:
         return f"{self.copied}-copy"
 
 
-def load_screenshots(path: Path = SCREENSHOTS_MANIFEST) -> Screenshots:
+def load_screenshots() -> Screenshots:
     """Read the screenshot manifest, and refuse a turned or copied photo that it does not list."""
-    corpus = tier2_corpus.load_manifest(path)
-    document = cast("dict[str, Any]", json.loads(path.read_text(encoding="utf-8")))
+    corpus = tier2_corpus.load_manifest(SCREENSHOTS_MANIFEST)
+    document = cast("dict[str, Any]", json.loads(SCREENSHOTS_MANIFEST.read_text(encoding="utf-8")))
     turned, copied = document["turned"], document["copied"]
     keys = {image.key for image in corpus.images}
     unknown = [entry["key"] for entry in (turned, copied) if entry["key"] not in keys]
