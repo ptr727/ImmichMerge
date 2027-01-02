@@ -6,7 +6,6 @@ Each undoes its edit through the app before it ends.
 
 import hashlib
 import io
-import json
 import sqlite3
 from collections.abc import Generator
 from contextlib import closing, contextmanager
@@ -94,12 +93,9 @@ def test_a_decision_records_the_uploaded_files_sha1_orientation_and_size(
     orientation: Orientation, tier2: Tier2, tmp_path: Path
 ) -> None:
     """A flag changes nothing in Immich, and records what identifies the photo's original file."""
-    manifest = json.loads((Path(__file__).parent / "corpus.json").read_text(encoding="utf-8"))
-    sha256 = {image["key"]: image["sha256"] for image in manifest["images"]}
     plain = next(key for key in sorted(tier2.assets) if key not in tier2.exif_photos)
     turned = sorted(tier2.exif_photos)[0]
-    # The driver keeps each corpus file under its SHA-256, and uploads a plain one as it is.
-    (uploaded,) = Path(tier2.exif_photos[turned]["upright"]).parent.glob(f"{sha256[plain]}.*")
+    uploaded = Path(__file__).parent / "photos" / f"{plain}.jpg"
     with Image.open(uploaded) as image:
         plain_size, plain_orientation = image.size, image.getexif().get(ExifTags.Base.Orientation, 1)
     with Image.open(tier2.exif_photos[turned]["upright"]) as image:

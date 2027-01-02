@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { DEFAULT_SLIDER } from "../src/logic";
 import { OUT, README } from "./env";
 import { candidatesOf, cards, chooseLayout, people, putSetting, singlePhoto, suspectsOf } from "./helpers";
 
@@ -48,18 +49,21 @@ test("README screenshots", async ({ page }) => {
 
   const named = (await people(README, 500)).filter((person) => person.name !== null);
   expect(named.length).toBeGreaterThanOrEqual(4);
-  const withCandidates = await Promise.all(named.map(async (person) => ({ person, candidates: await candidatesOf(README, person.id) })));
-  withCandidates.sort((a, b) => b.candidates.length - a.candidates.length || a.person.name!.localeCompare(b.person.name!));
-  const { person, candidates } = withCandidates[0];
-  expect(candidates.length).toBeGreaterThanOrEqual(2);
+  const byCandidatesInView = await Promise.all(
+    named.map(async (person) => {
+      const distances = (await candidatesOf(README, person.id)).map((candidate) => candidate.best_distance);
+      return { person, distances, inView: distances.filter((distance) => distance <= DEFAULT_SLIDER).length };
+    }),
+  );
+  byCandidatesInView.sort((a, b) => b.inView - a.inView || a.person.name!.localeCompare(b.person.name!));
+  const { person, inView: expected } = byCandidatesInView[0];
+  const found = byCandidatesInView.map((entry) => `${entry.person.name}: ${entry.distances.map((distance) => distance.toFixed(2)).join(" ") || "none"}`).join(", ");
+  expect(expected, `candidate distances found: ${found}`).toBeGreaterThanOrEqual(2);
   await page.goto(`${README}/#/workbench?anchor=${person.id}`);
-  // The slider starts below the search's cap, so the page may show fewer than the search found.
   const count = page.getByTestId("candidate-count");
-  await expect(count).toHaveText(/^\d+ candidates$/);
-  const showing = Number.parseInt((await count.textContent()) ?? "", 10);
-  expect(showing).toBeGreaterThanOrEqual(2);
-  await expect(cards(page)).toHaveCount(showing);
-  const picked = Math.min(3, showing);
+  await expect(count).toHaveText(`${expected} candidates`);
+  await expect(cards(page)).toHaveCount(expected);
+  const picked = Math.min(3, expected);
   for (let index = 0; index < picked; index += 1) await cards(page).nth(index).click();
   await expect(page.getByTestId("selected-count")).toContainText(`${picked}`);
   await expect(page.getByRole("button", { name: /^Merge/ })).toBeEnabled();

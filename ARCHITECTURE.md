@@ -3205,11 +3205,17 @@ Its output is generated at test time rather than committed.
 A disposable Compose project (Immich server, machine learning, Postgres, Redis at a pinned version) with its own project name and throwaway volumes.
 It is torn down after the run.
 
-- **Corpus:** a manifest in git listing each image's URL, SHA-256, license, and identity label, plus a fetch script and a local cache.
-  NASA astronaut portraits and crew photos are the suggested source.
+- **Corpus:** the photos in git, plus a manifest listing each one's source, SHA-256, license, and identity label.
+  Most are portraits and crew photos of NASA and ESA astronauts, and one person is a NASA mathematician.
+  NASA published all but one.
   They are United States government works, with many photos per person across years, and group shots.
   The implementer confirms each image's license and records it.
-  Image files are committed only if link rot justifies downscaled copies.
+  Nobody in them may have held or run for a political office, taken a presidential appointment, or publicly endorsed or campaigned for a candidate.
+  Nor may a party have nominated them to a body that elects an office holder, such as Germany's Federal Convention.
+  No photo may be political in any other way.
+  The maintainer set that rule on 2027-01-01, and it holds for what an astronaut did after flying, and for everyone in a group shot.
+  So well-known astronauts are left out, and a new person is searched for such ties before a photo is added.
+  ESA's own photos are left out, since its terms limit most of them to educational, editorial, or informational use.
 - **Procedure:** upload through the API and wait for detection and recognition at a strict distance so people over-split.
   Then name one cluster per identity and run the tool against it.
   Repeat with minimum recognized faces at 1 and at 3.
@@ -3236,14 +3242,13 @@ It is torn down after the run.
 
 - `uv run python scripts/tier2.py` runs every version in `tests/tier2/versions.json` at minimum recognized faces 1 and 3.
   `--version`, `--min-faces`, and the four `--*-timeout` options narrow or bound a run, and arguments after `--` go to pytest.
-- `uv run python scripts/tier2_corpus.py fetch` downloads and verifies the corpus alone.
-  Images live in `${XDG_CACHE_HOME:-$HOME/.cache}/immich-people-merge/tier2-corpus`, one file per SHA-256.
-  Wikimedia answers a burst of requests with a 429, so the fetch waits out `Retry-After`, and a cold cache can take minutes.
-  The workflow falls back to the images an earlier manifest cached, so a manifest edit downloads only what is missing.
-  Wikimedia has served a hosted runner other bytes for a photo whose rendering was unchanged elsewhere, which fails its check.
-  The manifest holds 50 images of 9 identities, 45 single-person portraits and 5 group shots.
+- **The corpus photos are committed**, in `tests/tier2/photos/`, one file per manifest key, so a run downloads none.
+  They are Wikimedia's 1280 pixel renderings, or the original where it is narrower, about 17 MB with the four the screenshots add.
+  Until 0.3.168 each run without a cache downloaded them, and Wikimedia then served a hosted runner other bytes for one.
+  The full-size originals do not change, but Wikimedia refused them after three, with a wait of 600 seconds (2027-01-01).
+  The driver checks each file against the manifest's SHA-256 before it starts a container.
+  The manifest holds 41 images of 7 identities, 38 single-person portraits and 3 group shots.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
-  Most URLs name Wikimedia's 1280 pixel rendering of the original, since originals are throttled much harder than renderings.
 - Each run gets a project named `ipm-tier2-<version>-m<minimum faces>-<random>`, with named volumes and ports published on 127.0.0.1 only.
   The replay proof's second library gets one named `ipm-tier2-<version>-replay-<random>`.
   Every Compose command names that project, so no other container, network, or volume is read or changed.
@@ -3297,7 +3302,8 @@ It is torn down after the run.
 - The ranking test searches from each named person at the default cap of 0.6 and measures how many of the identity's other people it finds.
   Over ten hosted runs up to 2026-12-17, the recall at minimum faces 1 was 0.607 to 0.778 over 7 to 9 identities.
   The runs covered 3.4.2, 3.4.3, `v4.0.0-rc.1`, and `v4.0.0-rc.3`.
-  The recall moves as much between runs of one version as between versions, so one run inside that range does not show a regression.
+  Those runs used the corpus before most of its people were replaced on 2027-01-01, so the range does not carry over to this one.
+  The recall moved as much between runs of one version as between versions, so one run alone does not show a regression.
   The precision was always 1.0, and no person of another identity ranked above one of the same identity.
   At minimum faces 3 the recall and the precision were always 1.0, over 1 to 3 identities.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
@@ -3309,7 +3315,6 @@ It is torn down after the run.
   The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
   The weekly run finds a break that a changed image brings within a week.
-  It does not notice a photo removed from Wikimedia while a cache still holds it.
 
 **README screenshots:**
 
@@ -3317,7 +3322,8 @@ It is torn down after the run.
   It runs no test, starts the tool, and runs `frontend/e2e/readme.e2e.ts`, which writes a PNG of each picture.
   The driver writes a WebP copy beside each, and the README shows those from `docs/images/`.
 - `tests/tier2/screenshots.json` is a manifest of its own, so the suite's corpus does not change.
-  Its portraits are corpus entries that show no name tag and no large NASA logo, and its people have neutral names.
+  Its portraits are corpus entries that show no readable name, on a tag or a shirt, and no large NASA logo.
+  Its people have neutral names.
   Its places are NASA photos with no person in them.
   It names the place that is uploaded turned, and the one that is uploaded a second time as an edited copy.
   It also sets a stricter recognition distance than the suite's, so that a named person has several candidates.

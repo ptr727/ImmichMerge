@@ -443,7 +443,7 @@ def upload_corpus(
                 token,
                 image,
                 paths[image.key],
-                (names or {}).get(image.key, f"{image.key}{image.extension}"),
+                (names or {}).get(image.key, image.filename),
             )
             for image in corpus.images
         }
@@ -1024,9 +1024,6 @@ def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
     )
     parser.add_argument("--manifest", type=Path, default=tier2_corpus.MANIFEST, help="corpus manifest to upload")
     parser.add_argument(
-        "--cache-dir", type=Path, default=None, help="corpus cache directory (default: under XDG_CACHE_HOME)"
-    )
-    parser.add_argument(
         "--screenshots",
         type=Path,
         metavar="DIR",
@@ -1051,8 +1048,8 @@ def screenshots_run(args: argparse.Namespace, versions: dict[str, VersionSpec]) 
         print(f"tier2: {error}", file=sys.stderr)
         return 2
     shots = load_screenshots()
-    paths = tier2_corpus.fetch_all(shots.corpus, args.cache_dir)
-    model = rotation_model_file(args.cache_dir or tier2_corpus.cache_dir())
+    paths = tier2_corpus.photo_files(shots.corpus)
+    model = rotation_model_file(tier2_corpus.cache_dir("tier2"))
     log(f"screenshots: {len(paths)} images and the rotation model verified")
     shots = dataclasses.replace(shots, output=args.screenshots.resolve(), model=model)
     results: list[RunResult] = []
@@ -1083,7 +1080,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     settings = args.min_faces or [1, 3]
     corpus = tier2_corpus.load_manifest(args.manifest)
-    paths = tier2_corpus.fetch_all(corpus, args.cache_dir)
+    paths = tier2_corpus.photo_files(corpus)
     log(f"corpus: {len(paths)} images verified")
     results: list[RunResult] = []
     if PROOF_MIN_FACES not in settings:
