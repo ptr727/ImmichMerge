@@ -1022,7 +1022,6 @@ def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
     parser.add_argument(
         "--command-timeout", type=float, default=900.0, help="bound on one docker compose command, in seconds"
     )
-    parser.add_argument("--manifest", type=Path, default=tier2_corpus.MANIFEST, help="corpus manifest to upload")
     parser.add_argument(
         "--screenshots",
         type=Path,
@@ -1065,9 +1064,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser(versions)
     args = parser.parse_args(argv)
     if args.screenshots is not None:
-        given = args.versions or args.min_faces or args.pytest_args or args.manifest != tier2_corpus.MANIFEST
+        given = args.versions or args.min_faces or args.pytest_args
         if given:
-            parser.error("--screenshots takes no --version, --min-faces, --manifest, or pytest arguments")
+            parser.error("--screenshots takes no --version, --min-faces, or pytest arguments")
         return screenshots_run(args, versions)
     chosen = args.versions or list(versions)
     unknown = [name for name in chosen if name not in versions]
@@ -1079,7 +1078,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     settings = args.min_faces or [1, 3]
-    corpus = tier2_corpus.load_manifest(args.manifest)
+    corpus = tier2_corpus.load_manifest()
     paths = tier2_corpus.photo_files(corpus)
     log(f"corpus: {len(paths)} images verified")
     results: list[RunResult] = []
